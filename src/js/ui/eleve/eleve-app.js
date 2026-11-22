@@ -17,11 +17,15 @@ import { initGrillesKiosk, cleanupGrillesKiosk } from '../../modules/grilles/gri
 import { initDemiFondKiosk, cleanupDemiFondKiosk } from '../../modules/demi-fond/demifond-kiosk.js';
 import { initSuiviKiosk, cleanupSuiviKiosk } from '../../modules/escalade/escalade-voies-kiosk.js';
 import { initContratsKiosk, cleanupContratsKiosk } from '../../modules/escalade/escalade-contrats-kiosk.js';
+import { initAcrosportKiosk, cleanupAcrosportKiosk } from '../../modules/acrosport/acrosport-kiosk.js';
+import { afficherPaveCode } from './saisie-code-kiosk.js';
 
 export { db };
 
 let selectedClass = "";
 let selectedCode = "";
+// Code personnel (codeAutoEval) saisi au pavé, pour les activités individuelles.
+let selectedCodeAutoEval = "";
 let currentConfig = null;
 let currentConfigListener = null;
 let arcathlonConfigListener = null;
@@ -43,6 +47,7 @@ const grillesModule = document.getElementById('grilles-module');
 const demiFondModule = document.getElementById('demi-fond-module');
 const suiviModule = document.getElementById('suivi-module');
 const contratsModule = document.getElementById('contrats-module');
+const acrosportModule = document.getElementById('acrosport-module');
 const codeInfo = document.getElementById('code-info');
 const btnQuit = document.getElementById('btn-quit');
 const btnBackTerrain = document.getElementById('btn-back-terrain');
@@ -142,6 +147,14 @@ export function initApp() {
     console.log('[eleve] Activité Contrats escalade détectée');
     masquerElementsCO();
     showLoginContrats();
+} else if (config.activite === 'acrosport') {
+    console.log('[eleve] Activité Acrosport détectée');
+    masquerElementsCO();
+    showLoginAcrosport();
+} else if (config.activite === 'escalade' && Array.isArray(config.sousModules) && config.sousModules.length > 1) {
+    console.log('[eleve] Escalade multi-ateliers détectée', config.sousModules);
+    currentConfig = config;
+    afficherChoixAtelier();
 } else if (config.activite === 'ppg') {
     console.log('[eleve] Activité PPG détectée');
     masquerElementsCO();
@@ -190,22 +203,29 @@ function afficherElementsCO() {
 }
 
 function masquerTousLesModules() {
-    if (escaladeModule) escaladeModule.classList.add('hidden');
-    if (coModule) coModule.classList.add('hidden');
-    if (multiModule) multiModule.classList.add('hidden');
-    if (osModule) osModule.classList.add('hidden');
-    if (badmintonModule) badmintonModule.classList.add('hidden');
-    if (natationModule) natationModule.classList.add('hidden');
-    if (relaisModule) relaisModule.classList.add('hidden');
-    if (grillesModule) grillesModule.classList.add('hidden');
-    if (demiFondModule) demiFondModule.classList.add('hidden');
-    if (suiviModule) suiviModule.classList.add('hidden');
-    if (contratsModule) contratsModule.classList.add('hidden');
-    const ppgEl = document.getElementById('ppg-module');
-    if (ppgEl) {
-        ppgEl.classList.add('hidden');
-        ppgEl.style.display = 'none';
-    }
+    // Modules dont l'affichage force aussi `style.display = 'block'`.
+    // Il faut donc réinitialiser l'inline display, sinon la classe .hidden est
+    // écrasée par le style inline et l'écran reste visible (empilement).
+    [
+        'orientshow-module', 'co-module', 'natation-module', 'relais-module',
+        'grilles-module', 'suivi-module', 'contrats-module', 'acrosport-module', 'atelier-module',
+        'demi-fond-module', 'ppg-module', 'bloc-kiosk-container'
+    ].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+            el.classList.add('hidden');
+            el.style.display = 'none';
+        }
+    });
+
+    // Modules gérés uniquement par la classe .hidden (affichage sans style inline).
+    [
+        'escalade-module', 'multi-module', 'badminton-module',
+        'arcathlon-module', 'tournoi-module'
+    ].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+    });
 }
 
 // ============================================================
@@ -218,6 +238,128 @@ function showWaiting() {
     afficherElementsCO();
 }
 
+// ============================================================
+// ESCALADE CLASSIQUE — saisie par code personnel (pavé)
+// ============================================================
+// Construit un index { codePersonnel: { groupe, role } } à partir d'une config
+// dont les valeurs sont des tableaux de codes. Renvoie null si la config est
+// au format historique (nombres = effectifs) ou ne contient aucun groupe.
+function extraireIndexCodesEscalade(cfg) {
+    if (!cfg) return null;
+    const index = {};
+    let aDesCodes = false;
+    Object.keys(cfg).forEach(cle => {
+        if (cle === 'activite' || cle === 'sousModules') return;
+        const val = cfg[cle];
+        if (!Array.isArray(val)) return;
+        val.forEach((code, i) => {
+            const c = String(code ?? '').trim();
+            if (!c) return;
+            index[c] = { groupe: cle, role: i + 1 };
+            aDesCodes = true;
+        });
+    });
+    return aDesCodes ? index : null;
+}
+
+// Lance le kiosque escalade classique. `codeAutoEval` reste vide en mode legacy.
+function selectionnerEscalade(groupCode, codeAutoEval) {
+    selectedCode = groupCode;
+    selectedCodeAutoEval = codeAutoEval || '';
+    document.getElementById('selected-code').innerText = groupCode;
+    loginScreen.classList.add('hidden');
+    activityScreen.classList.remove('hidden');
+    masquerTousLesModules();
+    codeInfo.classList.remove('hidden');
+    if (escaladeModule) {
+        escaladeModule.classList.remove('hidden');
+        initEscaladeKiosk(selectedClass, groupCode);
+    }
+}
+
+// Affiche le pavé de saisie du code personnel de l'escalade classique.
+function renderPaveEscalade(index) {
+    const renderPave = (erreur) => {
+        activityTitle.innerText = 'Escalade — code personnel';
+        codeInfo.classList.add('hidden');
+        btnQuit.classList.remove('hidden');
+        codeList.className = 'block';
+        afficherPaveCode(codeList, {
+            titre: 'Escalade classique',
+            sousTitre: 'Entre ton numéro personnel',
+            emoji: '🧗',
+            maxLength: 4,
+            prefixe: 'esc',
+            erreur,
+            onValider: (numero) => {
+                const loc = index[numero];
+                if (!loc) {
+                    renderPave(`Code ${numero} inconnu. Vérifie auprès de ton prof.`);
+                    return;
+                }
+                selectionnerEscalade(`${loc.groupe}${loc.role}`, numero);
+            }
+        });
+    };
+    renderPave('');
+}
+
+// Grille de secours (config historique : effectifs par groupe).
+function renderGrilleEscalade(cfg) {
+    codeList.className = 'grid grid-cols-3 gap-3';
+    codeList.innerHTML = '';
+    Object.keys(cfg).forEach(cle => {
+        if (cle === 'activite' || cle === 'sousModules') return;
+        const val = cfg[cle];
+        const count = typeof val === 'number' ? val : (Array.isArray(val) ? val.length : 0);
+        for (let i = 0; i < count; i++) {
+            const code = `${cle}${i + 1}`;
+            const btn = document.createElement('button');
+            btn.className = "bg-blue-600 p-4 rounded-xl font-black text-white text-xl active:scale-95 transition-transform";
+            btn.innerText = code;
+            btn.onclick = () => selectionnerEscalade(code, '');
+            codeList.appendChild(btn);
+        }
+    });
+}
+
+// Prépare l'écran de login de l'escalade classique.
+// Renvoie true si l'écran a été pris en charge.
+function showLoginEscaladeClassique(config) {
+    // 1) Codes déjà présents dans la config principale.
+    const indexDirect = extraireIndexCodesEscalade(config);
+    if (indexDirect) {
+        renderPaveEscalade(indexDirect);
+        return true;
+    }
+
+    // 2) Config historique (effectifs) → on laisse la grille générique exister.
+    const aDesEffectifs = Object.keys(config).some(
+        cle => cle !== 'activite' && cle !== 'sousModules' && typeof config[cle] === 'number'
+    );
+    if (aDesEffectifs) return false;
+
+    // 3) Multi-ateliers : la config classique est stockée dans escalade/config.
+    const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
+    const cfgRef = ref(db, `${getEtab()}/profs/${profCode}/${selectedClass}/escalade/config`);
+    onValue(cfgRef, (snap) => {
+        const data = snap.val() || {};
+        const index = extraireIndexCodesEscalade(data);
+        const aDesGroupes = Object.keys(data).some(
+            cle => cle !== 'activite' && cle !== 'sousModules'
+        );
+        if (index) {
+            renderPaveEscalade(index);
+        } else if (aDesGroupes) {
+            renderGrilleEscalade(data);
+        } else {
+            codeList.className = 'grid grid-cols-3 gap-3';
+            codeList.innerHTML = '<p class="text-slate-400 text-center py-6">⏳ Aucun groupe transmis pour l\'instant.<br>Demande à ton prof de transmettre la configuration, puis recharge la page.</p>';
+        }
+    }, { onlyOnce: true });
+    return true;
+}
+
 function showLogin() {
     setContainerWidth(false);
     afficherElementsCO();
@@ -226,6 +368,7 @@ function showLogin() {
     activityScreen.classList.add('hidden');
     waitingScreen.classList.add('hidden');
     codeList.innerHTML = '';
+    codeList.className = 'grid grid-cols-3 gap-3';
     const config = currentConfig;
     activityTitle.innerText = "Choisis ton code";
     
@@ -233,6 +376,12 @@ function showLogin() {
         codeList.innerHTML = '<p class="text-red-400 text-center">Aucune activité transmise.<br>Veuillez patienter...</p>';
         return;
     }
+
+    // SPÉCIAL ESCALADE CLASSIQUE — saisie par code personnel (pavé numérique)
+    if (config.activite === 'escalade' && showLoginEscaladeClassique(config)) {
+        return;
+    }
+
         // SPÉCIAL GRILLES
     if (config.activite === 'grilles') {
         showLoginGrilles();
@@ -566,6 +715,89 @@ function showLoginContrats() {
 }
 
 // ============================================================
+// SPÉCIAL ACROSPORT
+// ============================================================
+function showLoginAcrosport() {
+    loginScreen.classList.add('hidden');
+    activityScreen.classList.remove('hidden');
+    waitingScreen.classList.add('hidden');
+
+    setContainerWidth(true);
+    masquerTousLesModules();
+
+    if (acrosportModule) {
+        acrosportModule.classList.remove('hidden');
+        acrosportModule.style.display = 'block';
+        initAcrosportKiosk(selectedClass);
+    } else {
+        console.error('[eleve] Conteneur acrosport-module introuvable !');
+    }
+
+    masquerElementsCO();
+}
+
+// ============================================================
+// ESCALADE — CHOIX DE L'ATELIER (multi-sous-modules)
+// ============================================================
+const ATELIERS_ESCALADE = {
+    contrats: { label: 'Contrats (évaluation par contrats)', emoji: '⛰️' },
+    suivi: { label: 'Suivi des réalisations', emoji: '🏔️' },
+    bloc: { label: 'Bloc Contest', emoji: '🧗' },
+    classique: { label: 'Escalade classique', emoji: '🧗' }
+};
+
+function afficherChoixAtelier() {
+    loginScreen.classList.add('hidden');
+    activityScreen.classList.remove('hidden');
+    waitingScreen.classList.add('hidden');
+    setContainerWidth(true);
+    masquerTousLesModules();
+
+    let el = document.getElementById('atelier-module');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'atelier-module';
+        el.className = 'space-y-4';
+        activityScreen.appendChild(el);
+    }
+    el.classList.remove('hidden');
+    el.style.display = 'block';
+
+    const sousModules = currentConfig.sousModules || [];
+    const boutons = sousModules.map(sm => {
+        const a = ATELIERS_ESCALADE[sm] || { label: sm, emoji: '🎯' };
+        return `<button onclick="window.choisirAtelier('${sm}')" class="w-full bg-slate-700 hover:bg-slate-600 py-10 px-6 rounded-2xl font-black text-2xl leading-snug text-white active:scale-95 transition-transform"><span class="block text-5xl mb-3">${a.emoji}</span><span class="block whitespace-normal break-words">${a.label}</span></button>`;
+    }).join('');
+
+    el.innerHTML = `
+        <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+            <h2 class="text-xl font-black text-white mb-1 text-center">Choisis ton atelier</h2>
+            <p class="text-xs text-slate-400 mb-4 text-center">Classe : ${selectedClass}</p>
+            <div class="space-y-3">${boutons}</div>
+        </div>
+    `;
+}
+
+window.choisirAtelier = function(sm) {
+    const atelierEl = document.getElementById('atelier-module');
+    if (atelierEl) {
+        atelierEl.style.display = 'none';
+        atelierEl.innerHTML = '';
+    }
+    if (sm === 'contrats') {
+        showLoginContrats();
+    } else if (sm === 'suivi') {
+        showLoginSuivi();
+    } else if (sm === 'bloc') {
+        currentConfig = { ...currentConfig, activite: 'bloccontest' };
+        showLogin();
+    } else if (sm === 'classique') {
+        currentConfig = { ...currentConfig, activite: 'escalade' };
+        showLogin();
+    }
+};
+
+// ============================================================
 // SPÉCIAL 1/2 FOND
 // ============================================================
 function showLoginDemiFond() {
@@ -645,6 +877,43 @@ function showLoginArcathlon() {
     onValue(arcConfigRef, (snap) => {
         const arcConfig = snap.val();
         const equipes = arcConfig?.equipes || {};
+
+        // Index code personnel → code interne (`${eqId}_${maillot}`).
+        // Disponible dès que la config a été (re)transmise avec `codeAutoEval`.
+        const parCode = {};
+        for (const [eqId, eqData] of Object.entries(equipes)) {
+            (eqData.membres || []).forEach(m => {
+                if (m.absent || m.inapte) return;
+                const num = String(m.codeAutoEval ?? '').trim();
+                if (!num) return;
+                parCode[num] = `${eqId}_${m.maillot}`;
+            });
+        }
+
+        if (Object.keys(parCode).length > 0) {
+            const renderPave = (erreur) => {
+                afficherPaveCode(arcModule, {
+                    titre: 'Arcathlon',
+                    sousTitre: 'Entre ton code personnel',
+                    emoji: '🏹',
+                    maxLength: 4,
+                    prefixe: 'arc',
+                    erreur,
+                    onValider: (numero) => {
+                        const code = parCode[numero];
+                        if (!code) {
+                            renderPave(`Code ${numero} inconnu. Vérifie auprès de ton prof.`);
+                            return;
+                        }
+                        window.selectMaillotArcathlon(code);
+                    }
+                });
+            };
+            renderPave('');
+            return;
+        }
+
+        // Repli (ancienne config sans codeAutoEval) : sélection par équipe.
         let html = `<div class="text-center py-6"><h2 class="text-2xl font-black text-white mb-4">Choisis ton équipe</h2><div class="grid grid-cols-2 md:grid-cols-3 gap-4 max-w-md mx-auto">`;
         let hasEquipes = false;
         for (const [eqId, eqData] of Object.entries(equipes)) {
@@ -755,6 +1024,7 @@ function showLoginArcathlon() {
 // ============================================================
 function selectCode(code) {
     selectedCode = code;
+    selectedCodeAutoEval = '';
     document.getElementById('selected-code').innerText = code;
     loginScreen.classList.add('hidden');
     activityScreen.classList.remove('hidden');
@@ -872,6 +1142,7 @@ window.resetToLogin = resetToLogin;
 // ============================================================
 export function getSelectedClass() { return selectedClass; }
 export function getSelectedCode() { return selectedCode; }
+export function getSelectedCodeAutoEval() { return selectedCodeAutoEval; }
 export function getDB() { return db; }
 export function getConfig() { return currentConfig; }
 
@@ -879,6 +1150,7 @@ export function resetToLogin() {
     setContainerWidth(false);
 
     selectedCode = '';
+    selectedCodeAutoEval = '';
     document.getElementById('selected-code').innerText = '--';
 
     if (osModule) {
@@ -909,6 +1181,15 @@ export function resetToLogin() {
         contratsModule.style.display = 'none';
         contratsModule.innerHTML = '';
     }
+    if (acrosportModule) {
+        acrosportModule.style.display = 'none';
+        acrosportModule.innerHTML = '';
+    }
+    const atelierEl = document.getElementById('atelier-module');
+    if (atelierEl) {
+        atelierEl.style.display = 'none';
+        atelierEl.innerHTML = '';
+    }
 
     const ppgModuleEl = document.getElementById('ppg-module');
     if (ppgModuleEl) {
@@ -919,6 +1200,7 @@ export function resetToLogin() {
     if (typeof cleanupDemiFondKiosk === 'function') cleanupDemiFondKiosk();
     if (typeof cleanupSuiviKiosk === 'function') cleanupSuiviKiosk();
     if (typeof cleanupContratsKiosk === 'function') cleanupContratsKiosk();
+    if (typeof cleanupAcrosportKiosk === 'function') cleanupAcrosportKiosk();
     if (typeof cleanupGrillesKiosk === 'function') cleanupGrillesKiosk();
     if (typeof cleanupRelaisKiosk === 'function') cleanupRelaisKiosk();
 

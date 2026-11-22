@@ -51,7 +51,6 @@ export const MENU = [
         items: [
             { id: 'tools', icon: '🔧', label: 'Utilitaires', view: 'tools' },
             { id: 'scancamera', icon: '📷', label: 'Scan Caméra', view: 'scancamera' },
-            { id: 'sync', icon: '🔁', label: 'Sync', view: 'sync' },
         ]
     },
 ];

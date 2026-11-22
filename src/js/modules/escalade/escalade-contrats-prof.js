@@ -433,7 +433,7 @@ window.contratsSupprimerErreur = function(index) {
 window.contratsEnregistrer = async function() {
     if (!currentClasse || !config) return;
     try {
-        await setContratsConfig(currentClasse, config);
+        await setContratsConfig(currentClasse, { ...config, codes: codesValidesClasse(currentClasse) });
         alert('✅ Configuration enregistrée.');
     } catch (err) {
         console.error(err);
@@ -446,7 +446,7 @@ window.contratsReinitialiser = async function() {
     if (!confirm(`⚠️ Réinitialiser la config avec les valeurs par défaut ?\nCela remplacera tes contrats, couleurs et épreuves.`)) return;
     config = construireConfigContratsDefaut();
     try {
-        await setContratsConfig(currentClasse, config);
+        await setContratsConfig(currentClasse, { ...config, codes: codesValidesClasse(currentClasse) });
         alert(`✅ Config réinitialisée. Clique « Transmettre » pour l'envoyer aux iPads.`);
     } catch (err) {
         console.error(err);
@@ -725,23 +725,35 @@ function ficheLigneEvaluation(ev, roles) {
     `;
 }
 
+// Codes personnels valides de la classe (lus en local, jamais transmis nominativement).
+function codesValidesClasse(classe) {
+    return getExistingEleves(classe)
+        .map(e => e.codeAutoEval)
+        .filter(c => c !== undefined && c !== null && String(c).trim() !== '')
+        .map(c => String(c).trim());
+}
+
 // ============================================================
 // TRANSMISSION (activité dédiée) + ENREGISTREMENT MODULE
 // ============================================================
-window.contratsTransmettre = async function() {
+window.contratsTransmettre = async function(classeArg, opts = {}) {
+    if (classeArg) currentClasse = classeArg;
     if (!currentClasse) return alert('Sélectionne une classe.');
-    if (!config) return;
+    // Si le module n'a jamais été ouvert (ou si le listener Firebase n'a pas encore
+    // répondu), on transmet la configuration par défaut plutôt que d'échouer en silence.
+    if (!config) config = construireConfigContratsDefaut();
 
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
     const baseProf = `${getEtab()}/profs/${profCode}`;
 
     try {
-        await setContratsConfig(currentClasse, config);
+        await setContratsConfig(currentClasse, { ...config, codes: codesValidesClasse(currentClasse) });
         await set(ref(db, `${baseProf}/${currentClasse}/config`), { activite: 'escalade-contrats' });
         await set(ref(db, `${baseProf}/active_classes/${currentClasse}`), true);
-        alert('✅ Contrats transmis aux iPads !');
+        if (!opts.silencieux) alert('✅ Contrats transmis aux iPads !');
     } catch (err) {
         console.error(err);
+        if (opts.silencieux) throw err;
         alert(`❌ Erreur transmission : ${err.message}`);
     }
 };

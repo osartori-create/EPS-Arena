@@ -6,6 +6,7 @@
 import { listenContratsConfig, listenContratsEvaluations, addContratsEvaluation } from './escalade-contrats-firebase.js';
 import { evaluerContrat, scoreErreur } from './escalade-contrats-core.js';
 import { COTATION_CHIFFRES } from './escalade-contrats-config.js';
+import { afficherPaveCode } from '../../ui/eleve/saisie-code-kiosk.js';
 
 let currentClasse = '';
 let currentCode = '';
@@ -98,59 +99,159 @@ function mascotteHTML(c, taille) {
 }
 
 // ============================================================
+// PROGRESSION — feedback « où j'en suis / où je vais »
+// ============================================================
+// Liste ordonnée des couleurs (une entrée par couleur, dans l'ordre du rôle).
+function couleursProgression(role) {
+    const contrats = role?.contrats || [];
+    const couleurs = [];
+    contrats.forEach(c => {
+        if (!couleurs.some(x => x.label === c.label)) {
+            couleurs.push({
+                label: c.label,
+                couleur: c.couleur,
+                titre: c.titre || c.label,
+                emoji: c.emoji,
+                image: c.image,
+                imagePos: c.imagePos
+            });
+        }
+    });
+    return couleurs;
+}
+
+// Détermine les couleurs validées par l'élève (code courant).
+// labelSupplementaire : couleur à compter en plus (validation qui vient d'être envoyée).
+function positionEleve(role, labelSupplementaire) {
+    role = role || currentRole;
+    const couleurs = couleursProgression(role);
+    const labelParContrat = {};
+    (role?.contrats || []).forEach(c => { labelParContrat[c.id] = c.label; });
+
+    const labelsValides = new Set();
+    Object.values(mesEvaluations || {}).forEach(ev => {
+        if (!ev || ev.code !== currentCode || !ev.valide) return;
+        if (role?.id && ev.role && ev.role !== role.id) return;
+        const lbl = labelParContrat[ev.contrat];
+        if (lbl) labelsValides.add(lbl);
+    });
+    if (labelSupplementaire) labelsValides.add(labelSupplementaire);
+
+    let idxAtteint = -1;
+    couleurs.forEach((col, i) => { if (labelsValides.has(col.label)) idxAtteint = i; });
+    return { couleurs, idxAtteint, labelsValides };
+}
+
+// Mascotte (sprite) ou pastille de couleur si le rôle n'a pas d'image.
+function progressionMascotte(col, taille) {
+    if (col.image) return mascotteHTML(col, taille);
+    const h = Math.round(taille * 1.5);
+    return `<div class="shrink-0 rounded-xl" style="width:${taille}px;height:${h}px;background:${col.couleur};"></div>`;
+}
+
+// Bloc visuel de progression : mascottes alignées + niveau actuel + objectif.
+function progressionHTML(role, labelSupplementaire) {
+    role = role || currentRole;
+    const { couleurs, idxAtteint, labelsValides } = positionEleve(role, labelSupplementaire);
+    if (couleurs.length === 0) return '';
+
+    const cellules = couleurs.map((col, i) => {
+        const atteint = labelsValides.has(col.label);
+        const actuel = i === idxAtteint;
+        const objectif = !atteint && i === idxAtteint + 1;
+        const dim = (atteint || objectif) ? '' : 'opacity-25 grayscale';
+        let ring = '';
+        if (actuel) ring = 'ring-4 ring-emerald-400';
+        else if (objectif) ring = 'ring-4 ring-amber-400 animate-pulse';
+        let badge = '<span class="text-sm leading-none opacity-0">·</span>';
+        if (actuel) badge = '<span class="text-emerald-400 text-sm leading-none">✓</span>';
+        else if (objectif) badge = '<span class="text-amber-400 text-sm leading-none">🎯</span>';
+        else if (atteint) badge = '<span class="text-emerald-400/60 text-sm leading-none">✓</span>';
+        return `
+            <div class="flex flex-col items-center gap-1 ${dim}">
+                <div class="rounded-xl ${ring}">${progressionMascotte(col, 40)}</div>
+                <div class="text-[10px] font-bold text-slate-300 text-center leading-tight w-16">${col.titre}</div>
+                <div class="h-4">${badge}</div>
+            </div>
+        `;
+    });
+
+    const items = cellules.join('<div class="text-slate-600 text-lg px-0.5">›</div>');
+    const actuelle = idxAtteint >= 0 ? couleurs[idxAtteint] : null;
+    const suivante = couleurs[idxAtteint + 1] || null;
+    const toutValide = couleurs.every(col => labelsValides.has(col.label));
+
+    const ligneActuelle = actuelle
+        ? `Tu es au niveau <b class="text-emerald-400">${actuelle.titre}</b>.`
+        : 'Aucun niveau validé pour le moment.';
+    const ligneObjectif = suivante
+        ? `Prochain objectif : <b class="text-amber-400">${suivante.titre}</b>.`
+        : (toutValide ? '🏆 Tu as tout validé, bravo !' : 'Continue, tu progresses !');
+
+    return `
+        <div class="bg-slate-900 p-4 rounded-2xl border border-slate-700 mb-4 max-w-2xl mx-auto">
+            <p class="text-xs font-black text-slate-400 uppercase mb-3 text-center">Ma progression${role?.label ? ' · ' + role.label : ''}</p>
+            <div class="flex items-center justify-center flex-wrap gap-y-2">${items}</div>
+            <p class="text-xs text-slate-300 mt-3 text-center">${ligneActuelle}</p>
+            <p class="text-xs text-slate-300 text-center mt-0.5">${ligneObjectif}</p>
+        </div>
+    `;
+}
+
+// ============================================================
 // ÉCRAN 1 — SAISIE DU NUMÉRO PERSONNEL
 // ============================================================
 function afficherSaisieNumero() {
     currentCode = '';
     currentRole = null;
     currentContrat = null;
-    const container = viderContainer();
 
+    const renderPave = (erreur = '') => {
+        afficherPaveCode(getContainer(), {
+            titre: 'Contrats escalade',
+            sousTitre: 'Entre ton numéro personnel',
+            emoji: '⛰️',
+            maxLength: 4,
+            prefixe: 'contrats',
+            erreur,
+            onQuitter: () => window.contratsKioskQuitter(),
+            labelQuitter: '← Quitter',
+            onValider: (numero) => {
+                const codes = Array.isArray(currentConfig?.codes) ? currentConfig.codes : null;
+                if (codes && codes.length > 0 && !codes.includes(numero)) {
+                    renderPave(`Code ${numero} inconnu. Vérifie auprès de ton prof.`);
+                    return;
+                }
+                currentCode = numero;
+                afficherProgression();
+            }
+        });
+    };
+    renderPave('');
+}
+
+// ============================================================
+// ÉCRAN 1bis — MA PROGRESSION (feedback « où j'en suis / où je vais »)
+// ============================================================
+function afficherProgression() {
+    const container = viderContainer();
+    const rolePrincipal = rolesActifs()[0] || null;
+    const prog = progressionHTML(rolePrincipal, null);
     container.innerHTML = `
-        <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 text-center">
-            <div class="text-4xl mb-2">⛰️</div>
-            <h2 class="text-xl font-black text-white mb-1">Contrats escalade</h2>
-            <p class="text-sm text-slate-400 mb-4">Entre ton numéro personnel</p>
-            <div id="contrats-numero-display" class="bg-slate-950 border-2 border-slate-700 rounded-2xl h-16 flex items-center justify-center text-4xl font-black tracking-[0.4em] text-emerald-400 mb-4"></div>
-            <div id="contrats-keypad" class="grid grid-cols-3 gap-3 max-w-xs mx-auto"></div>
-            <button onclick="window.contratsKioskQuitter()" class="mt-5 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Quitter</button>
+        <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+            <div class="text-4xl mb-1 text-center">👋</div>
+            <h2 class="text-xl font-black text-white mb-1 text-center">Numéro <span class="text-yellow-400">${currentCode}</span></h2>
+            <p class="text-xs text-slate-400 mb-4 text-center">Voici où tu en es dans tes contrats.</p>
+            ${prog || '<p class="text-sm text-slate-400 text-center mb-4">Aucun contrat défini pour le moment.</p>'}
+            <button onclick="window.contratsKioskContinuer()" class="w-full bg-blue-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">▶️ Choisir mon rôle</button>
+            <button onclick="window.contratsKioskEleveSuivant()" class="mt-3 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Changer de numéro</button>
         </div>
     `;
-
-    let numero = '';
-    const display = document.getElementById('contrats-numero-display');
-    const keypad = document.getElementById('contrats-keypad');
-
-    const digits = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0];
-    digits.forEach(d => {
-        const btn = document.createElement('button');
-        btn.className = 'bg-slate-700 hover:bg-slate-600 h-16 rounded-xl text-2xl font-black text-white active:scale-95 transition-transform';
-        btn.textContent = d;
-        btn.onclick = () => {
-            if (numero.length < 4) {
-                numero += d;
-                display.textContent = numero;
-            }
-        };
-        keypad.appendChild(btn);
-    });
-
-    const effacer = document.createElement('button');
-    effacer.className = 'bg-red-700 hover:bg-red-600 h-16 rounded-xl text-sm font-black text-white active:scale-95';
-    effacer.textContent = '⌫';
-    effacer.onclick = () => { numero = numero.slice(0, -1); display.textContent = numero; };
-    keypad.appendChild(effacer);
-
-    const valider = document.createElement('button');
-    valider.className = 'bg-emerald-600 hover:bg-emerald-500 h-16 rounded-xl text-sm font-black text-white active:scale-95 col-span-3';
-    valider.textContent = '✅ Valider';
-    valider.onclick = () => {
-        if (!numero) return;
-        currentCode = numero;
-        afficherRoles();
-    };
-    keypad.appendChild(valider);
 }
+
+window.contratsKioskContinuer = function() {
+    afficherRoles();
+};
 
 // ============================================================
 // ÉCRAN 2 — CHOIX DU RÔLE
@@ -172,8 +273,9 @@ function afficherRoles() {
     const icones = { grimpeur: '🧗', assureur: '🪢', citoyen: '🤝' };
     const boutons = roles.map(r => `
         <button onclick="window.contratsKioskChoisirRole('${r.id}')"
-                class="w-full bg-slate-700 hover:bg-slate-600 py-5 rounded-2xl font-black text-lg text-white active:scale-95 transition-transform">
-            ${icones[r.id] || '🎯'} ${r.label}
+                class="w-full bg-slate-700 hover:bg-slate-600 py-8 px-4 rounded-2xl font-black text-xl text-white active:scale-95 transition-transform">
+            <span class="block text-4xl mb-2">${icones[r.id] || '🎯'}</span>
+            <span class="block whitespace-normal break-words">${r.label}</span>
         </button>
     `).join('');
 
@@ -225,11 +327,11 @@ function afficherContrats() {
 
     const boutons = couleursDistinctes().map(c => `
         <button onclick="window.contratsKioskChoisirCouleur('${c.label}')"
-                class="w-full py-4 rounded-2xl font-black text-lg active:scale-95 transition-transform"
+                class="w-full py-6 px-4 rounded-2xl font-black text-xl active:scale-95 transition-transform"
                 style="background:${c.couleur}; color:${texteLisible(c.couleur)} !important;">
-            <div class="flex items-center justify-center gap-3">
-                ${mascotteHTML(c, 44)}
-                <span>${c.titre || c.label}</span>
+            <div class="flex flex-col items-center gap-2">
+                ${mascotteHTML(c, 56)}
+                <span class="whitespace-normal break-words">${c.titre || c.label}</span>
             </div>
         </button>
     `).join('');
@@ -259,13 +361,13 @@ function afficherNumeros(label) {
 
     const boutons = contrats.map((c, idx) => `
         <button onclick="window.contratsKioskChoisirContrat('${c.id}')"
-                class="w-full py-3 px-3 rounded-2xl font-black active:scale-95 transition-transform text-left"
+                class="w-full py-4 px-3 rounded-2xl font-black active:scale-95 transition-transform text-left"
                 style="background:${c.couleur}; color:${texteLisible(c.couleur)} !important;">
             <div class="flex items-center gap-3">
-                ${mascotteHTML(c, 40)}
+                ${mascotteHTML(c, 48)}
                 <div>
-                    <div class="text-lg">${c.titre || c.label} ${idx + 1}</div>
-                    <div class="text-xs font-normal opacity-90 mt-1">${c.descriptif || ''}</div>
+                    <div class="text-xl whitespace-normal break-words">${c.titre || c.label} ${idx + 1}</div>
+                    <div class="text-sm font-normal opacity-90 mt-1 whitespace-normal break-words">${c.descriptif || ''}</div>
                 </div>
             </div>
         </button>
@@ -511,11 +613,13 @@ window.contratsKioskEnvoyer = function() {
 
 function afficherConfirmation(valide) {
     const container = viderContainer();
+    const prog = progressionHTML(currentRole, valide ? currentContrat?.label : null);
     container.innerHTML = `
         <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 text-center">
             <div class="text-6xl mb-4">${valide ? '🎉' : '💪'}</div>
             <h2 class="text-2xl font-black text-white mb-2">${valide ? 'Contrat validé !' : 'Presque !'}</h2>
             <p class="text-slate-400 text-sm mb-4">${valide ? `Bravo, contrat ${currentContrat.label} réussi.` : 'Continue, tu vas y arriver.'}</p>
+            ${prog}
             <button onclick="window.contratsKioskEleveSuivant()" class="w-full bg-blue-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">🔄 Élève suivant</button>
             <button onclick="window.contratsKioskQuitter()" class="mt-3 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Quitter</button>
         </div>

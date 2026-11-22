@@ -340,7 +340,9 @@ export async function transmettreArcathlonConfig() {
                 vma: m.vma || 0,
                 absent: m.absent || false,
                 inapte: m.inapte || false,
-                code: `${eq.id}_${m.maillot}`
+                code: `${eq.id}_${m.maillot}`,
+                // Code personnel (kiosque) : permet la saisie au pavé. Aucun nom transmis.
+                codeAutoEval: (m.codeAutoEval === undefined || m.codeAutoEval === null) ? '' : String(m.codeAutoEval)
             }))
         };
         eq.membres.forEach(m => {

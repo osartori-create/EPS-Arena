@@ -33,6 +33,36 @@ function getEscaladeModeKey() {
     return `eps_arena_escalade_mode_${cl}`;
 }
 
+// Sous-modules escalade activables simultanément (kiosk multi-ateliers).
+const SOUS_MODULES_ESCALADE = [
+    { id: 'contrats', label: 'Contrats (évaluation par contrats)' },
+    { id: 'suivi', label: 'Suivi des réalisations' },
+    { id: 'bloc', label: 'Bloc Contest' },
+    { id: 'classique', label: 'Escalade classique' }
+];
+
+// Courte description affichée quand on clique sur un bouton de mode (vue de configuration).
+const DESCRIPTIONS_MODULES = {
+    classic: 'Cordées et voies : répartis les élèves en groupes et enregistre leurs montées (hauteur, cotation, points).',
+    bloc: 'Défis de blocs notés (score + décote) avec classement par équipe.',
+    suivi: 'Tableau de suivi des montées et de la progression de chaque élève, par secteur et voie.',
+    contrats: 'Évaluation par contrats (grimpeur, dégaines, erreurs) validés au fil de la séance/séquence.'
+};
+
+function getSousModulesKey() {
+    const cl = document.getElementById('selectClasse')?.value || 'default';
+    return `eps_arena_escalade_sous_modules_${cl}`;
+}
+
+function getSousModulesActifs() {
+    const saved = JSON.parse(localStorage.getItem(getSousModulesKey()) || 'null');
+    return (Array.isArray(saved) && saved.length) ? saved : ['classique'];
+}
+
+function setSousModulesActifs(liste) {
+    localStorage.setItem(getSousModulesKey(), JSON.stringify(liste));
+}
+
 export function initEscaladeModeSelector() {
     const escView = document.getElementById('viewEscaladeSettings');
     if (!escView) {
@@ -51,10 +81,12 @@ export function initEscaladeModeSelector() {
     selector.id = 'escalade-mode-selector';
     selector.className = 'flex flex-wrap gap-2 mb-4 bg-slate-800 p-3 rounded-2xl border border-slate-700';
     selector.innerHTML = `
+        <div class="w-full text-xs font-black uppercase tracking-wider text-slate-400">① Vue de configuration</div>
         <button id="escalade-mode-classic" class="px-4 py-2 rounded-xl font-black text-xs uppercase bg-blue-600 text-white">🧗 Escalade classique</button>
         <button id="escalade-mode-bloc" class="px-4 py-2 rounded-xl font-black text-xs uppercase bg-slate-700 text-slate-300">🧗 Bloc Contest</button>
         <button id="escalade-mode-suivi" class="px-4 py-2 rounded-xl font-black text-xs uppercase bg-slate-700 text-slate-300">🏔️ Suivi des réalisations</button>
         <button id="escalade-mode-contrats" class="px-4 py-2 rounded-xl font-black text-xs uppercase bg-slate-700 text-slate-300">⛰️ Contrats</button>
+        <div id="escalade-mode-description" class="w-full text-xs text-slate-300 bg-slate-900/70 border border-slate-700 p-2 rounded-lg leading-snug"></div>
     `;
     // Insérer en haut de la vue
     escView.prepend(selector);
@@ -71,7 +103,26 @@ export function initEscaladeModeSelector() {
     document.getElementById('escalade-mode-contrats').addEventListener('click', () => {
         setEscaladeMode('contrats');
     });
-    
+
+    // Sélecteur des sous-modules actifs (multi-ateliers kiosk).
+    const smRow = document.createElement('div');
+    smRow.className = 'w-full mt-2 pt-2 border-t border-slate-700 flex flex-wrap items-center gap-3 text-xs';
+    let smHtml = '<span class="w-full text-xs font-black uppercase tracking-wider text-slate-400">② Ateliers sur les iPads — en mode Contrats/Suivi/Bloc, « Transmettre » envoie uniquement la vue affichée ; en classique, les cases cochées</span>';
+    SOUS_MODULES_ESCALADE.forEach(sm => {
+        smHtml += `<label class="flex items-center gap-1 text-slate-300 font-bold cursor-pointer"><input type="checkbox" class="sm-check" data-sm="${sm.id}"> ${sm.label}</label>`;
+    });
+    smRow.innerHTML = smHtml;
+    selector.appendChild(smRow);
+
+    const actifs = getSousModulesActifs();
+    smRow.querySelectorAll('.sm-check').forEach(cb => {
+        cb.checked = actifs.includes(cb.dataset.sm);
+        cb.addEventListener('change', () => {
+            const liste = [...smRow.querySelectorAll('.sm-check:checked')].map(x => x.dataset.sm);
+            setSousModulesActifs(liste);
+        });
+    });
+
     // Restaurer le mode sauvegardé (par classe), sinon classique.
     const saved = localStorage.getItem(getEscaladeModeKey());
     setEscaladeMode(saved === 'bloc' || saved === 'suivi' || saved === 'contrats' ? saved : 'classic');
@@ -105,6 +156,9 @@ function setEscaladeMode(mode) {
     if (btnBloc) btnBloc.className = (mode === 'bloc') ? clsOn : clsOff;
     if (btnSuivi) btnSuivi.className = (mode === 'suivi') ? clsOn : clsOff;
     if (btnContrats) btnContrats.className = (mode === 'contrats') ? clsOn : clsOff;
+
+    const descEl = document.getElementById('escalade-mode-description');
+    if (descEl) descEl.textContent = DESCRIPTIONS_MODULES[mode] || '';
 
     const activeClasse = document.getElementById('selectClasse') ? document.getElementById('selectClasse').value : '';
 
@@ -170,37 +224,94 @@ export function initKiosk(classe, code) {
 // ============================================================
 
 export async function transmettre(classe) {
-    if (escaladeMode === 'bloc') {
-        await transmettreConfigBloc();
-        return;
+    // Bouton global « Transmettre aux iPads » : contextuel.
+    // - En mode Contrats / Suivi / Bloc (vue de configuration ①), on transmet
+    //   uniquement l'atelier affiché (l'utilisateur voit ce qu'il transmet).
+    // - En mode classique, on transmet les ateliers cochés dans ② (multi-ateliers).
+    let sousModules;
+    if (escaladeMode === 'contrats' || escaladeMode === 'suivi' || escaladeMode === 'bloc') {
+        sousModules = [escaladeMode];
+    } else {
+        sousModules = getSousModulesActifs();
     }
-    if (escaladeMode === 'suivi') {
-        if (window.suiviTransmettre) { await window.suiviTransmettre(); }
-        return;
-    }
-    if (escaladeMode === 'contrats') {
-        if (window.contratsTransmettre) { await window.contratsTransmettre(); }
-        return;
-    }
+    if (!sousModules.length) return alert('Coche au moins un atelier à transmettre.');
+    if (!classe) return alert('Sélectionnez une classe.');
 
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
     const baseProf = `${getEtab()}/profs/${profCode}`;
+    const { ref, set, db } = await import('../../core/firebase-service.js');
+
+    const erreurs = [];
+
+    // 1. Transmettre la config de chaque sous-module actif.
+    for (const sm of sousModules) {
+        try {
+            if (sm === 'contrats') {
+                if (window.contratsTransmettre) await window.contratsTransmettre(classe, { silencieux: true });
+            } else if (sm === 'suivi') {
+                if (window.suiviTransmettre) await window.suiviTransmettre(classe, { silencieux: true });
+            } else if (sm === 'bloc') {
+                await transmettreConfigBloc(classe, { silencieux: true });
+            } else if (sm === 'classique') {
+                await transmettreClassique(classe, baseProf, ref, set, db);
+            }
+        } catch (err) {
+            console.warn('[Escalade] Erreur transmission sous-module', sm, err);
+            erreurs.push(sm);
+        }
+    }
+
+    // 2. Activer le côté kiosk.
+    //    - Plusieurs sous-modules : le kiosk affiche le choix de l'atelier.
+    //    - Un seul sous-module : on écrit l'activité correspondante (tableau ci-dessous).
+    //    - On écrase toujours la config racine pour éviter une config résiduelle.
+    //      (une ancienne config multi-ateliers ferait apparaître des ateliers fantômes).
+    const reussis = sousModules.filter(sm => !erreurs.includes(sm));
+    if (reussis.length === 0) {
+        return alert(`❌ Aucun atelier n'a pu être transmis (${erreurs.join(', ')}).`);
+    }
+    const labelDe = (id) => (SOUS_MODULES_ESCALADE.find(s => s.id === id) || {}).label || id;
+    if (reussis.length > 1) {
+        await set(ref(db, `${baseProf}/${classe}/config`), { activite: 'escalade', sousModules: reussis });
+    } else {
+        const ACTIVITE_PAR_MODULE = { contrats: 'escalade-contrats', suivi: 'escalade-suivi', bloc: 'bloccontest', classique: 'escalade' };
+        await set(ref(db, `${baseProf}/${classe}/config`), { activite: ACTIVITE_PAR_MODULE[reussis[0]] || 'escalade' });
+    }
+    await set(ref(db, `${baseProf}/active_classes/${classe}`), true);
+    const labels = reussis.map(labelDe);
+    if (erreurs.length) {
+        alert(`⚠️ Activé : ${labels.join(', ')} — erreur(s) sur : ${erreurs.join(', ')}.`);
+    } else {
+        alert(`✅ Atelier(s) activé(s) pour les iPads : ${labels.join(', ')}.`);
+    }
+}
+
+// Transmet les groupes/assignations de l'escalade classique (chemin dédié).
+async function transmettreClassique(classe, baseProf, ref, set, db) {
     const configData = JSON.parse(localStorage.getItem(`eps_arena_escalade_assignments_${classe}`) || '{}');
     configData.activite = 'escalade';
-    
+
+    // Roster local (prof) pour résoudre eleveId → codeAutoEval. Aucun nom transmis.
+    const eleves = JSON.parse(localStorage.getItem(`eps_arena_eleves_${classe}`) || '[]');
+    const codeParId = {};
+    eleves.forEach(e => {
+        if (e && e.id !== undefined && e.id !== null) {
+            codeParId[String(e.id)] = (e.codeAutoEval === undefined || e.codeAutoEval === null) ? '' : String(e.codeAutoEval);
+        }
+    });
+
     const localMapping = {};
     Object.keys(configData).forEach(lettre => {
         if (lettre !== 'activite' && Array.isArray(configData[lettre])) {
-            localMapping[`${classe}_${lettre}`] = configData[lettre];
-            configData[lettre] = configData[lettre].length;
+            const ids = configData[lettre];
+            localMapping[`${classe}_${lettre}`] = ids;
+            // On transmet les codes personnels (parallèles aux ids) pour le pavé kiosque.
+            configData[lettre] = ids.map(id => codeParId[String(id)] || '');
         }
     });
-    
+
     localStorage.setItem(`eps_arena_local_mapping_${classe}`, JSON.stringify(localMapping));
-    
-    const { ref, set, db } = await import('../../core/firebase-service.js');
-    await set(ref(db, `${baseProf}/${classe}/config`), configData);
-    await set(ref(db, `${baseProf}/active_classes/${classe}`), true);
+    await set(ref(db, `${baseProf}/${classe}/escalade/config`), configData);
 }
 
 // ============================================================

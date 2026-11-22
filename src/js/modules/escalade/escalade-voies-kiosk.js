@@ -14,6 +14,7 @@ import {
     HAUTEUR_ECHEC_MIN,
     BADGES
 } from './escalade-voies-config.js';
+import { afficherPaveCode } from '../../ui/eleve/saisie-code-kiosk.js';
 
 let currentClasse = '';
 let currentCode = '';
@@ -99,68 +100,33 @@ function afficherSaisieNumero() {
     currentCode = '';
     saisie.secteur = null;
     saisie.voie = null;
-    const container = viderContainer();
 
-    container.innerHTML = `
-        <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 text-center">
-            <div class="text-4xl mb-2">🧗</div>
-            <h2 class="text-xl font-black text-white mb-1">Suivi des voies</h2>
-            <p class="text-sm text-slate-400 mb-4">Entre ton numéro personnel</p>
-            <div id="suivi-numero-display" class="bg-slate-950 border-2 border-slate-700 rounded-2xl h-16 flex items-center justify-center text-4xl font-black tracking-[0.4em] text-emerald-400 mb-4"></div>
-            <div id="suivi-keypad" class="grid grid-cols-3 gap-3 max-w-xs mx-auto"></div>
-        </div>
-    `;
-
-    let numero = '';
-    const display = document.getElementById('suivi-numero-display');
-
-    const buildKeypad = () => {
-        const keypad = document.getElementById('suivi-keypad');
-        keypad.innerHTML = '';
-        for (let i = 1; i <= 9; i++) {
-            const btn = document.createElement('button');
-            btn.className = 'bg-slate-700 hover:bg-slate-600 h-16 rounded-xl text-2xl font-black text-white active:scale-95 transition-transform';
-            btn.textContent = i;
-            btn.onclick = () => {
-                if (numero.length < 4) {
-                    numero += i;
-                    display.textContent = numero;
+    const renderPave = (erreur = '') => {
+        afficherPaveCode(getContainer(), {
+            titre: 'Suivi des voies',
+            sousTitre: 'Entre ton numéro personnel',
+            emoji: '🧗',
+            maxLength: 4,
+            prefixe: 'suivi',
+            erreur,
+            onQuitter: () => {
+                cleanupSuiviKiosk();
+                if (typeof window.resetToLogin === 'function') window.resetToLogin();
+            },
+            labelQuitter: '← Quitter',
+            onValider: (numero) => {
+                const codes = Array.isArray(config?.codes) ? config.codes : null;
+                if (codes && codes.length > 0 && !codes.includes(numero)) {
+                    renderPave(`Code ${numero} inconnu. Vérifie auprès de ton prof.`);
+                    return;
                 }
-            };
-            keypad.appendChild(btn);
-        }
-        const effacer = document.createElement('button');
-        effacer.className = 'bg-red-950 text-red-400 h-16 rounded-xl text-xs font-black uppercase border border-red-800 active:bg-red-800';
-        effacer.textContent = 'Effacer';
-        effacer.onclick = () => {
-            numero = '';
-            display.textContent = '';
-        };
-        keypad.appendChild(effacer);
-
-        const zero = document.createElement('button');
-        zero.className = 'bg-slate-700 hover:bg-slate-600 h-16 rounded-xl text-2xl font-black text-white active:scale-95';
-        zero.textContent = '0';
-        zero.onclick = () => {
-            if (numero.length < 4) {
-                numero += '0';
-                display.textContent = numero;
+                currentCode = numero;
+                ecouterMesMontees();
+                afficherChoixMode();
             }
-        };
-        keypad.appendChild(zero);
-
-        const ok = document.createElement('button');
-        ok.className = 'bg-emerald-600 text-white h-16 rounded-xl text-xs font-black uppercase active:bg-emerald-700';
-        ok.textContent = 'OK';
-        ok.onclick = () => {
-            if (!numero) return;
-            currentCode = numero;
-            ecouterMesMontees();
-            afficherChoixMode();
-        };
-        keypad.appendChild(ok);
+        });
     };
-    buildKeypad();
+    renderPave('');
 }
 
 // ============================================================

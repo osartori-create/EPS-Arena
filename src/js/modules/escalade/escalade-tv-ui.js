@@ -55,7 +55,20 @@ export async function renderEscaladeTV() {
 
     container.innerHTML = '<p style="text-align:center; color: #64748b; margin-top: 50px;">En attente des performances...</p>';
 
-    if (currentEscaladeMode === 'classic') {
+    if (currentEscaladeMode === 'contrats') {
+        import('./escalade-contrats-tv.js')
+            .then(m => {
+                if (!m.renderContratsTV) {
+                    container.innerHTML = '<p style="text-align:center; color:#ef4444; margin-top:50px;">Module Contrats TV indisponible.</p>';
+                    return;
+                }
+                currentUnsub = m.renderContratsTV(container, classe) || null;
+            })
+            .catch(err => {
+                console.error('Erreur TV Contrats :', err);
+                container.innerHTML = '<p style="text-align:center; color:#ef4444; margin-top:50px;">Erreur de chargement de la TV Contrats.</p>';
+            });
+    } else if (currentEscaladeMode === 'classic') {
         const monteesRef = ref(db, monteesPath);
         currentUnsub = onValue(monteesRef, async (snap) => {
             const montees = snap.val() || {};

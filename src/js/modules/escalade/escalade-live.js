@@ -76,7 +76,20 @@ export function renderEscaladeLive() {
 
     container.innerHTML = '<p class="text-slate-500 text-center">Chargement...</p>';
 
-    if (currentEscaladeMode === 'classic') {
+    if (currentEscaladeMode === 'contrats') {
+        import('./escalade-contrats-live.js')
+            .then(m => {
+                if (!m.renderContratsLive) {
+                    container.innerHTML = '<p class="text-red-400 text-center">Module Contrats Live indisponible.</p>';
+                    return;
+                }
+                currentUnsub = m.renderContratsLive(container, classe) || null;
+            })
+            .catch(err => {
+                console.error('Erreur Live Contrats :', err);
+                container.innerHTML = '<p class="text-red-400 text-center">Erreur de chargement du Live Contrats.</p>';
+            });
+    } else if (currentEscaladeMode === 'classic') {
         const monteesRef = ref(db, monteesPath);
         currentUnsub = onValue(monteesRef, (snap) => {
             escaladeMontees = snap.val() || {};

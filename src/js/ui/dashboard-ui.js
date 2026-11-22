@@ -272,6 +272,63 @@ window.addEleve = function() {
     loadLocalEleves();
 };
 
+// ============================================================
+// MODE TEST : CLASSE DE DÉMONSTRATION (élèves fictifs)
+// ============================================================
+// Génère une classe fictive réutilisable pour tester tous les modules
+// sans importer de vraies données. Reste 100 % local (localStorage).
+window.genererClasseDemo = function() {
+    if (!activeClasse) {
+        alert("Sélectionne d'abord une classe avant de générer une classe de démonstration.");
+        return;
+    }
+
+    const nb = parseInt(prompt(`Combien d'élèves fictifs ajouter à la classe « ${activeClasse} » ?`, '30'), 10);
+    if (isNaN(nb) || nb <= 0) return;
+
+    const PRENOMS_M = ['Lucas', 'Hugo', 'Nathan', 'Louis', 'Jules', 'Adam', 'Gabriel', 'Raphaël', 'Arthur', 'Théo', 'Paul', 'Ethan', 'Noah', 'Tom', 'Maxime'];
+    const PRENOMS_F = ['Emma', 'Léa', 'Chloé', 'Manon', 'Camille', 'Sarah', 'Inès', 'Lou', 'Jade', 'Alice', 'Lina', 'Rose', 'Anna', 'Zoé', 'Juliette'];
+    const NOMS = ['Martin', 'Bernard', 'Dubois', 'Thomas', 'Robert', 'Richard', 'Petit', 'Durand', 'Leroy', 'Moreau', 'Simon', 'Laurent', 'Lefebvre', 'Michel', 'Garcia', 'David', 'Bertrand', 'Roux', 'Vincent', 'Fournier', 'Morel', 'Girard', 'André', 'Lefèvre', 'Mercier', 'Dupont', 'Lambert', 'Bonnet', 'François', 'Martinez'];
+
+    const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    const normalise = (str) => str.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z]/g, '');
+
+    const idsUtilises = new Set(currentEleves.map(e => e.id));
+    const nouveaux = [];
+
+    for (let i = 0; i < nb; i++) {
+        const sexe = Math.random() < 0.5 ? 'M' : 'F';
+        const prenom = sexe === 'M' ? pick(PRENOMS_M) : pick(PRENOMS_F);
+        const nom = pick(NOMS);
+
+        const baseId = `${normalise(nom)}_${normalise(prenom).charAt(0)}`;
+        let id = baseId;
+        let suffixe = 2;
+        while (idsUtilises.has(id)) { id = `${baseId}${suffixe}`; suffixe++; }
+        idsUtilises.add(id);
+
+        const vma = Math.round((8 + Math.random() * 7) * 10) / 10; // entre 8.0 et 15.0
+
+        nouveaux.push({
+            id,
+            prenom,
+            nom: nom.toUpperCase(),
+            sexe,
+            vma,
+            palier: vma,
+            longueur: null,
+            sprint30: null,
+            force: 0
+        });
+    }
+
+    currentEleves = currentEleves.concat(nouveaux);
+    saveEleves(activeClasse, currentEleves);
+    migrerCodesAutoEval(activeClasse); // attribue les codes auto-éval manquants
+    loadLocalEleves();
+    alert(`✅ ${nb} élève(s) fictif(s) ajouté(s) à la classe « ${activeClasse} ».\nTu peux maintenant tester les modules.`);
+};
+
 window.purgeEleves = function() {
     if (!confirm("Supprimer tous les élèves de cette classe ?")) return;
     currentEleves = [];
