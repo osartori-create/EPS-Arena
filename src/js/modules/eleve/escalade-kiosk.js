@@ -1,5 +1,5 @@
 // src/js/modules/eleve/escalade-kiosk.js
-import { getDB, getSelectedClass, getSelectedCode, resetToLogin } from '../../ui/eleve/eleve-app.js';
+import { getDB, getSelectedClass, getSelectedCode, getSelectedCodeAutoEval, resetToLogin } from '../../ui/eleve/eleve-app.js';
 import { calculateClimbingPoints } from '../escalade/escalade-calculations.js';
 import { BAREME } from '../escalade/escalade-calculations.js';
 import { getPerformancePath, ref, push } from '../../core/firebase-service.js';
@@ -41,8 +41,8 @@ export async function sendEscalade() {
     
     const points = calculateClimbingPoints({ hauteur, cotation, couleur, essai: 1 });
     const chemin = getPerformancePath(selectedClass, 'escalade');
-    
-    await push(ref(db, chemin), {
+
+    const payload = {
         groupe: selectedCode.slice(0, -1),
         role: selectedCode.slice(-1),
         voie_num: voie,
@@ -51,7 +51,15 @@ export async function sendEscalade() {
         hauteur: hauteur,
         points: points,
         timestamp: Date.now()
-    });
+    };
+
+    // Code personnel (codeAutoEval) saisi au pavé : conservé pour l'agrégation
+    // individuelle. Facultatif pour rester compatible avec les anciennes configs.
+    const codeAutoEval = getSelectedCodeAutoEval ? getSelectedCodeAutoEval() : '';
+    if (codeAutoEval) payload.code = codeAutoEval;
+
+    await push(ref(db, chemin), payload);
+
     
     showFeedback(`Montée : Voie ${voie} - ${hauteur}m<br>Points : ${points} m !`, 5000);
 }

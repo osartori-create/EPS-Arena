@@ -162,7 +162,8 @@ window.suiviInitialiserConfig = async function() {
         blocs: base.blocs || {},
         voies: base.voies || {},
         couleurs: base.couleurs || {},
-        murImage: base.murImage || null
+        murImage: base.murImage || null,
+        codes: codesValidesClasse(currentClasse)
     };
     await setSuiviConfig(currentClasse, configData);
     alert('✅ 21 secteurs initialisés. Les blocs et couleurs existants sont conservés.');
@@ -793,10 +794,19 @@ window.suiviExporterCSV = function() {
     URL.revokeObjectURL(url);
 };
 
+// Codes personnels valides de la classe (lus en local, jamais transmis nominativement).
+function codesValidesClasse(classe) {
+    return getExistingEleves(classe)
+        .map(e => e.codeAutoEval)
+        .filter(c => c !== undefined && c !== null && String(c).trim() !== '')
+        .map(c => String(c).trim());
+}
+
 // ============================================================
 // TRANSMISSION (activité dédiée)
 // ============================================================
-window.suiviTransmettre = async function() {
+window.suiviTransmettre = async function(classeArg, opts = {}) {
+    if (classeArg) currentClasse = classeArg;
     if (!currentClasse) return alert('Sélectionne une classe.');
 
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
@@ -808,14 +818,16 @@ window.suiviTransmettre = async function() {
     if (!snapshot.blocs) snapshot.blocs = {};
     if (!snapshot.voies) snapshot.voies = {};
     if (!snapshot.couleurs) snapshot.couleurs = {};
+    snapshot.codes = codesValidesClasse(currentClasse);
 
     try {
         await setSuiviConfig(currentClasse, snapshot);
         await set(ref(db, `${baseProf}/${currentClasse}/config`), { activite: 'escalade-suivi' });
         await set(ref(db, `${baseProf}/active_classes/${currentClasse}`), true);
-        alert('✅ Suivi des réalisations transmis aux iPads !');
+        if (!opts.silencieux) alert('✅ Suivi des réalisations transmis aux iPads !');
     } catch (err) {
         console.error(err);
+        if (opts.silencieux) throw err;
         alert('❌ Erreur de transmission : ' + err.message);
     }
 };

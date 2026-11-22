@@ -179,6 +179,7 @@
     <button onclick="window.openImportINE()" class="btn btn-primary text-xs uppercase">📋 Liste élèves (INE)</button>
     <button onclick="window.fusionnerDoublons()" class="btn btn-primary text-xs uppercase">🔗 Fusionner doublons</button>
     <button onclick="addEleve()" class="btn bg-slate-700 text-xs uppercase border border-slate-500">+ Élève</button>
+    <button onclick="window.genererClasseDemo()" class="btn bg-fuchsia-600 text-xs uppercase border border-fuchsia-400">🧪 Classe démo</button>
     <button onclick="window.afficherCodesEleves()" class="btn bg-indigo-600 text-xs uppercase border border-indigo-400">🔢 Codes élèves</button>
     <button onclick="purgeEleves()" class="btn btn-danger text-xs uppercase">🗑 Purger</button>
 </div>
@@ -196,6 +197,7 @@
                     <button onclick="switchDiscipline('multi')" id="btnDisc-multi" class="bg-slate-900 border-2 border-blue-500 p-6 rounded-2xl font-black text-center text-sm uppercase text-blue-400 active:scale-95 transition-transform">🏋️ Multi-activités</button>
                     <button onclick="switchDiscipline('co')" id="btnDisc-co" class="bg-slate-900 border-2 border-slate-600 p-6 rounded-2xl font-black text-center text-sm uppercase text-slate-400 active:scale-95 transition-transform">🧭 CO</button>
                     <button onclick="switchDiscipline('escalade')" id="btnDisc-escalade" class="bg-slate-900 border-2 border-slate-600 p-6 rounded-2xl font-black text-center text-sm uppercase text-slate-400 active:scale-95 transition-transform">⛰️ Escalade</button>
+                    <button onclick="switchDiscipline('acrosport')" id="btnDisc-acrosport" class="bg-slate-900 border-2 border-slate-600 p-6 rounded-2xl font-black text-center text-sm uppercase text-slate-400 active:scale-95 transition-transform">🤸 Acrosport</button>
                     <button onclick="switchDiscipline('badminton')" id="btnDisc-badminton" class="bg-slate-900 border-2 border-slate-600 p-6 rounded-2xl font-black text-center text-sm uppercase text-slate-400 active:scale-95 transition-transform">🏸 Badminton</button>
                     <button onclick="switchDiscipline('arcathlon')" id="btnDisc-arcathlon" class="bg-slate-900 border-2 border-slate-600 p-6 rounded-2xl font-black text-center text-sm uppercase text-slate-400 active:scale-95 transition-transform">🏹 Arcathlon</button>
                     <button onclick="switchDiscipline('evaluation')" id="btnDisc-evaluation" class="bg-slate-900 border-2 border-slate-600 p-6 rounded-2xl font-black text-center text-sm uppercase text-slate-400 active:scale-95 transition-transform">📊 Évaluation</button>
@@ -507,6 +509,41 @@
 <!-- PARAMÈTRES PPG -->
 <div id="viewPPGSettings" class="hidden space-y-4"></div>
 
+<!-- PARAMÈTRES ACROSPORT -->
+<div id="viewAcrosportSettings" class="hidden space-y-4">
+    <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+        <div class="flex justify-between items-center mb-4">
+            <h3 class="font-black text-blue-400 uppercase text-sm">Groupes d'acrosport</h3>
+            <button onclick="generateTeams()" class="btn-success text-xs uppercase">🔄 Générer Acrosport</button>
+        </div>
+        <p class="text-xs text-slate-400 mb-4">Glissez les élèves dans les colonnes (A, B, C...). Le numéro à droite indique son rang dans le groupe. Les rôles (Porteur / Voltigeur / Joker) se choisissent ensuite figure par figure.</p>
+        <div class="flex flex-wrap gap-2 mb-4">
+            <button onclick="exportAcrosportConfig()" class="bg-emerald-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-emerald-400">⬇️ Exporter JSON</button>
+            <button onclick="document.getElementById('importAcrosportFile').click()" class="bg-slate-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-slate-400">⬆️ Importer JSON</button>
+            <input type="file" id="importAcrosportFile" class="hidden" onchange="importAcrosportConfig(event)">
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div class="bg-slate-900 p-4 rounded-2xl border-2 border-dashed border-slate-600">
+                <h4 class="font-bold text-slate-400 uppercase text-xs mb-3">Réserve</h4>
+                <div class="flex gap-2">
+                    <div class="flex-1">
+                        <div class="text-xs font-bold text-blue-400 uppercase mb-1">👦 Garçons</div>
+                        <div id="reserveAcrosportGarcons" class="flex flex-col gap-1 min-h-[100px] border border-blue-800/30 rounded-lg p-1"></div>
+                    </div>
+                    <div class="flex-1">
+                        <div class="text-xs font-bold text-rose-400 uppercase mb-1">👩 Filles</div>
+                        <div id="reserveAcrosportFilles" class="flex flex-col gap-1 min-h-[100px] border border-rose-800/30 rounded-lg p-1"></div>
+                    </div>
+                </div>
+            </div>
+            <div class="lg:col-span-2">
+                <h4 class="font-bold text-slate-400 uppercase text-xs mb-3">Groupes</h4>
+                <div id="postesGridAcrosport" class="grid grid-cols-3 md:grid-cols-4 gap-4"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- ONGLET 3 : LIVE -->
 <div id="viewLive" class="hidden space-y-4">
     <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
@@ -619,8 +656,8 @@
 <div id="viewEvaluations" class="hidden space-y-4">
     <!-- Rempli dynamiquement -->
 </div>
-<!-- ONGLET 7 : SYNC -->
-<div id="viewSync" class="hidden space-y-4">
+<!-- SYNCHRONISATION (rattachée à l'onglet Administration) -->
+<div id="viewSync" class="space-y-4">
     <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
         <h3 class="font-black text-blue-400 uppercase text-sm mb-4">🔁 Synchronisation entre appareils</h3>
         <p class="text-xs text-slate-400 mb-4">
@@ -685,8 +722,8 @@
     <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
         <h4 class="font-black text-slate-400 uppercase text-sm mb-4">📖 Mode d'emploi rapide</h4>
         <ol class="text-xs text-slate-300 space-y-2 list-decimal list-inside">
-            <li><strong>Sur iPad, en fin de journée :</strong> va dans 🔁 Sync → clique "Télécharger la sauvegarde" → choisis "Enregistrer dans Fichiers" → dossier <code class="bg-slate-900 px-1 rounded">Nextcloud/EPS-Arena/</code>.</li>
-            <li><strong>Sur PC, le soir :</strong> le client Nextcloud synchronise automatiquement le dossier. Ouvre EPS-Arena → 🔁 Sync → "Choisir un fichier" → sélectionne le fichier dans le dossier synchronisé.</li>
+            <li><strong>Sur iPad, en fin de journée :</strong> va dans ⚙️ Administration → « Synchronisation » → clique « Télécharger la sauvegarde » → choisis « Enregistrer dans Fichiers » → dossier <code class="bg-slate-900 px-1 rounded">Nextcloud/EPS-Arena/</code>.</li>
+            <li><strong>Sur PC, le soir :</strong> le client Nextcloud synchronise automatiquement le dossier. Ouvre EPS-Arena → ⚙️ Administration → « Choisir un fichier » → sélectionne le fichier dans le dossier synchronisé.</li>
             <li><strong>Confirme</strong> le résumé → l'app restaure et recharge.</li>
         </ol>
         <p class="text-[10px] text-slate-500 mt-3 pt-3 border-t border-slate-700">

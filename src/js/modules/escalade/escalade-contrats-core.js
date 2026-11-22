@@ -124,3 +124,23 @@ export function evaluerContrat(saisie, contrat, nbDegainesMax, cumul) {
         scoreParlant: null
     };
 }
+
+/**
+ * Détermine le badge atteint (dernier contrat validé) d'un élève pour un rôle,
+ * à partir des évaluations déjà filtrées (élève + rôle).
+ * @param {Array} evaluations - [{ contrat, valide, timestamp }]
+ * @param {Array} contrats - contrats du rôle (ordre croissant de difficulté)
+ * @returns {{ contrat:Object, numero:number, suffixe:string, couleur:string, label:string }|null}
+ */
+export function contratAtteint(evaluations, contrats) {
+    const valides = (evaluations || []).filter(e => e && e.valide);
+    if (!valides.length) return null;
+    const dernier = valides.reduce((a, b) => (((b.timestamp || 0) > (a.timestamp || 0)) ? b : a));
+    const contrat = (contrats || []).find(c => c.id === dernier.contrat);
+    if (!contrat) return null;
+    const memeCouleur = (contrats || []).filter(c => c.label === contrat.label);
+    const numero = memeCouleur.findIndex(c => c.id === contrat.id) + 1;
+    const suffixe = memeCouleur.length > 1 ? ` N°${numero}` : '';
+    return { contrat, numero, suffixe, couleur: contrat.couleur || '#64748b', label: contrat.label };
+}
+

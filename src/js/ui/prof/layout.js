@@ -226,10 +226,17 @@ if (tabName === 'inaptitudes') {
         m.initBilanInaptitudes();
     }).catch(err => console.error('Erreur init Inaptitudes :', err));
 }
-if (tabName === 'sync') {
-    setTimeout(() => {
-        if (window.syncAfficherResume) window.syncAfficherResume();
-    }, 50);
+// 🔁 La synchronisation entre appareils est rattachée à l'onglet Administration :
+// on affiche la section Sync sous la vue Admin (elle reste masquée avec les autres vues sinon).
+const syncView = document.getElementById('viewSync');
+if (syncView) {
+    if (tabName === 'admin') {
+        syncView.classList.remove('hidden');
+        syncView.style.display = '';
+        setTimeout(() => {
+            if (window.syncAfficherResume) window.syncAfficherResume();
+        }, 50);
+    }
 }
     majVisibiliteTransmettre();
 };

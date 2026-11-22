@@ -10,6 +10,7 @@ import {
     calculerPourcentageTransmission, calculerPointsTransmission,
     getScoreCouleurTransmission, getLabelTransmission, PALIERS_TRANSMISSION
 } from './relais-core.js';
+import { afficherPaveCode } from '../../ui/eleve/saisie-code-kiosk.js';
 
 const state = {
     classe: '',
@@ -23,6 +24,8 @@ const state = {
     currentVitesses: { arret: null, lance: null },
     currentZone: 0,
     lastFeedback: null,
+    _erreurCode: '',
+    _codeSaisi: '',
     chrono: {
         clicks: 0,
         times: [],
@@ -182,6 +185,55 @@ function renderMenu(container) {
 // ============================================================
 function renderSelectCode(container) {
     const groupes = state.config.groupes || {};
+
+    // Index code personnel → code interne du kiosque (`${idx}_${lettre}`).
+    const parCode = {};
+    Object.entries(groupes).forEach(([idx, groupe]) => {
+        (groupe.membres || []).forEach(m => {
+            const num = String(m.code ?? '').trim();
+            if (!num) return;
+            parCode[num] = { code: `${idx}_${m.lettre}` };
+        });
+    });
+
+    // Aucun code personnel transmis → ancienne grille (compatibilité).
+    if (Object.keys(parCode).length === 0) {
+        renderSelectCodeGrille(container);
+        return;
+    }
+
+    const headerHtml = `
+        ${getBannerHtml()}
+        <div class="flex justify-between items-center mb-3">
+            <h2 class="text-xl font-black text-white">🏃 Saisir mes vitesses</h2>
+            <button onclick="window.relaisKioskGoTo('menu')" class="bg-slate-700 px-3 py-1.5 rounded-xl font-black text-xs text-white active:scale-95">← Retour</button>
+        </div>
+    `;
+
+    afficherPaveCode(container, {
+        titre: 'Mon code personnel',
+        sousTitre: 'Entre le code donné par ton professeur',
+        emoji: '🏃',
+        maxLength: 4,
+        prefixe: 'relais',
+        headerHtml,
+        erreur: state._erreurCode || '',
+        onValider: (numero) => {
+            const entry = parCode[numero];
+            if (!entry) {
+                state._erreurCode = `Code ${numero} non reconnu. Réessaie.`;
+                renderSelectCode(container);
+                return;
+            }
+            state._erreurCode = '';
+            state._codeSaisi = numero;
+            window.relaisKioskSelectCode(entry.code);
+        }
+    });
+}
+
+function renderSelectCodeGrille(container) {
+    const groupes = state.config.groupes || {};
     const codes = [];
     Object.entries(groupes).forEach(([idx, groupe]) => {
         groupe.membres.forEach(m => {
@@ -253,7 +305,7 @@ function renderSaisieVitesses(container) {
         ${getBannerHtml()}
         <div class="space-y-4">
             <div class="flex justify-between items-center">
-                <h2 class="text-xl font-black text-white">🏃 Code : ${code.replace('_', '')}</h2>
+                <h2 class="text-xl font-black text-white">🏃 Code : ${state._codeSaisi || code.replace('_', '')}</h2>
                 <button onclick="window.relaisKioskGoTo('select-eleve')" class="bg-slate-700 px-3 py-1.5 rounded-xl font-black text-xs text-white active:scale-95">← Retour</button>
             </div>
 
@@ -805,6 +857,8 @@ window.relaisKioskGoTo = function(mode) {
         state.currentPaire = null;
         state.currentVitesses = { arret: null, lance: null };
         state.currentZone = 0;
+        state._erreurCode = '';
+        state._codeSaisi = '';
         state.chrono = { clicks: 0, times: [], startTime: null, elapsedTime: 0, timerInterval: null };
     }
     state.mode = mode;

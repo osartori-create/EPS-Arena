@@ -8,6 +8,9 @@ import { renderCircuits, getCircuits, addCircuit as addCircuitCO, editCircuit as
 import { initEscaladeInterface, populateReserveEscalade, initSortableEscalade, loadEscaladeAssignments, exportEscaladeConfig, importEscaladeConfig } from '../../modules/escalade/escalade-interface.js';
 import { initBlocProf } from '../../modules/escalade/escalade-prof-blocs.js';
 
+// ─── Modules Acrosport ──────────────────────────────────────
+import { initAcrosportInterface, populateReserveAcrosport } from '../../modules/acrosport/acrosport-interface.js';
+
 // ─── Modules Badminton ──────────────────────────────────────
 import { initBadmintonInterface, generateBadmintonTeams, loadBadmintonAssignments, initSortableBadminton, saveBadmintonAssignments, updateCodes, exportBadmintonConfig, importBadmintonConfig, transmettreBadmintonConfig } from '../../modules/badminton/badminton-interface.js';
 
@@ -38,6 +41,7 @@ import { normaliserGenerique, aplanirCollections, archiver } from '../../service
 
 // ─── Modules "prof" (enregistrement + side effects) ─────────
 import '../../modules/escalade/escalade-prof.js';
+import '../../modules/acrosport/acrosport-prof.js';
 import '../../modules/multi/multi-prof.js';
 import '../../modules/co/co-prof.js';
 import '../../modules/relais/index.js';
@@ -205,7 +209,7 @@ window.switchDiscipline = async function(disc) {
         'viewMultiSettings', 'viewCOSettings', 'viewEscaladeSettings',
         'viewBadmintonSettings', 'viewArcathlonSettings', 'viewEvaluationSettings',
         'viewTournoiSettings', 'viewNatationSettings', 'viewRelaisSettings',
-        'viewDemiFondSettings', 'viewPPGSettings'
+        'viewDemiFondSettings', 'viewPPGSettings', 'viewAcrosportSettings'
     ];
     allViews.forEach(id => {
         const el = document.getElementById(id);
@@ -238,7 +242,8 @@ window.switchDiscipline = async function(disc) {
         'natation': 'viewNatationSettings',
         'relais': 'viewRelaisSettings',
         'demi-fond': 'viewDemiFondSettings',
-        'ppg': 'viewPPGSettings'
+        'ppg': 'viewPPGSettings',
+        'acrosport': 'viewAcrosportSettings'
     };
     const targetId = viewMap[disc];
     if (targetId) {
@@ -279,6 +284,12 @@ window.switchDiscipline = async function(disc) {
         const mode = disc === 'bloccontest' ? 'bloc' : 'classic';
         import('../../modules/escalade/escalade-live.js').then(m => { if (m.setEscaladeMode) m.setEscaladeMode(mode); });
         import('../../modules/escalade/escalade-tv-ui.js').then(m => { if (m.setEscaladeMode) m.setEscaladeMode(mode); });
+    } else if (disc === 'acrosport') {
+        const acrosportModule = getModule('acrosport');
+        if (acrosportModule?.initProf) {
+            const classe = document.getElementById('selectClasse').value;
+            acrosportModule.initProf(classe);
+        }
     } else if (disc === 'badminton') {
         try {
             initBadmintonInterface();
@@ -305,7 +316,7 @@ window.switchDiscipline = async function(disc) {
     }
 
     // ✅ ÉTAPE 5 : mettre à jour les boutons de discipline
-    const btnIds = ['multi', 'co', 'escalade', 'badminton', 'arcathlon', 'evaluation', 'tournoi', 'natation', 'relais', 'demi-fond', 'ppg'];
+    const btnIds = ['multi', 'co', 'escalade', 'acrosport', 'badminton', 'arcathlon', 'evaluation', 'tournoi', 'natation', 'relais', 'demi-fond', 'ppg'];
     btnIds.forEach(id => {
         const btn = document.getElementById(`btnDisc-${id}`);
         if (btn) {
@@ -387,6 +398,12 @@ window.switchDiscipline = async function(disc) {
             },
             'arcathlon': () => {
                 generateArcathlonTeams();
+            },
+            'acrosport': async () => {
+                const nbGroupes = Math.max(1, Math.ceil(eleves.length / 3));
+                initAcrosportInterface(nbGroupes, true);
+                await populateReserveAcrosport(eleves);
+                alert(`Tous les élèves sont dans la réserve Acrosport (${nbGroupes} groupes). Glissez-les !`);
             },
             'multi': async () => {
                 const multiModule = getModule('multi');
@@ -606,6 +623,7 @@ window.switchDiscipline = async function(disc) {
                 'relais': () => import('../../modules/relais/relais-live.js').then(m => m.renderRelaisLive()),
                 'demi-fond': () => import('../../modules/demi-fond/demifond-live.js').then(m => m.renderDemiFondLive()),
                 'ppg': () => import('../../modules/ppg/ppg-live.js').then(m => m.renderPPGLive()),
+                'acrosport': () => import('../../modules/acrosport/acrosport-live.js').then(m => m.renderAcrosportLive()),
                 'tournoi': () => {
     // Lit la variante active dans la config puis charge le bon module Live
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
@@ -673,6 +691,7 @@ window.switchDiscipline = async function(disc) {
                         'relais': () => import('../../modules/relais/relais-tv.js').then(m => m.renderRelaisTV()),
                         'demi-fond': () => import('../../modules/demi-fond/demifond-tv.js').then(m => m.renderDemiFondTV()),
                         'ppg': () => import('../../modules/ppg/ppg-tv.js').then(m => m.renderPPGTV()),
+                        'acrosport': () => import('../../modules/acrosport/acrosport-tv.js').then(m => m.renderAcrosportTV()),
                         'tournoi': () => {
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
     const classe = document.getElementById('selectClasse').value;
@@ -726,7 +745,7 @@ window.switchDiscipline = async function(disc) {
                 if (escaladeModule?.transmettre) {
                     try {
                         await escaladeModule.transmettre(activeClasse);
-                        alert("✅ Configuration Escalade transmise aux iPads !");
+                        // L'alerte récap est gérée par escaladeModule.transmettre().
                         return;
                     } catch (err) {
                         console.error('Erreur transmission escalade :', err);
@@ -755,10 +774,15 @@ window.switchDiscipline = async function(disc) {
                 }
             },
             'bloccontest': async () => {
-                const escaladeModule = getModule('escalade');
-                if (escaladeModule?.transmettre) {
-                    await escaladeModule.transmettre(activeClasse);
-                    alert("✅ Configuration Bloc Contest transmise aux iPads !");
+                if (window.transmettreConfigBloc) {
+                    await window.transmettreConfigBloc(activeClasse);
+                    // (le transmetteur bloc gère son alerte de succès)
+                }
+            },
+            'acrosport': async () => {
+                const acrosportModule = getModule('acrosport');
+                if (acrosportModule?.transmettre) {
+                    await acrosportModule.transmettre(activeClasse);
                 }
             },
             'multi': async () => {

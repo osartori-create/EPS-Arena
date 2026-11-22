@@ -457,12 +457,15 @@ window.exporterCSVBloc = function() {
 // ============================================================
 // TRANSMISSION (exposée pour le bouton et pour import)
 // ============================================================
-export async function transmettreConfigBloc() {
+export async function transmettreConfigBloc(classeArg, opts = {}) {
+    if (classeArg) currentClasse = classeArg;
     if (!currentClasse) return alert('Sélectionnez une classe.');
 
     const groupesIds = lireGroupesEscalade(currentClasse);
     if (Object.keys(groupesIds).length === 0) {
-        return alert('Aucun groupe à transmettre. Répartis d\'abord les élèves en groupes.');
+        const msg = 'Aucun groupe à transmettre. Répartis d\'abord les élèves en groupes.';
+        if (opts.silencieux) throw new Error(msg);
+        return alert(msg);
     }
 
     let existing = await getBlocConfigSnapshot(currentClasse);
@@ -486,9 +489,10 @@ export async function transmettreConfigBloc() {
 
         ecrireMappingLocalBloc(currentClasse, groupesIds);
 
-        alert('✅ Bloc Contest transmis aux iPads (codes anonymes) !');
+        if (!opts.silencieux) alert('✅ Bloc Contest transmis aux iPads (codes anonymes) !');
     } catch (err) {
         console.error(err);
+        if (opts.silencieux) throw err;
         alert('❌ Erreur : ' + err.message);
     }
 }
