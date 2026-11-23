@@ -3,6 +3,7 @@
 // Données (localStorage, RGPD) : eps_arena_groupes_<classe> = [{ id, nom, couleur, eleves: [eleveId] }]
 
 import { getExistingEleves, getPhotoUrl } from '../services/admin-service.js';
+import { esc, escAttr } from '../utils/escape.js';
 import { getCurrentClasse, onClasseChange } from '../core/current-classe.js';
 
 const PREFIX = 'eps_arena_groupes_';
@@ -123,7 +124,7 @@ function render() {
             <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h3 class="font-black text-blue-400 uppercase text-sm">👥 Groupes d'élèves</h3>
-                    <p class="text-xs text-slate-400 mt-1">Classe ${currentClasse} · un élève peut appartenir à plusieurs groupes.</p>
+                    <p class="text-xs text-slate-400 mt-1">Classe ${esc(currentClasse)} · un élève peut appartenir à plusieurs groupes.</p>
                 </div>
                 <button onclick="window.groupeNouveau()" class="bg-blue-600 hover:bg-blue-500 px-4 py-2 rounded-xl font-black text-xs uppercase text-white">➕ Nouveau groupe</button>
             </div>
@@ -139,7 +140,7 @@ function render() {
                         <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
                             <div class="flex items-center gap-3 mb-2">
                                 <button onclick="window.groupeChangerCouleur('${g.id}')" class="w-5 h-5 rounded-full shrink-0 border border-white/40" style="background-color:${g.couleur};" title="Changer la couleur"></button>
-                                <input value="${g.nom.replace(/"/g, '&quot;')}" onchange="window.groupeRenommer('${g.id}', this.value)" class="flex-1 bg-slate-900 border border-slate-600 rounded px-2 py-1 text-sm font-bold text-white">
+                                <input value="${escAttr(g.nom)}" onchange="window.groupeRenommer('${g.id}', this.value)" class="flex-1 bg-slate-900 border border-slate-600 rounded px-2 py-1 text-sm font-bold text-white">
                                 <span id="groupe-count-${g.id}" class="text-xs font-bold text-slate-400 whitespace-nowrap">${g.eleves.length} élève(s)</span>
                                 <button onclick="window.groupeSupprimer('${g.id}')" class="text-red-400 hover:text-red-300 font-black">✖</button>
                             </div>
@@ -148,7 +149,7 @@ function render() {
                                 <div class="mt-3 p-3 bg-slate-900/60 rounded-xl border border-slate-700 max-h-72 overflow-y-auto">
                                     ${autresGroupes.length ? `<div class="flex gap-2 flex-wrap mb-2 text-[10px] text-slate-400 items-center">
                                         <span class="font-bold uppercase text-slate-500">Autres groupes :</span>
-                                        ${autresGroupes.map(x => `<span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background-color:${x.couleur};"></span>${x.nom}</span>`).join('')}
+                                        ${autresGroupes.map(x => `<span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full inline-block" style="background-color:${x.couleur};"></span>${esc(x.nom)}</span>`).join('')}
                                     </div>` : ''}
                                     ${eleves.map(e => {
                                         const coche = g.eleves.includes(e.id);
@@ -156,8 +157,8 @@ function render() {
                                         return `<label class="flex items-center gap-2 py-1 px-1 rounded hover:bg-slate-800 cursor-pointer text-sm">
                                             <input type="checkbox" ${coche ? 'checked' : ''} onchange="window.groupeToggleEleve('${g.id}', '${e.id}', this)">
                                             ${avatar(e, 'w-7 h-7')}
-                                            <span class="${coche ? 'text-white font-bold' : 'text-slate-400'}">${e.prenom} ${e.nom}</span>
-                                            ${autres.map(x => `<span class="w-3 h-3 rounded-full inline-block border border-white/30 shrink-0" style="background-color:${x.couleur};" title="${x.nom}"></span>`).join('')}
+                                            <span class="${coche ? 'text-white font-bold' : 'text-slate-400'}">${esc(e.prenom)} ${esc(e.nom)}</span>
+                                            ${autres.map(x => `<span class="w-3 h-3 rounded-full inline-block border border-white/30 shrink-0" style="background-color:${x.couleur};" title="${escAttr(x.nom)}"></span>`).join('')}
                                         </label>`;
                                     }).join('')}
                                     ${eleves.length === 0 ? '<p class="text-xs text-slate-500">Aucun élève dans cette classe.</p>' : ''}

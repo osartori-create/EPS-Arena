@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="fr">
+<head>
     <style>
     body { overflow-x: hidden; }
     /* On enlève la hauteur forcée pour que l'écran s'adapte au contenu */
@@ -43,8 +44,7 @@
     .border-slate-500 { border-color: #cbd5e1 !important; }
 
     .text-\[9px\], .text-\[10px\], .text-\[11px\] { font-size: 12px !important; line-height: 1rem !important; }
-</style>
-<head>
+    </style>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>EPS-Arena | Élève</title>
@@ -172,6 +172,13 @@
     </div>
     <div id="debug-logs" style="white-space: pre-wrap; word-break: break-all;"></div>
 </div>
-<button onclick="document.getElementById('debug-console').style.display='block'" style="position: fixed; bottom: 10px; right: 10px; z-index: 9999; background: #333; color: #fff; border: none; border-radius: 50%; width: 44px; height: 44px; font-size: 20px; cursor: pointer;">🐞</button>
+<button id="debug-toggle" onclick="document.getElementById('debug-console').style.display='block'" style="display: none; position: fixed; bottom: 10px; right: 10px; z-index: 9999; background: #333; color: #fff; border: none; border-radius: 50%; width: 44px; height: 44px; font-size: 20px; cursor: pointer;">🐞</button>
+<script>
+    // Bouton de débogage visible uniquement avec ?debug=1 dans l'URL.
+    if (location.search.includes('debug=1')) {
+        const boutonDebug = document.getElementById('debug-toggle');
+        if (boutonDebug) boutonDebug.style.display = 'block';
+    }
+</script>
 </body>
 </html>

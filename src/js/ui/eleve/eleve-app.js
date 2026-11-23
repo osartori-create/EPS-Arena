@@ -52,11 +52,11 @@ const codeInfo = document.getElementById('code-info');
 const btnQuit = document.getElementById('btn-quit');
 const btnBackTerrain = document.getElementById('btn-back-terrain');
 
-export function initApp() {
+export async function initApp() {
     // ✅ DÉTECTION MODE CROSS KIOSK (URL paramétrée)
     const params = new URLSearchParams(window.location.search);
     // ✅ Saisie du RNE au premier lancement (isolation par établissement)
-    assurerRNE();
+    await assurerRNE();
     const mode = params.get('mode');
     if (mode && mode.startsWith('cross-')) {
         console.log('[eleve] Mode cross kiosk détecté :', mode);
