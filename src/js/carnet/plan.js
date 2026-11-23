@@ -4,6 +4,7 @@
 // Données (localStorage, RGPD) : eps_arena_plans_<classe> = { actif, plans: [{ id, nom, lignes, colonnes, placements, colonnesGroupes }] }
 
 import { getExistingEleves, getPhotoUrl } from '../services/admin-service.js';
+import { esc, escAttr } from '../utils/escape.js';
 import { getCurrentClasse, onClasseChange } from '../core/current-classe.js';
 import { lireGroupes, getGroupesEleve, creerGroupe, ajouterElevesGroupe, retirerEleveGroupe, retirerEleveDeTousGroupes, supprimerGroupe } from './groupes.js';
 import { lireAppelClasse, ecrireAppelClasse, STATUTS } from './appel.js';
@@ -179,11 +180,11 @@ function render() {
                 <div class="flex flex-wrap items-center justify-between gap-4">
                     <div>
                         <h3 class="font-black text-blue-400 uppercase text-sm">🪑 Plans de classe</h3>
-                        <p class="text-xs text-slate-400 mt-1">Classe ${currentClasse} · plusieurs plans, colonnes colorées par groupe.</p>
+                        <p class="text-xs text-slate-400 mt-1">Classe ${esc(currentClasse)} · plusieurs plans, colonnes colorées par groupe.</p>
                     </div>
                     <div class="flex items-center gap-2 flex-wrap">
                         <select onchange="window.planSelect(this.value)" class="bg-slate-900 border border-slate-600 rounded px-2 py-1.5 text-sm font-bold text-white">
-                            ${data.plans.map(p => `<option value="${p.id}" ${p.id === plan.id ? 'selected' : ''}>${p.nom}</option>`).join('')}
+                            ${data.plans.map(p => `<option value="${escAttr(p.id)}" ${p.id === plan.id ? 'selected' : ''}>${esc(p.nom)}</option>`).join('')}
                         </select>
                         <button onclick="window.planNouveau()" class="bg-blue-600 hover:bg-blue-500 px-3 py-1.5 rounded-xl font-black text-xs text-white">➕ Plan</button>
                         <button onclick="window.planRenommer()" class="bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded-xl font-black text-xs text-white">✏️</button>
@@ -205,7 +206,7 @@ function render() {
                     <button onclick="window.planToggleSelection()" class="px-3 py-1.5 rounded-xl font-black text-xs ${modeSelection ? 'bg-amber-500 text-slate-900' : 'bg-slate-700 text-white'}">${modeSelection ? '✖ Fin sélection' : '🖱️ Sélection'}</button>
                     ${modeSelection ? `
                         ${groupes.length ? `<select id="plan-groupe-cible" class="bg-slate-900 border border-slate-600 rounded px-2 py-1.5 text-xs font-bold text-white">
-                            ${groupes.map(g => `<option value="${g.id}">${g.nom}</option>`).join('')}
+                            ${groupes.map(g => `<option value="${escAttr(g.id)}">${esc(g.nom)}</option>`).join('')}
                         </select>
                         <button onclick="window.planAjouterAuGroupe()" class="bg-blue-600 hover:bg-blue-500 px-3 py-1.5 rounded-xl font-black text-xs text-white">➕ Ajouter au groupe (${selection.size})</button>` : ''}
                         <button onclick="window.planGroupeDepuisSelection()" class="bg-emerald-600 hover:bg-emerald-500 px-3 py-1.5 rounded-xl font-black text-xs text-white">🆕 Nouveau groupe (${selection.size})</button>
@@ -221,7 +222,7 @@ function render() {
                     ${aPlacer.map(e => `
                         <div draggable="true" ondragstart="window.planDragStart(event, '${e.id}', '')" onclick="window.planClicEleve('${e.id}')" class="px-2 py-1.5 rounded-xl text-xs font-bold text-white cursor-grab hover:scale-105 transition flex items-center gap-2 ${selection.has(e.id) ? 'ring-2 ring-amber-400' : ''}" style="background-color:#334155;">
                             ${avatar(e, 'w-7 h-7')}
-                            <span>${e.prenom} ${e.nom}</span>
+                            <span>${esc(e.prenom)} ${esc(e.nom)}</span>
                         </div>
                     `).join('')}
                     ${aPlacer.length === 0 ? '<span class="text-xs text-slate-500">Tous les élèves sont placés ou dans un groupe.</span>' : ''}
@@ -232,7 +233,7 @@ function render() {
                         ${enGroupeNonPlaces.map(e => `
                             <div draggable="true" ondragstart="window.planDragStart(event, '${e.id}', '')" onclick="window.planClicEleve('${e.id}')" class="px-2 py-1.5 rounded-xl text-xs font-bold text-white cursor-grab hover:scale-105 transition flex items-center gap-2 ${selection.has(e.id) ? 'ring-2 ring-amber-400' : ''}" style="background-color:${couleurEleve(e) || '#334155'};">
                                 ${avatar(e, 'w-7 h-7')}
-                                <span>${e.prenom} ${e.nom}</span>
+                                <span>${esc(e.prenom)} ${esc(e.nom)}</span>
                             </div>
                         `).join('')}
                     </div>
@@ -247,9 +248,9 @@ function render() {
                         <div>
                             <select onchange="window.planSetColonneGroupe(${c}, this.value)" class="w-full bg-slate-900 border border-slate-600 rounded px-1 py-1 text-[10px] font-bold text-white">
                                 <option value="">—</option>
-                                ${groupes.map(x => `<option value="${x.id}" ${colonnesGroupes[c] === x.id ? 'selected' : ''}>${x.nom}</option>`).join('')}
+                                ${groupes.map(x => `<option value="${escAttr(x.id)}" ${colonnesGroupes[c] === x.id ? 'selected' : ''}>${esc(x.nom)}</option>`).join('')}
                             </select>
-                            ${g ? `<div class="text-[9px] text-center mt-0.5 font-bold truncate" style="color:${g.couleur};">${g.nom}</div>` : ''}
+                            ${g ? `<div class="text-[9px] text-center mt-0.5 font-bold truncate" style="color:${g.couleur};">${esc(g.nom)}</div>` : ''}
                         </div>
                     `).join('')}
                 </div>
@@ -260,9 +261,9 @@ function render() {
                                 <div draggable="true" ondragstart="window.planDragStart(event, '${cell.e.id}', '${cell.pos}')" onclick="${modeAppel ? `window.planAppelOuvrir('${cell.e.id}', event)` : `window.planClicEleve('${cell.e.id}')`}" class="w-full text-center cursor-grab ${selection.has(cell.e.id) ? 'ring-2 ring-amber-400 rounded-lg' : ''}" title="${modeAppel ? 'Cliquer pour faire l\'appel' : 'Glisser pour déplacer · cliquer pour retirer / sélectionner'}">
                                     <div class="rounded-lg px-1 py-1.5" style="border-left: 4px solid ${couleurEleve(cell.e) || '#475569'}; background-color:${couleurEleve(cell.e) ? hexToRgba(couleurEleve(cell.e), 0.28) : '#1e293b'};">
                                         ${avatar(cell.e, 'w-9 h-9 mx-auto')}
-                                        <div class="font-bold text-white text-[11px] truncate mt-1">${cell.e.prenom} ${cell.e.nom}</div>
+                                        <div class="font-bold text-white text-[11px] truncate mt-1">${esc(cell.e.prenom)} ${esc(cell.e.nom)}</div>
                                         <div class="flex gap-0.5 justify-center mt-0.5">
-                                            ${getGroupesEleve(currentClasse, cell.e.id).map(g => `<span class="w-2 h-2 rounded-full inline-block" style="background-color:${g.couleur};" title="${g.nom}"></span>`).join('')}
+                                            ${getGroupesEleve(currentClasse, cell.e.id).map(g => `<span class="w-2 h-2 rounded-full inline-block" style="background-color:${g.couleur};" title="${escAttr(g.nom)}"></span>`).join('')}
                                         </div>
                                         ${badgesAppel(cell.e)}
                                     </div>
@@ -295,7 +296,7 @@ function renderZones() {
     const chip = (e, groupeId) => `
         <div draggable="true" ondragstart="window.planDragStart(event, '${e.id}')" class="flex items-center gap-2 px-2 py-1 rounded-lg text-xs font-bold text-white cursor-grab" style="background-color:#1e293b;">
             ${avatar(e, 'w-7 h-7')}
-            <span>${e.prenom} ${e.nom}</span>
+            <span>${esc(e.prenom)} ${esc(e.nom)}</span>
             ${groupeId ? `<button onclick="window.planZonesRetirerEleve('${groupeId}', '${e.id}')" class="ml-auto text-red-400 hover:text-red-300 font-black">✖</button>` : ''}
         </div>`;
 
@@ -320,7 +321,7 @@ function renderZones() {
                     <div class="bg-slate-800 rounded-2xl border-2 overflow-hidden" style="border-color:${g.couleur};">
                         <div class="p-3 flex items-center gap-2" style="background-color:${hexToRgba(g.couleur, 0.2)};">
                             <span class="w-3 h-3 rounded-full" style="background-color:${g.couleur};"></span>
-                            <span class="font-bold text-white text-sm">${g.nom}</span>
+                            <span class="font-bold text-white text-sm">${esc(g.nom)}</span>
                             <span class="text-xs text-slate-400">(${g.eleves.length})</span>
                             <button onclick="window.planZonesSupprimerGroupe('${g.id}')" class="ml-auto text-red-400 hover:text-red-300 font-black">✖</button>
                         </div>
@@ -591,7 +592,7 @@ function ouvrirPopover(eleveId, x, y) {
     popover.style.left = Math.min(x, window.innerWidth - 240) + 'px';
     popover.style.top = Math.min(y, window.innerHeight - 280) + 'px';
     popover.innerHTML = `
-        <div class="text-sm font-black text-white mb-2">${eleve.prenom} ${eleve.nom}</div>
+        <div class="text-sm font-black text-white mb-2">${esc(eleve.prenom)} ${esc(eleve.nom)}</div>
         ${STATUTS.map(s => {
             const actif = flags[s.id] === true;
             return `<button onclick="window.planAppelToggleFlag('${eleveId}', '${s.id}')" class="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold ${actif ? 'text-white' : 'text-slate-300'}" style="background-color:${actif ? s.couleur : '#1e293b'};">

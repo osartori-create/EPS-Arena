@@ -2,6 +2,8 @@
 // UNSS — licenciés du sport scolaire (import XLSX extrait depuis le site de l'UNSS).
 // Données (localStorage, RGPD) : eps_arena_unss = [{ numLicence, nom, prenom, classe, activitesUnss, ... }]
 
+import { esc, escAttr } from '../utils/escape.js';
+
 const KEY = 'eps_arena_unss';
 
 let filtreRecherche = '';
@@ -170,7 +172,7 @@ function render() {
     liste.sort((a, b) => a.nom.localeCompare(b.nom) || a.prenom.localeCompare(b.prenom));
 
     const badgesActivites = (l) => l.activitesUnss.split(',').map(a => a.trim()).filter(Boolean)
-        .map(a => `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-700 text-slate-200">${a}</span>`).join(' ');
+        .map(a => `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-700 text-slate-200">${esc(a)}</span>`).join(' ');
 
     container.innerHTML = `
         <div class="space-y-4">
@@ -186,14 +188,14 @@ function render() {
             </div>
 
             <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 flex flex-wrap gap-2 items-center">
-                <input type="text" placeholder="🔍 Rechercher un élève…" value="${filtreRecherche}" oninput="window.unssFiltreRecherche(this.value)" class="flex-1 min-w-[180px] bg-slate-900 border border-slate-600 rounded px-3 py-2 text-sm text-white">
+                <input type="text" placeholder="🔍 Rechercher un élève…" value="${escAttr(filtreRecherche)}" oninput="window.unssFiltreRecherche(this.value)" class="flex-1 min-w-[180px] bg-slate-900 border border-slate-600 rounded px-3 py-2 text-sm text-white">
                 <select onchange="window.unssFiltreClasse(this.value)" class="bg-slate-900 border border-slate-600 rounded px-2 py-2 text-xs font-bold text-white">
                     <option value="">Toutes les classes</option>
-                    ${classes.map(c => `<option value="${c}" ${c === filtreClasse ? 'selected' : ''}>Classe ${c}</option>`).join('')}
+                    ${classes.map(c => `<option value="${escAttr(c)}" ${c === filtreClasse ? 'selected' : ''}>Classe ${esc(c)}</option>`).join('')}
                 </select>
                 <select onchange="window.unssFiltreActivite(this.value)" class="bg-slate-900 border border-slate-600 rounded px-2 py-2 text-xs font-bold text-white">
                     <option value="">Toutes les activités</option>
-                    ${activites.map(a => `<option value="${a}" ${a === filtreActivite ? 'selected' : ''}>${a}</option>`).join('')}
+                    ${activites.map(a => `<option value="${escAttr(a)}" ${a === filtreActivite ? 'selected' : ''}>${esc(a)}</option>`).join('')}
                 </select>
                 <button onclick="window.unssFiltreNonRapproches()" class="px-3 py-2 rounded-xl font-black text-xs ${filtreNonRapproches ? 'bg-amber-600 text-white' : 'bg-slate-900 text-slate-300 border border-slate-600'}">⚠️ Non rapprochés (${nonRapproches.length})</button>
             </div>
@@ -217,18 +219,18 @@ function render() {
                             const action = s.type === 'aucun'
                                 ? `<button onclick="window.unssOuvrirRapprocher('${l.idLicencie}')" class="w-full min-h-[44px] bg-amber-500 hover:bg-amber-400 px-3 py-2 rounded-xl font-black text-sm text-black">🔗 Rapprocher</button>`
                                 : s.type === 'suggere'
-                                    ? `<div class="flex flex-col gap-1.5"><span class="text-sm font-black text-black bg-yellow-300 px-2 py-1.5 rounded-lg text-center">≈ ${s.eleve.prenom} ${s.eleve.nom} (${s.eleve.classe})</span><button onclick="window.unssConfirmerSuggestion('${l.idLicencie}','${s.eleve.id}')" class="w-full min-h-[44px] bg-emerald-500 hover:bg-emerald-400 px-3 py-2 rounded-xl font-black text-sm text-black">✅ Confirmer</button><button onclick="window.unssOuvrirRapprocher('${l.idLicencie}')" class="w-full min-h-[36px] bg-slate-600 hover:bg-slate-500 px-2 py-1.5 rounded-lg font-bold text-xs text-white">↺ Choisir un autre</button></div>`
+                                    ? `<div class="flex flex-col gap-1.5"><span class="text-sm font-black text-black bg-yellow-300 px-2 py-1.5 rounded-lg text-center">≈ ${esc(s.eleve.prenom)} ${esc(s.eleve.nom)} (${esc(s.eleve.classe)})</span><button onclick="window.unssConfirmerSuggestion('${l.idLicencie}','${s.eleve.id}')" class="w-full min-h-[44px] bg-emerald-500 hover:bg-emerald-400 px-3 py-2 rounded-xl font-black text-sm text-black">✅ Confirmer</button><button onclick="window.unssOuvrirRapprocher('${l.idLicencie}')" class="w-full min-h-[36px] bg-slate-600 hover:bg-slate-500 px-2 py-1.5 rounded-lg font-bold text-xs text-white">↺ Choisir un autre</button></div>`
                                     : s.type === 'manuel'
-                                        ? `<div class="flex flex-col gap-1.5"><span class="text-sm font-black text-black bg-emerald-500 px-2 py-1.5 rounded-lg text-center">${s.eleve.prenom} ${s.eleve.nom}</span><button onclick="window.unssDelier('${l.idLicencie}')" class="w-full min-h-[44px] bg-red-600 hover:bg-red-500 px-3 py-2 rounded-xl font-black text-sm text-white">✕ Délier</button></div>`
-                                        : `<span class="inline-block px-2 py-1 rounded-lg text-xs font-bold text-white bg-slate-600">auto · ${s.eleve.prenom} ${s.eleve.nom}</span>`;
+                                        ? `<div class="flex flex-col gap-1.5"><span class="text-sm font-black text-black bg-emerald-500 px-2 py-1.5 rounded-lg text-center">${esc(s.eleve.prenom)} ${esc(s.eleve.nom)}</span><button onclick="window.unssDelier('${l.idLicencie}')" class="w-full min-h-[44px] bg-red-600 hover:bg-red-500 px-3 py-2 rounded-xl font-black text-sm text-white">✕ Délier</button></div>`
+                                        : `<span class="inline-block px-2 py-1 rounded-lg text-xs font-bold text-white bg-slate-600">auto · ${esc(s.eleve.prenom)} ${esc(s.eleve.nom)}</span>`;
                             return `
                             <tr class="border-b border-slate-800 hover:bg-slate-700/30">
-                                <td class="p-3 font-bold text-white">${l.prenom} ${l.nom}</td>
-                                <td class="p-3 text-center text-slate-300">${l.classe}${l.niveauClasse ? ` (${l.niveauClasse})` : ''}</td>
-                                <td class="p-3 text-center text-slate-300">${l.categorie || '—'}</td>
+                                <td class="p-3 font-bold text-white">${esc(l.prenom)} ${esc(l.nom)}</td>
+                                <td class="p-3 text-center text-slate-300">${esc(l.classe)}${l.niveauClasse ? ` (${esc(l.niveauClasse)})` : ''}</td>
+                                <td class="p-3 text-center text-slate-300">${esc(l.categorie || '—')}</td>
                                 <td class="p-3">${badgesActivites(l) || '<span class="text-slate-500">—</span>'}</td>
-                                <td class="p-3 text-center text-slate-400 text-xs">${l.numLicence || '—'}</td>
-                                <td class="p-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-black ${/valid/i.test(l.etatParents) ? 'bg-emerald-600 text-white' : 'bg-amber-600 text-white'}">${l.etatParents || '—'}</span></td>
+                                <td class="p-3 text-center text-slate-400 text-xs">${esc(l.numLicence || '—')}</td>
+                                <td class="p-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-black ${/valid/i.test(l.etatParents) ? 'bg-emerald-600 text-white' : 'bg-amber-600 text-white'}">${esc(l.etatParents || '—')}</span></td>
                                 <td class="p-3 min-w-[160px]">${action}</td>
                             </tr>
                             `;
@@ -322,13 +324,13 @@ window.unssOuvrirRapprocher = function(idLicencie) {
             <div class="flex justify-between items-center mb-4">
                 <div>
                     <h3 class="text-lg font-black text-white">🔗 Rapprocher</h3>
-                    <p class="text-xs text-slate-400">${lic.prenom} ${lic.nom}${lic.classe ? ' · ' + lic.classe : ''}</p>
+                    <p class="text-xs text-slate-400">${esc(lic.prenom)} ${esc(lic.nom)}${lic.classe ? ' · ' + esc(lic.classe) : ''}</p>
                 </div>
                 <button onclick="document.getElementById('unss-rap-modal').remove()" class="bg-slate-700 px-3 py-1.5 rounded-lg font-black text-xs text-white">✖</button>
             </div>
             <label class="text-xs text-slate-400 block mb-1">1. Classe</label>
             <select id="unss-rap-classe" onchange="window.unssRapClasse()" class="w-full bg-slate-800 border border-slate-600 rounded px-3 py-2 text-sm text-white mb-2">
-                ${classes.map(c => `<option value="${c}" ${c === classePreselect ? 'selected' : ''}>${c}</option>`).join('')}
+                ${classes.map(c => `<option value="${escAttr(c)}" ${c === classePreselect ? 'selected' : ''}>${esc(c)}</option>`).join('')}
             </select>
             <label class="text-xs text-slate-400 block mb-1">2. Élève</label>
             <input id="unss-rap-recherche" placeholder="🔍 Rechercher…" oninput="window.unssRapClasse()" class="w-full bg-slate-800 border border-slate-600 rounded px-3 py-2 text-sm text-white mb-2">
@@ -357,8 +359,8 @@ window.unssRapClasse = function() {
     eleves.sort((a, b) => (a.nom || '').localeCompare(b.nom || '') || (a.prenom || '').localeCompare(b.prenom || ''));
     cont.innerHTML = eleves.map(e => `
         <button onclick="window.unssRapValider('${e.id}')" class="w-full flex items-center gap-2 text-left px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700">
-            <span class="text-sm text-white font-bold">${e.prenom} ${e.nom}</span>
-            ${e.ine ? `<span class="text-[10px] text-slate-400">INE ${e.ine}</span>` : ''}
+            <span class="text-sm text-white font-bold">${esc(e.prenom)} ${esc(e.nom)}</span>
+            ${e.ine ? `<span class="text-[10px] text-slate-400">INE ${esc(e.ine)}</span>` : ''}
             <span class="text-[10px] text-amber-400 font-black ml-auto">✓ Valider</span>
         </button>
     `).join('');

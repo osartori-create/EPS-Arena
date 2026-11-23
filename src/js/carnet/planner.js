@@ -7,6 +7,7 @@
 //   eps_arena_cycles     = { [classe]: { [creneauKey]: { [periodeId]: activite } } }
 
 import { getCurrentClasse, onClasseChange } from '../core/current-classe.js';
+import { esc, escAttr } from '../utils/escape.js';
 
 const KEY_PERIODES = 'eps_arena_periodes';
 const KEY_ACTIVITES = 'eps_arena_activites';
@@ -233,9 +234,9 @@ function render() {
                 <div class="flex flex-wrap gap-2 mb-3">
                     ${activites.map(a => `
                         <span class="px-3 py-1 rounded-full text-xs font-bold bg-slate-700 text-white flex items-center gap-2">
-                            <button onclick="window.plannerChangerCouleur('${a}')" class="w-3.5 h-3.5 rounded-full shrink-0 border border-white/40" style="background-color:${getCouleurActivite(a)};" title="Changer la couleur"></button>
-                            ${a}
-                            <button onclick="window.plannerSupprimerActivite('${a}')" class="text-red-300 hover:text-red-200 font-black">✖</button>
+                            <button onclick="window.plannerChangerCouleur(${i})" class="w-3.5 h-3.5 rounded-full shrink-0 border border-white/40" style="background-color:${getCouleurActivite(a)};" title="Changer la couleur"></button>
+                            ${esc(a)}
+                            <button onclick="window.plannerSupprimerActivite(${i})" class="text-red-300 hover:text-red-200 font-black">✖</button>
                         </span>
                     `).join('')}
                     ${activites.length === 0 ? '<span class="text-xs text-slate-500">Aucune activité. Ajoute-en ci-dessous.</span>' : ''}
@@ -300,9 +301,9 @@ function renderCyclesEditor(classes, creneauxClasse, periodes, activites) {
                                             <td class="p-1 text-center">
                                                 <select onchange="window.plannerSetActivite('${key}', '${p.id}', this.value)" class="w-full bg-slate-900 border border-slate-600 rounded px-2 py-1.5 text-xs text-white">
                                                     <option value="" ${!activitePourSemaine(cell[p.id], currentSemaine) ? 'selected' : ''}>—</option>
-                                                    ${activites.map(a => `<option value="${a}" ${activitePourSemaine(cell[p.id], currentSemaine) === a ? 'selected' : ''}>${a}</option>`).join('')}
+                                                    ${activites.map(a => `<option value="${escAttr(a)}" ${activitePourSemaine(cell[p.id], currentSemaine) === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}
                                                 </select>
-                                                ${cell[p.id] && typeof cell[p.id] === 'object' ? `<div class="text-[9px] text-amber-400 font-bold mt-0.5">A:${cell[p.id].A || '—'} · B:${cell[p.id].B || '—'}</div>` : ''}
+                                                ${cell[p.id] && typeof cell[p.id] === 'object' ? `<div class="text-[9px] text-amber-400 font-bold mt-0.5">A:${esc(cell[p.id].A || '—')} · B:${esc(cell[p.id].B || '—')}</div>` : ''}
                                             </td>
                                         `).join('')}
                                     </tr>
@@ -385,12 +386,16 @@ window.plannerAjouterActivite = function() {
     render();
 };
 
-window.plannerSupprimerActivite = function(nom) {
+window.plannerSupprimerActivite = function(index) {
+    const nom = lireActivites()[index];
+    if (nom === undefined) return;
     ecrireActivites(lireActivites().filter(x => x !== nom));
     render();
 };
 
-window.plannerChangerCouleur = function(nom) {
+window.plannerChangerCouleur = function(index) {
+    const nom = lireActivites()[index];
+    if (nom === undefined) return;
     const couleurs = lireCouleurs();
     const actuelle = couleurs[nom];
     const idx = PALETTE.indexOf(actuelle);

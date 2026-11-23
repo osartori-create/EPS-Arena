@@ -4,6 +4,7 @@
 // Clé : eps_arena_appel_<classe>  →  { [date AAAA-MM-JJ]: { [eleveId]: statut } }
 
 import { getExistingEleves, getPhotoUrl } from '../services/admin-service.js';
+import { esc, escAttr } from '../utils/escape.js';
 import { getCurrentClasse, onClasseChange } from '../core/current-classe.js';
 import { setClasseInaptitude, getInaptitude, sauvegarderInaptitude, libelleInaptitude, ouvrirModalInaptitude, calculerTempsRestant, libelleTempsRestant } from './inaptitude.js';
 import { getSeancesClasseDate, lirePeriodes } from './planner.js';
@@ -178,17 +179,17 @@ function render() {
                 <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
                     <div>
                         <h3 class="font-black text-blue-400 uppercase text-sm">✅ Appel — Présences</h3>
-                        <p class="text-xs text-slate-400">Classe ${currentClasse} · ${eleves.length} élèves</p>
+                        <p class="text-xs text-slate-400">Classe ${esc(currentClasse)} · ${eleves.length} élèves</p>
                         <p class="text-sm font-bold text-slate-300 mt-1">${dateFr}</p>
                         <p class="text-[11px] text-slate-500 mt-1">💡 Présent par défaut — marque uniquement les exceptions.</p>
                         <div class="flex gap-1 flex-wrap mt-2">
-                            ${seancesJour.seances.length ? seancesJour.seances.map(s => `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-700 text-slate-200">${s.horaire || '—'} · ${s.activite || '—'}</span>`).join('') : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-700 text-slate-400">Aucune séance planifiée ce jour</span>`}
+                            ${seancesJour.seances.length ? seancesJour.seances.map(s => `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-700 text-slate-200">${esc(s.horaire || '—')} · ${esc(s.activite || '—')}</span>`).join('') : `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-700 text-slate-400">Aucune séance planifiée ce jour</span>`}
                         </div>
                     </div>
                     <div class="flex items-center gap-2">
                         ${groupes.length ? `<select onchange="window.appelFiltreGroupe(this.value)" class="bg-slate-900 border border-slate-600 rounded px-2 py-2 text-xs font-bold text-white">
                             <option value="">Tous les groupes</option>
-                            ${groupes.map(g => `<option value="${g.id}" ${g.id === currentGroupe ? 'selected' : ''}>${g.nom}</option>`).join('')}
+                            ${groupes.map(g => `<option value="${escAttr(g.id)}" ${g.id === currentGroupe ? 'selected' : ''}>${esc(g.nom)}</option>`).join('')}
                         </select>` : ''}
                         <button onclick="window.appelChangerDate(-1)" class="bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded-xl font-black text-white">←</button>
                         <input type="date" id="appel-date" value="${currentDate}" onchange="window.appelChangerDate(0)" class="bg-slate-900 border border-slate-600 rounded px-3 py-2 text-sm font-bold text-white">
@@ -237,7 +238,7 @@ function render() {
                                 const inaptData = getInaptitude(e.id);
                                 if (inapte) {
                                     const lib = libelleInaptitude(inaptData) || 'Inapte';
-                                    badges.push(`<span class="px-2 py-0.5 rounded-full text-[10px] font-black" style="background-color:#8b5cf6; color:#ffffff;" title="${lib}">${lib}</span>`);
+                                    badges.push(`<span class="px-2 py-0.5 rounded-full text-[10px] font-black" style="background-color:#8b5cf6; color:#ffffff;" title="${escAttr(lib)}">${esc(lib)}</span>`);
                                 }
                                 const joursRestants = inaptData ? calculerTempsRestant(inaptData) : null;
                                 if (!inapte && joursRestants !== null && joursRestants >= 0) {
@@ -256,7 +257,7 @@ function render() {
                                         <td class="p-2">
                                             <div class="flex items-center gap-2">
                                                 ${photoHtml}
-                                                <button onclick="window.appelOuvrirFiche('${e.id}')" class="font-bold text-white leading-tight hover:text-blue-400 cursor-pointer text-left">${e.prenom} ${e.nom}</button>
+                                                <button onclick="window.appelOuvrirFiche('${e.id}')" class="font-bold text-white leading-tight hover:text-blue-400 cursor-pointer text-left">${esc(e.prenom)} ${esc(e.nom)}</button>
                                                 ${unssParEleveId.has(e.id) ? '<span title="Licencié UNSS" class="text-xs">🏟️</span>' : ''}
                                                 <div class="flex gap-1 flex-wrap">${badges.join('')}</div>
                                             </div>
@@ -315,7 +316,7 @@ function renderFicheHTML(eleves, statutsDuJour, photos) {
             <div class="flex-1 flex flex-col gap-4 min-w-0">
                 <div class="flex flex-col items-center gap-3 py-2">
                     ${photoHtml}
-                    <div class="text-3xl md:text-5xl font-black text-white leading-tight text-center">${e.prenom} ${e.nom}</div>
+                    <div class="text-3xl md:text-5xl font-black text-white leading-tight text-center">${esc(e.prenom)} ${esc(e.nom)}</div>
                     <div class="text-2xl font-black text-blue-400">${num}/${eleves.length}</div>
                     ${joursRestants !== null && joursRestants >= 0 ? `<div class="px-3 py-1 rounded-full text-sm font-black" style="background-color:#f59e0b; color:#fff;">⚠️ Inapte · ${libelleTempsRestant(inaptData)}</div>` : ''}
                 </div>
@@ -327,7 +328,7 @@ function renderFicheHTML(eleves, statutsDuJour, photos) {
                 </div>
                 <div class="bg-slate-900/50 p-4 rounded-2xl border border-slate-700">
                     <label class="text-xs font-black text-slate-400 uppercase block mb-2">💬 Commentaire (50 caractères max)</label>
-                    <input type="text" maxlength="50" value="${entree.commentaire || ''}"
+                    <input type="text" maxlength="50" value="${escAttr(entree.commentaire || '')}"
                         oninput="window.appelMajCommentaire('${e.id}', this.value)"
                         placeholder="Saisir un commentaire…"
                         class="w-full bg-slate-900 border border-slate-600 rounded-xl p-3 text-white text-lg font-bold">
@@ -471,7 +472,7 @@ window.appelOuvrirFiche = function(eleveId) {
             <div class="flex items-center gap-4 mb-4 border-b border-slate-700 pb-4">
                 ${photoHtml}
                 <div class="flex-1 min-w-0">
-                    <h2 class="text-xl font-black text-white leading-tight">${eleve.prenom} ${eleve.nom}</h2>
+                    <h2 class="text-xl font-black text-white leading-tight">${esc(eleve.prenom)} ${esc(eleve.nom)}</h2>
                     <p class="text-xs text-slate-400">${eleve.sexe || '—'} · Code élève ${eleve.codeAutoEval ?? '—'}</p>
                 </div>
                 <button onclick="document.getElementById('appel-fiche-modal').remove()" class="bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded-xl font-black text-white text-sm shrink-0">✖</button>
@@ -495,7 +496,7 @@ window.appelOuvrirFiche = function(eleveId) {
                         <tbody>
                             ${activites.map(act => `
                                 <tr class="border-b border-slate-800">
-                                    <td class="p-1.5 font-bold text-white">${act}</td>
+                                    <td class="p-1.5 font-bold text-white">${esc(act)}</td>
                                     ${STATS_FLAGS.map(f => {
                                         const n = parActivite[act][f.id];
                                         return `<td class="p-1.5 text-center ${n > 0 ? 'font-black text-red-400' : 'text-slate-600'}">${n || '—'}</td>`;
@@ -514,13 +515,13 @@ window.appelOuvrirFiche = function(eleveId) {
                         <thead>
                             <tr class="text-slate-400 uppercase border-b border-slate-700">
                                 <th class="p-1.5 text-left">Grille</th>
-                                ${periodes.map(p => `<th class="p-1.5 text-center">${p}</th>`).join('')}
+                                ${periodes.map(p => `<th class="p-1.5 text-center">${esc(p)}</th>`).join('')}
                             </tr>
                         </thead>
                         <tbody>
                             ${lignesEval.map(l => `
                                 <tr class="border-b border-slate-800">
-                                    <td class="p-1.5 font-bold text-white">${l.titre}</td>
+                                    <td class="p-1.5 font-bold text-white">${esc(l.titre)}</td>
                                     ${l.cellules.map(c => `<td class="p-1.5 text-center font-black ${c !== null ? 'text-emerald-400' : 'text-slate-600'}">${c !== null ? c + '/20' : '—'}</td>`).join('')}
                                 </tr>
                             `).join('')}
@@ -536,11 +537,11 @@ window.appelOuvrirFiche = function(eleveId) {
             ${lic ? `
                 <div class="text-sm text-white">
                     <div class="flex gap-1 flex-wrap mb-1">
-                        ${lic.activitesUnss.split(',').map(a => a.trim()).filter(Boolean).map(a => `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-700 text-slate-200">${a}</span>`).join('')}
+                        ${lic.activitesUnss.split(',').map(a => a.trim()).filter(Boolean).map(a => `<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-700 text-slate-200">${esc(a)}</span>`).join('')}
                         ${!lic.activitesUnss ? '<span class="text-slate-500">Aucune activité</span>' : ''}
                     </div>
-                    <p class="text-xs text-slate-300">Licence : ${lic.numLicence || '—'} · Catégorie : ${lic.categorie || '—'}</p>
-                    <p class="text-xs text-slate-300">Parents : ${lic.etatParents || '—'}</p>
+                    <p class="text-xs text-slate-300">Licence : ${esc(lic.numLicence || '—')} · Catégorie : ${esc(lic.categorie || '—')}</p>
+                    <p class="text-xs text-slate-300">Parents : ${esc(lic.etatParents || '—')}</p>
                 </div>
             ` : '<p class="text-sm text-slate-500">Non inscrit à l\'UNSS.</p>'}
         </div>
@@ -585,7 +586,7 @@ window.appelVoirBilanJour = function() {
         if (entree.oubli_tenue) { nbOubli++; oublis.push(e); }
     });
 
-    const liste = (arr) => arr.length ? arr.map(x => `${x.prenom} ${x.nom}`).join(' · ') : '—';
+    const liste = (arr) => arr.length ? arr.map(x => `${esc(x.prenom)} ${esc(x.nom)}`).join(' · ') : '—';
     const dateFr = new Date(currentDate + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
     const overlay = document.createElement('div');
@@ -596,7 +597,7 @@ window.appelVoirBilanJour = function() {
             <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-4">
                 <div>
                     <h2 class="text-xl font-black text-blue-400 uppercase">📋 Bilan du jour</h2>
-                    <p class="text-xs text-slate-400">Classe ${currentClasse} · ${dateFr}</p>
+                    <p class="text-xs text-slate-400">Classe ${esc(currentClasse)} · ${dateFr}</p>
                 </div>
                 <button onclick="document.getElementById('appel-bilan-jour-modal').remove()" class="bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded-xl font-black text-white text-sm">✖</button>
             </div>
@@ -656,7 +657,7 @@ window.appelVoirStats = function() {
             <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-4">
                 <div>
                     <h2 class="text-xl font-black text-cyan-400 uppercase">📊 Statistiques de l'appel</h2>
-                    <p class="text-xs text-slate-400">Classe ${currentClasse} · ${eleves.length} élèves</p>
+                    <p class="text-xs text-slate-400">Classe ${esc(currentClasse)} · ${eleves.length} élèves</p>
                 </div>
                 <button onclick="document.getElementById('appel-stats-modal').remove()" class="bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded-xl font-black text-white text-sm">✖</button>
             </div>
@@ -693,13 +694,13 @@ window.appelStatsAfficher = function(flagId) {
                 <thead>
                     <tr class="text-xs text-slate-400 uppercase border-b border-slate-700">
                         <th class="p-2 text-left sticky left-0 bg-slate-900">Élève</th>
-                        ${data.activites.map(a => `<th class="p-2 text-center">${a}</th>`).join('')}
+                        ${data.activites.map(a => `<th class="p-2 text-center">${esc(a)}</th>`).join('')}
                     </tr>
                 </thead>
                 <tbody>
                     ${data.eleves.map(e => `
                         <tr class="border-b border-slate-800">
-                            <td class="p-2 font-bold text-white sticky left-0 bg-slate-900 whitespace-nowrap">${e.prenom} ${e.nom}</td>
+                            <td class="p-2 font-bold text-white sticky left-0 bg-slate-900 whitespace-nowrap">${esc(e.prenom)} ${esc(e.nom)}</td>
                             ${data.activites.map(a => {
                                 const n = data.stats[e.id]?.[a]?.[flagId] || 0;
                                 return `<td class="p-2 text-center ${n > 0 ? 'font-black text-red-400' : 'text-slate-600'}">${n || '—'}</td>`;
@@ -747,13 +748,13 @@ window.appelVoirBilan = function() {
             <div class="flex justify-between items-center mb-4 border-b border-slate-700 pb-4">
                 <div>
                     <h2 class="text-xl font-black text-emerald-400 uppercase">🧾 Bilan de période</h2>
-                    <p class="text-xs text-slate-400">Classe ${currentClasse} · synthèse des appels</p>
+                    <p class="text-xs text-slate-400">Classe ${esc(currentClasse)} · synthèse des appels</p>
                 </div>
                 <button onclick="document.getElementById('appel-bilan-modal').remove()" class="bg-slate-700 hover:bg-slate-600 px-3 py-2 rounded-xl font-black text-white text-sm">✖</button>
             </div>
             <div class="flex gap-2 flex-wrap mb-4 items-center">
                 <button onclick="window.appelBilanAfficher('')" id="bilan-tab-all" class="px-3 py-1.5 rounded-xl font-black text-xs text-white">Toute l'année</button>
-                ${periodes.map(p => `<button onclick="window.appelBilanAfficher('${p.id}')" id="bilan-tab-${p.id}" class="px-3 py-1.5 rounded-xl font-black text-xs text-white">${p.nom}</button>`).join('')}
+                ${periodes.map(p => `<button onclick="window.appelBilanAfficher('${escAttr(p.id)}')" id="bilan-tab-${escAttr(p.id)}" class="px-3 py-1.5 rounded-xl font-black text-xs text-white">${esc(p.nom)}</button>`).join('')}
                 <button onclick="window.appelBilanExporter()" class="ml-auto px-4 py-1.5 rounded-xl font-black text-xs text-white bg-emerald-600 hover:bg-emerald-500">📥 Exporter Excel</button>
             </div>
             <div id="appel-bilan-content"></div>
@@ -792,7 +793,7 @@ window.appelBilanAfficher = function(periodeId) {
                 <tbody>
                     ${eleves.map(e => `
                         <tr class="border-b border-slate-800">
-                            <td class="p-2 font-bold text-white sticky left-0 bg-slate-900 whitespace-nowrap">${e.prenom} ${e.nom}</td>
+                            <td class="p-2 font-bold text-white sticky left-0 bg-slate-900 whitespace-nowrap">${esc(e.prenom)} ${esc(e.nom)}</td>
                             ${STATS_FLAGS.map(f => {
                                 const n = bilan[e.id][f.id] || 0;
                                 return `<td class="p-2 text-center ${n > 0 ? 'font-black text-red-400' : 'text-slate-600'}">${n || '—'}</td>`;
