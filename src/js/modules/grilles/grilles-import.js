@@ -151,6 +151,7 @@ function parserNomFichier(nom) {
         { mots: ['demi-fond', 'demi fond', 'demifond', 'demi_fond', '1/2 fond', '1/2fond'], act: 'demi_fond' },
         { mots: ['badminton'], act: 'badminton' },
         { mots: ['escalade', 'grimpe'], act: 'escalade' },
+        { mots: ['danse'], act: 'danse' },
         { mots: ['arcathlon'], act: 'arcathlon' },
         { mots: ['relais', 'relai'], act: 'relais' },
         { mots: ['hand'], act: 'hand' },
@@ -194,6 +195,7 @@ function detecterActivite(nom) {
     if (n.includes('relais')) return 'relais';
     if (n.includes('arcathlon')) return 'arcathlon';
     if (n.includes('escalade')) return 'escalade';
+    if (n.includes('danse')) return 'danse';
     if (n.includes('badminton')) return 'badminton';
     if (n.includes('hand')) return 'hand';
     if (n.includes('demi') || n.includes('fond')) return 'demi_fond';

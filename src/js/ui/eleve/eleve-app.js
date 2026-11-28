@@ -18,6 +18,7 @@ import { initDemiFondKiosk, cleanupDemiFondKiosk } from '../../modules/demi-fond
 import { initSuiviKiosk, cleanupSuiviKiosk } from '../../modules/escalade/escalade-voies-kiosk.js';
 import { initContratsKiosk, cleanupContratsKiosk } from '../../modules/escalade/escalade-contrats-kiosk.js';
 import { initAcrosportKiosk, cleanupAcrosportKiosk } from '../../modules/acrosport/acrosport-kiosk.js';
+import { initDanseKiosk, cleanupDanseKiosk } from '../../modules/danse/danse-kiosk.js';
 import { afficherPaveCode } from './saisie-code-kiosk.js';
 
 export { db };
@@ -48,6 +49,7 @@ const demiFondModule = document.getElementById('demi-fond-module');
 const suiviModule = document.getElementById('suivi-module');
 const contratsModule = document.getElementById('contrats-module');
 const acrosportModule = document.getElementById('acrosport-module');
+const danseModule = document.getElementById('danse-module');
 const codeInfo = document.getElementById('code-info');
 const btnQuit = document.getElementById('btn-quit');
 const btnBackTerrain = document.getElementById('btn-back-terrain');
@@ -147,6 +149,10 @@ export async function initApp() {
     console.log('[eleve] Activité Contrats escalade détectée');
     masquerElementsCO();
     showLoginContrats();
+} else if (config.activite === 'danse') {
+    console.log('[eleve] Activité Danse détectée');
+    masquerElementsCO();
+    showLoginDanse();
 } else if (config.activite === 'acrosport') {
     console.log('[eleve] Activité Acrosport détectée');
     masquerElementsCO();
@@ -208,7 +214,7 @@ function masquerTousLesModules() {
     // écrasée par le style inline et l'écran reste visible (empilement).
     [
         'orientshow-module', 'co-module', 'natation-module', 'relais-module',
-        'grilles-module', 'suivi-module', 'contrats-module', 'acrosport-module', 'atelier-module',
+        'grilles-module', 'suivi-module', 'contrats-module', 'acrosport-module', 'danse-module', 'atelier-module',
         'demi-fond-module', 'ppg-module', 'bloc-kiosk-container'
     ].forEach(id => {
         const el = document.getElementById(id);
@@ -715,6 +721,28 @@ function showLoginContrats() {
 }
 
 // ============================================================
+// SPÉCIAL DANSE (La Phrase)
+// ============================================================
+function showLoginDanse() {
+    loginScreen.classList.add('hidden');
+    activityScreen.classList.remove('hidden');
+    waitingScreen.classList.add('hidden');
+
+    setContainerWidth(true);
+    masquerTousLesModules();
+
+    if (danseModule) {
+        danseModule.classList.remove('hidden');
+        danseModule.style.display = 'block';
+        initDanseKiosk(selectedClass);
+    } else {
+        console.error('[eleve] Conteneur danse-module introuvable !');
+    }
+
+    masquerElementsCO();
+}
+
+// ============================================================
 // SPÉCIAL ACROSPORT
 // ============================================================
 function showLoginAcrosport() {
@@ -1181,6 +1209,10 @@ export function resetToLogin() {
         contratsModule.style.display = 'none';
         contratsModule.innerHTML = '';
     }
+    if (danseModule) {
+        danseModule.style.display = 'none';
+        danseModule.innerHTML = '';
+    }
     if (acrosportModule) {
         acrosportModule.style.display = 'none';
         acrosportModule.innerHTML = '';
@@ -1200,6 +1232,7 @@ export function resetToLogin() {
     if (typeof cleanupDemiFondKiosk === 'function') cleanupDemiFondKiosk();
     if (typeof cleanupSuiviKiosk === 'function') cleanupSuiviKiosk();
     if (typeof cleanupContratsKiosk === 'function') cleanupContratsKiosk();
+    if (typeof cleanupDanseKiosk === 'function') cleanupDanseKiosk();
     if (typeof cleanupAcrosportKiosk === 'function') cleanupAcrosportKiosk();
     if (typeof cleanupGrillesKiosk === 'function') cleanupGrillesKiosk();
     if (typeof cleanupRelaisKiosk === 'function') cleanupRelaisKiosk();

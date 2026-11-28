@@ -41,6 +41,7 @@ import { normaliserGenerique, aplanirCollections, archiver } from '../../service
 
 // ─── Modules "prof" (enregistrement + side effects) ─────────
 import '../../modules/escalade/escalade-prof.js';
+import '../../modules/danse/danse-prof.js';
 import '../../modules/acrosport/acrosport-prof.js';
 import '../../modules/multi/multi-prof.js';
 import '../../modules/co/co-prof.js';
@@ -85,6 +86,7 @@ const ARCHIVE_SOURCES = {
     tournoi:     (b, c) => `${b}/${c}/tournoi/joueurs`,
     co:          (b, c) => `${b}/${c}/co/passages`,
     arcathlon:   (b, c) => `${b}/${c}/arcathlon/passages`,
+    danse:       (b, c) => `${b}/${c}/danse/tentatives`,
     cross:       (b, c) => `${b}/cross/courses`
 };
 
@@ -96,6 +98,7 @@ const ARCHIVE_LABELS = {
     tournoi: 'Tournoi',
     co: 'Course d\'orientation',
     arcathlon: 'Arcathlon',
+    danse: 'Danse',
     cross: 'Cross'
 };
 
@@ -209,7 +212,7 @@ window.switchDiscipline = async function(disc) {
         'viewMultiSettings', 'viewCOSettings', 'viewEscaladeSettings',
         'viewBadmintonSettings', 'viewArcathlonSettings', 'viewEvaluationSettings',
         'viewTournoiSettings', 'viewNatationSettings', 'viewRelaisSettings',
-        'viewDemiFondSettings', 'viewPPGSettings', 'viewAcrosportSettings'
+        'viewDemiFondSettings', 'viewPPGSettings', 'viewDanseSettings', 'viewAcrosportSettings'
     ];
     allViews.forEach(id => {
         const el = document.getElementById(id);
@@ -243,6 +246,7 @@ window.switchDiscipline = async function(disc) {
         'relais': 'viewRelaisSettings',
         'demi-fond': 'viewDemiFondSettings',
         'ppg': 'viewPPGSettings',
+        'danse': 'viewDanseSettings',
         'acrosport': 'viewAcrosportSettings'
     };
     const targetId = viewMap[disc];
@@ -290,6 +294,12 @@ window.switchDiscipline = async function(disc) {
             const classe = document.getElementById('selectClasse').value;
             acrosportModule.initProf(classe);
         }
+    } else if (disc === 'danse') {
+        const danseModule = getModule('danse');
+        if (danseModule?.initProf) {
+            const classe = document.getElementById('selectClasse').value;
+            danseModule.initProf(classe);
+        }
     } else if (disc === 'badminton') {
         try {
             initBadmintonInterface();
@@ -316,7 +326,7 @@ window.switchDiscipline = async function(disc) {
     }
 
     // ✅ ÉTAPE 5 : mettre à jour les boutons de discipline
-    const btnIds = ['multi', 'co', 'escalade', 'acrosport', 'badminton', 'arcathlon', 'evaluation', 'tournoi', 'natation', 'relais', 'demi-fond', 'ppg'];
+    const btnIds = ['multi', 'co', 'escalade', 'acrosport', 'badminton', 'arcathlon', 'evaluation', 'tournoi', 'natation', 'relais', 'demi-fond', 'ppg', 'danse'];
     btnIds.forEach(id => {
         const btn = document.getElementById(`btnDisc-${id}`);
         if (btn) {
@@ -458,7 +468,7 @@ window.switchDiscipline = async function(disc) {
     'viewMultiSettings', 'viewCOSettings', 'viewEscaladeSettings',
     'viewBadmintonSettings', 'viewArcathlonSettings', 'viewEvaluationSettings',
     'viewTournoiSettings', 'viewNatationSettings', 'viewRelaisSettings',
-    'viewPPGSettings'
+    'viewPPGSettings', 'viewDanseSettings'
 ];
         settingsViews.forEach(id => {
             const el = document.getElementById(id);
@@ -494,7 +504,8 @@ window.switchDiscipline = async function(disc) {
     'bloccontest': 'viewEscaladeSettings',
     'relais': 'viewRelaisSettings',
     'demi-fond': 'viewDemiFondSettings',
-    'ppg': 'viewPPGSettings'
+    'ppg': 'viewPPGSettings',
+    'danse': 'viewDanseSettings'
 };
             const targetId = map[disc];
             if (targetId) {
@@ -623,6 +634,7 @@ window.switchDiscipline = async function(disc) {
                 'relais': () => import('../../modules/relais/relais-live.js').then(m => m.renderRelaisLive()),
                 'demi-fond': () => import('../../modules/demi-fond/demifond-live.js').then(m => m.renderDemiFondLive()),
                 'ppg': () => import('../../modules/ppg/ppg-live.js').then(m => m.renderPPGLive()),
+                'danse': () => import('../../modules/danse/danse-live.js').then(m => m.renderDanseLiveActive()),
                 'acrosport': () => import('../../modules/acrosport/acrosport-live.js').then(m => m.renderAcrosportLive()),
                 'tournoi': () => {
     // Lit la variante active dans la config puis charge le bon module Live
@@ -691,6 +703,7 @@ window.switchDiscipline = async function(disc) {
                         'relais': () => import('../../modules/relais/relais-tv.js').then(m => m.renderRelaisTV()),
                         'demi-fond': () => import('../../modules/demi-fond/demifond-tv.js').then(m => m.renderDemiFondTV()),
                         'ppg': () => import('../../modules/ppg/ppg-tv.js').then(m => m.renderPPGTV()),
+                        'danse': () => import('../../modules/danse/danse-tv.js').then(m => m.renderDanseTVActive()),
                         'acrosport': () => import('../../modules/acrosport/acrosport-tv.js').then(m => m.renderAcrosportTV()),
                         'tournoi': () => {
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
@@ -783,6 +796,15 @@ window.switchDiscipline = async function(disc) {
                 const acrosportModule = getModule('acrosport');
                 if (acrosportModule?.transmettre) {
                     await acrosportModule.transmettre(activeClasse);
+                }
+            },
+            'danse': async () => {
+                const danseModule = getModule('danse');
+                if (danseModule?.transmettre) {
+                    await danseModule.transmettre(activeClasse);
+                    alert('✅ Configuration Danse transmise aux iPads !');
+                } else {
+                    alert('❌ Module Danse non chargé.');
                 }
             },
             'multi': async () => {

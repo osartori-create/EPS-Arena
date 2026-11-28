@@ -428,7 +428,7 @@ async function chargerDonneesAutoGenerique(eleves) {
     const niveauGrille = currentGrille.niveau;
 
     // Liste des activités avec connecteur
-    const ACTIVITES_AVEC_CONNECTEUR = ['relais', 'arcathlon', 'escalade', 'demi_fond'];
+    const ACTIVITES_AVEC_CONNECTEUR = ['relais', 'arcathlon', 'escalade', 'demi_fond', 'danse'];
 
     // ✅ Si pas de connecteur, désactiver le bouton et vider les données
     window._grillesAutoData = {};
@@ -462,6 +462,8 @@ async function chargerDonneesAutoGenerique(eleves) {
             connecteur = (await import('./connecteurs/escalade.js')).calculerNiveauxEscalade;
         } else if (activite === 'demi_fond') {
             connecteur = (await import('./connecteurs/demi-fond.js')).calculerNiveauxDemiFond;
+        } else if (activite === 'danse') {
+            connecteur = (await import('./connecteurs/danse.js')).calculerNiveauxDanse;
         }
     } catch (err) {
         console.warn(`[Grilles] Connecteur "${activite}" non disponible :`, err);
@@ -479,6 +481,7 @@ async function chargerDonneesAutoGenerique(eleves) {
         'demi-fond': 'demi-fond',
         'relais': 'relais',
         'arcathlon': 'arcathlon',
+        'danse': 'danse',
         'escalade': null  // escalade est à la racine
     };
     
@@ -542,6 +545,16 @@ function matcherCritere(critere, data) {
     }
     if (tousDesc.includes('coefficient de variation') || tousDesc.includes('cv ')) {
         return data['regularite'] ?? data['régularité'] ?? data['coureur_regularite'];
+    }
+
+    // ============================================================
+    // Cas Danse « La Phrase »
+    // ============================================================
+    if (nomLower.includes('danse')) {
+        if (nomLower.includes('exécution') || nomLower.includes('execution')) return data['danse_execution'];
+        if (nomLower.includes('interprétation') || nomLower.includes('interpretation')) return data['danse_interpretation'];
+        if (nomLower.includes('contrat')) return data['danse_contrat'];
+        return data['danse'] ?? data['danse_execution'];
     }
 
     // ============================================================
@@ -967,6 +980,8 @@ window.grillesGenererDonneesTest = async function() {
         await genererDonneesTestArcathlon(eleves);
     } else if (activite === 'escalade') {
         await genererDonneesTestEscalade(eleves);
+    } else if (activite === 'danse') {
+        await genererDonneesTestDanse(eleves);
     } else if (activite === 'badminton') {
         await genererDonneesTestBadminton(eleves);
     } else {
@@ -1372,4 +1387,58 @@ export function cleanupGrillesInterface() {
     currentClasse = '';
     currentEvaluations = {};
     _vueCompacte = false;
+}
+
+// ============================================================
+// GÉNÉRATEUR DE DONNÉES DE TEST — DANSE « La Phrase »
+// ============================================================
+async function genererDonneesTestDanse(eleves) {
+    const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
+    const { push } = await import('../../core/firebase-service.js');
+    const { CONTRATS_DANSE } = await import('../danse/danse-config.js');
+    const { evaluerContratDanse } = await import('../danse/danse-core.js');
+
+    const codes = eleves
+        .filter(e => e.codeAutoEval !== undefined && e.codeAutoEval !== null)
+        .map(e => String(e.codeAutoEval));
+    if (!codes.length) {
+        alert('⚠️ Aucun code personnel attribué. Génère les codes dans l\'administration.');
+        return;
+    }
+
+    const path = `${getEtab()}/profs/${profCode}/${currentClasse}/danse/tentatives`;
+    let nb = 0;
+
+    for (const code of codes) {
+        for (let passage = 1; passage <= 2; passage++) {
+            const notes = {
+                contacts: Math.floor(Math.random() * 3),
+                pointFinal: Math.floor(Math.random() * 3),
+                contraste: Math.floor(Math.random() * 3),
+                espaceOrg: Math.floor(Math.random() * 3)
+            };
+            const contrat = CONTRATS_DANSE[Math.floor(Math.random() * CONTRATS_DANSE.length)];
+            const resultat = evaluerContratDanse(contrat, notes, { procede: Math.random() > 0.4, memoire: Math.random() > 0.5 });
+            await push(ref(db, path), {
+                code,
+                juge: '9999',
+                contrat: contrat.id,
+                notes,
+                exigences: {},
+                execution: resultat.execution,
+                interpretation: resultat.interpretation,
+                scoreParlant: resultat.scoreParlant,
+                valide: resultat.valide,
+                manques: resultat.manques.join(' | '),
+                profil: 1 + Math.floor(Math.random() * 3),
+                conseil: ['passage-sol', 'difference-vitesse', 'regard-statue'][Math.floor(Math.random() * 3)],
+                passage,
+                seance: 1,
+                timestamp: Date.now(),
+                valideParProf: true
+            });
+            nb++;
+        }
+    }
+    alert(`✅ ${nb} tentative(s) de test danse générée(s) pour ${codes.length} élève(s).`);
 }
