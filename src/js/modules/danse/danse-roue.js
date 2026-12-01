@@ -44,8 +44,8 @@ function dessinerRoue(ctx, taille, cartes, rotation) {
         ctx.lineWidth = cartes.length > 12 ? 1 : 2;
         ctx.stroke();
 
-        // Numéro de carte, lisible depuis le bord : le texte prend la couleur
-        // qui contraste avec SON secteur (pas une couleur figée).
+        // Lettre de la carte (A…AD), lisible depuis le bord : le texte prend la
+        // couleur qui contraste avec SON secteur (pas une couleur figée).
         ctx.save();
         ctx.translate(centre, centre);
         ctx.rotate(debut + anglePar / 2);
@@ -109,7 +109,7 @@ function blocCarte(carte, code = '') {
         <div class="danse-pop bg-slate-900/95 border-2 rounded-2xl p-2" style="border-color:${couleur}">
             <div class="flex items-center gap-2 flex-wrap">
                 <span class="px-2 py-0.5 rounded-lg font-black text-sm" style="background:${couleur}; color:${texteSurFond(couleur)}">${echapper(libelleCarte(carte))}</span>
-                ${code ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-black tabular-nums" style="${STYLE_BADGE_CODE}">${echapper(libelleCode(code))}</span>` : ''}
+                ${code ? `<span class="shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded text-[10px] font-black tabular-nums" style="${STYLE_BADGE_CODE}">${echapper(libelleCode(code))}</span>` : ''}
                 <span class="text-[11px] font-black text-slate-300 uppercase">${echapper(carte.qualites.vitesse)} • ${echapper(carte.qualites.energie)}</span>
             </div>
             <div class="mt-1 space-y-0.5">

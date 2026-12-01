@@ -1,12 +1,26 @@
 // src/js/modules/danse/danse-live.js
-// Live « Mur des contrats » du module Danse.
-// Affiche, pour chaque élève, le contrat atteint et le meilleur score parlant.
-// RGPD : les tentatives sont anonymes (code) ; la résolution code -> nom/photo
-// est faite UNIQUEMENT en local sur l'appareil du professeur.
+// Live « Mur des niveaux » du module Danse.
+// Affiche, pour chaque élève, son NIVEAU AUTO-DÉCLARÉ (progression officielle),
+// confirmé ou ajusté par le juge, et le meilleur score parlant (secondaire).
+// RGPD : les auto-évaluations et tentatives sont anonymes (code) ; la résolution
+// code -> nom/photo est faite UNIQUEMENT en local sur l'appareil du professeur.
 
 import { getExistingEleves, getPhotoUrl } from '../../services/admin-service.js';
-import { listenDanseConfig, listenDanseTentatives, listenDanseTirages } from './danse-firebase.js';
-import { contratAtteint, libelleCarte, libelleCode, libellePlace, pairesCodeCarte, signatureCarte, texteSurFond } from './danse-core.js';
+import { listenDanseConfig, listenDanseTentatives, listenDanseTirages, listenDanseAutoevals } from './danse-firebase.js';
+import {
+    contratAtteint,
+    libelleCarte,
+    libelleCode,
+    libellePlace,
+    pairesCodeCarte,
+    signatureCarte,
+    texteSurFond,
+    libelleContrat,
+    niveauOfficiel,
+    autoevalsDuCode,
+    autoevalPrecedente,
+    contratDepuisAutoeval
+} from './danse-core.js';
 import { EMOJI_DANSE, EMOJI_DANSEUR, ORGANISATION_PAR_ID } from './danse-config.js';
 import { normaliserTirages, groupeDeCode } from './danse-tirages.js';
 
@@ -21,25 +35,28 @@ function echapper(txt) {
 export function renderDanseLive(container, classe) {
     if (!container || !classe) return null;
 
-    container.innerHTML = '<p class="text-slate-500 text-center">Chargement du mur des contrats…</p>';
+    container.innerHTML = '<p class="text-slate-500 text-center">Chargement du mur des niveaux…</p>';
 
     let config = {};
     let tentatives = {};
     let tirages = {};
+    let autoevals = {};
     let charges = 0;
 
     const essayer = () => {
-        if (charges >= 3) rendreMur(container, classe, config, tentatives, tirages);
+        if (charges >= 4) rendreMur(container, classe, config, tentatives, tirages, autoevals);
     };
 
     const unsubConfig = listenDanseConfig(classe, (cfg) => { config = cfg || {}; charges++; essayer(); });
     const unsubTentatives = listenDanseTentatives(classe, (evs) => { tentatives = evs || {}; charges++; essayer(); });
     const unsubTirages = listenDanseTirages(classe, (t) => { tirages = t || {}; charges++; essayer(); });
+    const unsubAutoevals = listenDanseAutoevals(classe, (a) => { autoevals = a || {}; charges++; essayer(); });
 
     return () => {
         try { unsubConfig && unsubConfig(); } catch (e) { /* noop */ }
         try { unsubTentatives && unsubTentatives(); } catch (e) { /* noop */ }
         try { unsubTirages && unsubTirages(); } catch (e) { /* noop */ }
+        try { unsubAutoevals && unsubAutoevals(); } catch (e) { /* noop */ }
     };
 }
 
@@ -81,13 +98,16 @@ function meilleurScore(evs) {
 
 function rendrePastille(badge) {
     if (!badge) {
-        return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold text-slate-400 bg-slate-900 border border-slate-700">${EMOJI_DANSEUR} aucun contrat</span>`;
+        return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold text-slate-400 bg-slate-900 border border-slate-700">${EMOJI_DANSEUR} aucun niveau</span>`;
     }
     const libelle = `${badge.label}${badge.suffixe}`;
-    return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black" style="background:${badge.couleur}; color:${texteSurFond(badge.couleur)}" title="${echapper(libelle)}">${EMOJI_DANSEUR} ${echapper(libelle)}</span>`;
+    // 🪞 = déclaré par l'élève ; ⚖️ = confirmé/ajusté par un juge ;
+    // rien = niveau atteint au score (élève jamais auto-évalué).
+    const marque = badge.autoeval ? (badge.autoeval.source === 'juge' ? '⚖️' : '🪞') : '';
+    return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black" style="background:${badge.couleur}; color:${texteSurFond(badge.couleur)}" title="${echapper(libelle)}">${marque} ${echapper(libelle)}</span>`;
 }
 
-function rendreMur(container, classe, config, tentatives, tirages) {
+function rendreMur(container, classe, config, tentatives, tirages, autoevals) {
     const contrats = contratsDanseurDe(config);
     if (!contrats.length) {
         container.innerHTML = '<p class="text-slate-500 text-center">Configuration danse indisponible. Transmettez d\'abord les contrats aux iPads.</p>';
@@ -102,17 +122,23 @@ function rendreMur(container, classe, config, tentatives, tirages) {
 
     const parCode = indexerParCode(tentatives);
     const tiragesNorm = normaliserTirages(tirages);
+    const seance = Math.max(1, parseInt(config.seance, 10) || 1);
 
     const lignes = eleves.map(e => {
         const code = (e.codeAutoEval !== undefined && e.codeAutoEval !== null) ? String(e.codeAutoEval) : null;
         const evs = code != null ? (parCode[code] || []) : [];
-        const badge = contratAtteint(tentativesBadge(evs, config), contrats);
+        // Le niveau officiel est l'auto-évaluation ; le score du juge sert de repli.
+        const badge = (code != null ? niveauOfficiel(autoevals, code, contrats) : null)
+            || contratAtteint(tentativesBadge(evs, config), contrats);
         const score = meilleurScore(evs);
+        const precedent = code != null ? contratDepuisAutoeval(autoevalPrecedente(autoevals, code, seance), contrats) : null;
         return {
             eleve: e,
             code,
             evs,
             badge,
+            precedent,
+            historique: code != null ? autoevalsDuCode(autoevals, code) : [],
             rang: badge ? badge.index : -1,
             score: score ? Number(score.scoreParlant) : null,
             attente: evs.some(x => x.valide && x.valideParProf === false),
@@ -134,16 +160,19 @@ function rendreMur(container, classe, config, tentatives, tirages) {
                 <div class="font-bold text-white text-sm truncate">${echapper(l.eleve.prenom)} ${echapper(l.eleve.nom)}</div>
                 <div class="flex flex-wrap items-center gap-1 mt-1">
                     ${rendrePastille(l.badge)}
+                    ${l.precedent ? `<span class="text-[10px] font-bold text-slate-500">↩︎ ${echapper(libelleContrat(l.precedent.contrat))}</span>` : ''}
                     ${l.score ? `<span class="text-[10px] font-black text-blue-300">score ${l.score}</span>` : ''}
                     ${l.attente ? '<span class="text-[10px] font-bold text-amber-400">⏳ verrou prof</span>' : ''}
                 </div>
             </div>
         </div>`).join('');
 
+    const nbAutoeval = lignes.filter(l => l.badge && l.badge.autoeval).length;
+
     container.innerHTML = `
         <div class="flex justify-between items-center mb-2">
-            <h3 class="font-black text-blue-400 uppercase text-sm">${EMOJI_DANSE} Mur des contrats — Danse</h3>
-            <span class="text-xs font-bold text-slate-400">${eleves.length} élève(s)</span>
+            <h3 class="font-black text-blue-400 uppercase text-sm">${EMOJI_DANSE} Mur des niveaux — Danse</h3>
+            <span class="text-xs font-bold text-slate-400">${eleves.length} élève(s) · 🪞 ${nbAutoeval} auto-évalué(s)</span>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">${cartes}</div>`;
 
@@ -173,13 +202,26 @@ async function chargerPhotos(eleves) {
 // ============================================================
 function contratLabel(contrats, id) {
     const c = (contrats || []).find(x => x.id === id);
-    return c ? `${c.label} ${c.numero} — ${c.titre || ''}` : (id || '—');
+    return c ? `${libelleContrat(c)} — ${c.titre || ''}` : (id || '—');
 }
 
 async function ouvrirFiche(ligne, contrats, config) {
     const evs = (ligne.evs || []).slice().sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
     const badge = ligne.badge;
     const prochain = badge ? contrats[Math.min(badge.index + 1, contrats.length - 1)] : contrats[0];
+
+    // Historique des auto-évaluations (archive des séances) : c'est la
+    // progression officielle de l'élève, séance par séance.
+    const historique = (ligne.historique || []).slice().sort((a, b) => b.seance - a.seance);
+    const lignesAuto = historique.map(ev => {
+        const info = contratDepuisAutoeval(ev, contrats);
+        return `
+            <div class="flex items-center justify-between bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 gap-2">
+                <div class="text-[11px] font-bold text-slate-400 shrink-0">Séance ${ev.seance}</div>
+                <div class="text-xs font-black text-white truncate">${echapper(info ? libelleContrat(info) : ev.moi)}</div>
+                <div class="text-[10px] font-bold shrink-0 ${ev.source === 'juge' ? 'text-blue-300' : 'text-slate-500'}">${ev.source === 'juge' ? '⚖️ juge' : '🪞 élève'}</div>
+            </div>`;
+    }).join('') || '<p class="text-xs text-slate-500">Aucune auto-évaluation enregistrée.</p>';
 
     let photoUrl = null;
     try { photoUrl = await getPhotoUrl(ligne.eleve.id); } catch (e) { /* noop */ }
@@ -209,7 +251,7 @@ async function ouvrirFiche(ligne, contrats, config) {
                ${paires.map(p => `
                    <div class="flex items-center gap-1 text-[11px] font-bold ${maPaire && p.index === maPaire.index ? 'text-white font-black' : 'text-slate-400'}">
                        <span class="w-6 text-slate-300 font-black tabular-nums">${echapper(libellePlace(p.index))}</span>
-                       <span class="tabular-nums">${echapper(libelleCode(p.code))}</span>
+                       <span class="whitespace-nowrap tabular-nums">${echapper(libelleCode(p.code))}</span>
                        <span class="text-slate-400">→</span>
                        <span>${echapper(p.carte ? libelleCarte(p.carte) : '—')}</span>
                    </div>`).join('')}
@@ -226,7 +268,7 @@ async function ouvrirFiche(ligne, contrats, config) {
                 ${photoHtml}
                 <div class="min-w-0">
                     <h3 class="text-2xl font-black text-white truncate">${echapper(ligne.eleve.prenom)} ${echapper(ligne.eleve.nom)}</h3>
-                    <p class="text-slate-400 text-sm">${ligne.code != null ? echapper(libelleCode(ligne.code)) : '—'}</p>
+                    <p class="text-slate-400 text-sm whitespace-nowrap">${ligne.code != null ? echapper(libelleCode(ligne.code)) : '—'}</p>
                 </div>
                 <button onclick="document.getElementById('danse-live-fiche').remove()" class="ml-auto bg-slate-700 px-3 py-1.5 rounded-xl font-bold text-white">✕</button>
             </div>
@@ -235,8 +277,12 @@ async function ouvrirFiche(ligne, contrats, config) {
                 ${ligne.score ? `<span class="text-xs font-black text-blue-300">meilleur score ${ligne.score}</span>` : ''}
             </div>
             <div class="bg-slate-900 border border-slate-700 rounded-xl p-3">
-                <div class="text-[11px] font-black text-emerald-400 uppercase">Contrat à viser</div>
-                <div class="text-sm font-black text-white">${echapper(prochain.label)} ${prochain.numero} — ${echapper(prochain.titre || '')}</div>
+                <div class="text-[11px] font-black text-amber-400 uppercase">🪞 Auto-évaluations</div>
+                <div class="space-y-1 mt-1">${lignesAuto}</div>
+            </div>
+            <div class="bg-slate-900 border border-slate-700 rounded-xl p-3">
+                <div class="text-[11px] font-black text-emerald-400 uppercase">Prochain contrat</div>
+                <div class="text-sm font-black text-white">${echapper(libelleContrat(prochain))} — ${echapper(prochain.titre || '')}</div>
                 <div class="text-[11px] text-slate-400">${echapper(prochain.descriptif || '')}</div>
             </div>
             ${tirageHtml}

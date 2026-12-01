@@ -5,8 +5,26 @@
 import { getExistingEleves } from '../../services/admin-service.js';
 import { exporterVersExcel, col } from '../../services/export-service.js';
 import { archiver } from '../../services/archive-service.js';
-import { getDanseConfigSnapshot, getDanseTentativesSnapshot, getDanseTiragesSnapshot } from './danse-firebase.js';
-import { contratAtteint, libelleCarte, libellePlace, pairesCodeCarte, signatureCarte, resoudreCarte, lignesCarte } from './danse-core.js';
+import {
+    getDanseConfigSnapshot,
+    getDanseTentativesSnapshot,
+    getDanseTiragesSnapshot,
+    getDanseAutoevalsSnapshot
+} from './danse-firebase.js';
+import {
+    contratAtteint,
+    libelleCarte,
+    libellePlace,
+    pairesCodeCarte,
+    signatureCarte,
+    resoudreCarte,
+    lignesCarte,
+    libelleContrat,
+    autoevalsDuCode,
+    niveauOfficiel,
+    autoevalPrecedente,
+    contratDepuisAutoeval
+} from './danse-core.js';
 import { normaliserTirages } from './danse-tirages.js';
 import { ORGANISATION_PAR_ID } from './danse-config.js';
 
@@ -15,7 +33,13 @@ function contratLabel(contrats, id) {
     return c ? `${c.label} ${c.numero}` : (id || '');
 }
 
-// Référence de carte -> libellé lisible : « N°28 » ou « SUR MESURE ».
+// « Jaune N°2 » : même étiquette que dans les interfaces.
+function contratLisible(contrats, id) {
+    const c = (contrats || []).find(x => x.id === id);
+    return c ? libelleContrat(c) : (id || '');
+}
+
+// Référence de carte -> libellé lisible : « AB » ou « SUR MESURE ».
 // Garde-fou : une valeur illisible ne doit jamais finir en `[object Object]`
 // dans Excel (les cartes sur mesure sont des objets complets).
 function libelleRef(ref) {
@@ -70,6 +94,8 @@ export function normaliserDanse(classe, tentatives, eleves, contrats) {
                 juge: t.juge ? String(t.juge) : '',
                 contrat: contratLabel(contrats, t.contrat),
                 contrat_id: t.contrat || '',
+                contrat_annonce: t.contratAnnonce ? contratLabel(contrats, t.contratAnnonce) : '',
+                decision: t.decision === 'ajuster' ? 'ajusté' : (t.decision === 'confirmer' ? 'confirmé' : ''),
                 passage: t.passage ?? '',
                 seance: t.seance ?? '',
                 contacts: t.notes?.contacts ?? '',
@@ -94,8 +120,10 @@ export function normaliserDanse(classe, tentatives, eleves, contrats) {
 
 /**
  * Lignes « contrat atteint » par élève (une ligne par élève).
+ * Le niveau officiel est l'auto-évaluation ; le contrat validé au score du juge
+ * reste en colonne pour comparer les deux regards.
  */
-export function lignesContratsAtteints(tentatives, eleves, contrats, config) {
+export function lignesContratsAtteints(tentatives, eleves, contrats, config, autoevals = {}) {
     const parCode = {};
     Object.entries(tentatives || {}).forEach(([cle, t]) => {
         if (!t || t.code === undefined || t.code === null) return;
@@ -105,25 +133,72 @@ export function lignesContratsAtteints(tentatives, eleves, contrats, config) {
     });
 
     const verrou = !!config?.validationProfRequise;
+    const seance = Math.max(1, parseInt(config?.seance, 10) || 1);
+
     return (eleves || []).map(e => {
         const code = (e.codeAutoEval !== undefined && e.codeAutoEval !== null) ? String(e.codeAutoEval) : null;
         const evs = code ? (parCode[code] || []) : [];
         const valides = evs.filter(x => x.valide && (!verrou || x.valideParProf === true));
         const badge = contratAtteint(valides, contrats);
+        const niveau = code ? niveauOfficiel(autoevals, code, contrats) : null;
+        const precedent = code ? contratDepuisAutoeval(autoevalPrecedente(autoevals, code, seance), contrats) : null;
+        const groupeId = niveau ? niveau.autoeval.groupe : null;
         const scores = evs.map(x => Number(x.scoreParlant)).filter(n => Number.isFinite(n) && n > 0);
+        const enAttente = evs.some(x => x.valide && x.valideParProf === false) ? 'OUI' : 'NON';
+
         return {
             eleve_id: e.id,
             nom: e.nom || '',
             prenom: e.prenom || '',
             code: code || '',
+            niveau_auto: niveau ? `${niveau.label}${niveau.suffixe}` : '',
+            niveau_source: niveau ? (niveau.autoeval.source === 'juge' ? 'juge' : 'élève') : '',
+            niveau_groupe: groupeId ? contratLisible(contrats, groupeId) : '',
+            niveau_precedent: precedent ? `${precedent.label}${precedent.suffixe}` : '',
             contrat_atteint: badge ? `${badge.label}${badge.suffixe}` : '',
-            couleur: badge ? badge.couleur : '',
+            couleur: niveau ? niveau.couleur : (badge ? badge.couleur : ''),
             meilleur_score: scores.length ? Math.max(...scores) : '',
             nb_tentatives: evs.length,
             nb_valides: valides.length,
-            en_attente_verrou: evs.some(x => x.valide && x.valideParProf === false) ? 'OUI' : 'NON'
+            en_attente_verrou: enAttente
         };
     });
+}
+
+/**
+ * Une ligne par auto-évaluation enregistrée (code × séance), la plus ancienne
+ * d'abord : c'est l'archive « qui déclarait quoi, quand ».
+ */
+export function lignesAutoevals(autoevals, eleves, contrats) {
+    const parCode = {};
+    (eleves || []).forEach(e => {
+        if (e.codeAutoEval !== undefined && e.codeAutoEval !== null) {
+            parCode[String(e.codeAutoEval)] = e;
+        }
+    });
+
+    const lignes = [];
+    Object.keys(autoevals || {}).forEach(code => {
+        autoevalsDuCode(autoevals, code).forEach(ev => {
+            const eleve = parCode[String(code)] || null;
+            const contrat = (contrats || []).find(c => c.id === ev.moi);
+            lignes.push({
+                nom: eleve ? (eleve.nom || '') : '',
+                prenom: eleve ? (eleve.prenom || '') : '',
+                code: String(code),
+                seance: ev.seance,
+                niveau: contrat ? libelleContrat(contrat) : ev.moi,
+                niveau_id: ev.moi,
+                couleur: contrat ? (contrat.couleur || '') : '',
+                source: ev.source === 'juge' ? 'juge' : 'élève',
+                niveau_groupe: ev.groupe ? contratLisible(contrats, ev.groupe) : '',
+                horodatage: ev.timestamp ? new Date(ev.timestamp).toISOString() : ''
+            });
+        });
+    });
+
+    return lignes.sort((a, b) =>
+        a.code.localeCompare(b.code) || (a.seance - b.seance) || a.horodatage.localeCompare(b.horodatage));
 }
 
 // ============================================================
@@ -132,24 +207,26 @@ export function lignesContratsAtteints(tentatives, eleves, contrats, config) {
 export async function exporterDanseExcel(classe, elevesFournis = null) {
     if (!classe) { alert('Sélectionnez une classe.'); return; }
 
-    const [config, tentatives, tirages] = await Promise.all([
+    const [config, tentatives, tirages, autoevals] = await Promise.all([
         getDanseConfigSnapshot(classe),
         getDanseTentativesSnapshot(classe),
-        getDanseTiragesSnapshot(classe)
+        getDanseTiragesSnapshot(classe),
+        getDanseAutoevalsSnapshot(classe)
     ]);
     const eleves = elevesFournis || getExistingEleves(classe);
     const contrats = contratsDuRole(config, 'danseur');
     const tiragesNorm = normaliserTirages(tirages);
 
     const lignesTentatives = normaliserDanse(classe, tentatives, eleves, contrats);
-    if (!lignesTentatives.length && !eleves.length) {
+    const lignesAuto = lignesAutoevals(autoevals, eleves, contrats);
+    if (!lignesTentatives.length && !lignesAuto.length && !eleves.length) {
         alert('Aucune donnée danse pour cette classe.');
         return;
     }
 
-    const lignesAtteints = lignesContratsAtteints(tentatives, eleves, contrats, config);
+    const lignesAtteints = lignesContratsAtteints(tentatives, eleves, contrats, config, autoevals);
     // Chaque élève reçoit ici son groupe, sa place (D1…) et SA carte : c'est la
-    // feuille nominative qui répond à « le danseur n°5 a la carte 28 ».
+    // feuille nominative qui répond à « quelle carte danse ce code ? ».
     const plan = planDanseurs(tiragesNorm);
     lignesAtteints.forEach(l => {
         const p = l.code ? plan[String(l.code)] : null;
@@ -214,7 +291,9 @@ export async function exporterDanseExcel(classe, elevesFournis = null) {
             nom: 'Tentatives',
             colonnes: [
                 col('Nom', 'nom'), col('Prénom', 'prenom'), col('Code', 'code'),
-                col('Contrat', 'contrat'), col('Passage', 'passage'), col('Séance', 'seance'),
+                col('Contrat', 'contrat'), col('Niveau annoncé', 'contrat_annonce'),
+                col('Décision juge', 'decision'),
+                col('Passage', 'passage'), col('Séance', 'seance'),
                 col('Contacts', 'contacts'), col('Point final', 'point_final'),
                 col('Contraste', 'contraste'), col('Espace/Org', 'espace_org'),
                 col('Exécution /4', 'execution'), col('Interprétation /4', 'interpretation'),
@@ -229,13 +308,27 @@ export async function exporterDanseExcel(classe, elevesFournis = null) {
             nom: 'Contrats atteints',
             colonnes: [
                 col('Nom', 'nom'), col('Prénom', 'prenom'), col('Code', 'code'),
+                // Niveau officiel = auto-évaluation de l'élève (ajustée ou non par le juge).
+                col('Niveau auto-évalué', 'niveau_auto'), col('Source du niveau', 'niveau_source'),
+                col('Niveau du groupe', 'niveau_groupe'), col('Niveau séance précédente', 'niveau_precedent'),
                 col('Groupe danse', 'groupe_danse'), col('Place (D)', 'place_danse'),
                 col('Carte du danseur', 'carte_danseur'), col('Signature carte', 'carte_signature'),
-                col('Contrat atteint', 'contrat_atteint'), col('Meilleur score', 'meilleur_score'),
-                col('Tentatives', 'nb_tentatives'), col('Validées', 'nb_valides'),
+                // Repli / comparaison : ce que le score des observations a validé.
+                col('Contrat validé au score', 'contrat_atteint'), col('Meilleur score', 'meilleur_score'),
+                col('Observations', 'nb_tentatives'), col('Validées', 'nb_valides'),
                 col('Verrou en attente', 'en_attente_verrou')
             ],
             donnees: lignesAtteints
+        },
+        {
+            nom: 'Auto-évaluations',
+            colonnes: [
+                col('Nom', 'nom'), col('Prénom', 'prenom'), col('Code', 'code'),
+                col('Séance', 'seance'), col('Niveau déclaré', 'niveau'),
+                col('Identifiant du contrat', 'niveau_id'), col('Source', 'source'),
+                col('Niveau du groupe', 'niveau_groupe'), col('Horodatage', 'horodatage')
+            ],
+            donnees: lignesAuto
         },
         {
             nom: 'Tirages',

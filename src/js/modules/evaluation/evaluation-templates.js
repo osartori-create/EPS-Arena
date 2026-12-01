@@ -417,6 +417,7 @@ export function templateTableauBord(data, classe) {
                                 <tr class="border-b border-slate-700/50 hover:bg-slate-700/30 cursor-pointer ${bgRow}" 
                                     onclick="window.evalOuvrirFiche('${e.id}')">
                                     <td class="p-3 font-bold text-white sticky left-0 bg-slate-800 flex items-center gap-2">
+                                        <div data-photo="${e.id}" class="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center text-sm overflow-hidden shrink-0">👤</div>
                                         <span class="text-xs text-slate-400">${e.id}</span>
                                         <span>${e.prenom} ${e.nom}</span>
                                         ${statutBadge ? `<span class="text-xs">${statutBadge}</span>` : ''}

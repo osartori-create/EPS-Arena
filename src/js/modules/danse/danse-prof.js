@@ -1,8 +1,8 @@
 // src/js/modules/danse/danse-prof.js
 // Interface professeur du module Danse « La Phrase ».
 // Onglets : Config · Contrats · Groupes · Séance · Séquence.
-// - « À par défaut » : les danseurs tentent librement le contrat suivant.
-// - « Verrou prof » : le professeur entérine chaque passage (onglet Séance).
+// L'évaluation repose sur l'AUTO-ÉVALUATION de l'élève (progression officielle) ;
+// le juge confirme ou ajuste, et le score parlant reste un indicateur secondaire.
 // RGPD : les noms sont résolus en local uniquement (localStorage), jamais transmis.
 
 import { registerModule } from '../registry.js';
@@ -11,6 +11,7 @@ import {
     setDanseConfig,
     listenDanseTentatives,
     listenDanseTirages,
+    listenDanseAutoevals,
     validerTentativeDanse,
     publierActiviteDanse,
     publierClassesActives,
@@ -18,6 +19,7 @@ import {
 } from './danse-firebase.js';
 import {
     construireConfigDanseDefaut,
+    normaliserConfigDanse,
     EXIGENCES,
     ROLES_DANSE,
     EMOJI_DANSE,
@@ -42,7 +44,14 @@ import {
     resoudreCarte,
     normaliserCartePerso,
     numeroCarte,
-    VOCABULAIRE_CARTE
+    VOCABULAIRE_CARTE,
+    libelleContrat,
+    infoContrat,
+    niveauOfficiel,
+    autoevalPrecedente,
+    autoevalDeSeance,
+    contratDepuisAutoeval,
+    autoevalsDuCode
 } from './danse-core.js';
 import {
     normaliserTirages,
@@ -68,12 +77,14 @@ import { exporterDanseExcel, archiverDanse } from './danse-exports.js';
 let classeCourante = '';
 let config = null;
 let tentatives = {};
+let autoevals = {};
 let tirages = normaliserTirages({});
 let onglet = 'config';
 let choixCarte = null;
 let unsubConfig = null;
 let unsubTentatives = null;
 let unsubTirages = null;
+let unsubAutoevals = null;
 
 function echapper(txt) {
     return String(txt ?? '')
@@ -92,6 +103,28 @@ function contrats() {
 function tentativesValides(evs) {
     const verrou = !!config?.validationProfRequise;
     return (evs || []).filter(x => x && x.valide && (!verrou || x.valideParProf === true));
+}
+
+// Séance courante (réglée dans Config).
+function seanceCourante() {
+    const n = parseInt(config?.seance, 10);
+    return Number.isFinite(n) && n > 0 ? n : 1;
+}
+
+// Niveau OFFICIEL : l'auto-évaluation de l'élève, ajustée par le juge si besoin.
+function niveauDuCode(code) {
+    return niveauOfficiel(autoevals, code, contrats());
+}
+
+// Niveau de la séance précédente (archive affichée à côté du niveau courant).
+function niveauPrecedent(code) {
+    return contratDepuisAutoeval(autoevalPrecedente(autoevals, code, seanceCourante()), contrats());
+}
+
+// Identifiant de contrat -> « Vert N°1 » (repli : l'identifiant brut).
+function libelleDepuisId(id) {
+    const info = infoContrat((contrats() || []).find(c => c.id === id), contrats());
+    return info ? libelleContrat(info) : (id || '—');
 }
 
 function codeVersEleve() {
@@ -126,11 +159,15 @@ export function initDanseProf(classe) {
     cleanupDanseProf();
 
     unsubConfig = listenDanseConfig(classe, (data) => {
-        config = (data && data.roles && data.roles.length) ? data : construireConfigDanseDefaut();
+        config = normaliserConfigDanse(data);
         afficherInterface();
     });
     unsubTentatives = listenDanseTentatives(classe, (data) => {
         tentatives = data || {};
+        if (onglet === 'seance' || onglet === 'sequence') afficherInterface();
+    });
+    unsubAutoevals = listenDanseAutoevals(classe, (data) => {
+        autoevals = data || {};
         if (onglet === 'seance' || onglet === 'sequence') afficherInterface();
     });
     unsubTirages = listenDanseTirages(classe, (data) => {
@@ -143,6 +180,7 @@ export function cleanupDanseProf() {
     if (typeof unsubConfig === 'function') { unsubConfig(); unsubConfig = null; }
     if (typeof unsubTentatives === 'function') { unsubTentatives(); unsubTentatives = null; }
     if (typeof unsubTirages === 'function') { unsubTirages(); unsubTirages = null; }
+    if (typeof unsubAutoevals === 'function') { unsubAutoevals(); unsubAutoevals = null; }
 }
 
 // ============================================================
@@ -242,6 +280,14 @@ function renderConfig() {
                 <input value="${echapper(config.sequence || '')}" onchange="window.danseProfSetGlobal('sequence', this.value)"
                        class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm font-black text-white">
             </div>
+            <div class="bg-slate-900 border border-amber-700 rounded-xl p-3">
+                <p class="text-xs font-bold text-amber-300 uppercase mb-1">🪞 Évaluation centrée sur l'auto-évaluation</p>
+                <p class="text-[11px] text-slate-400 font-bold">
+                    L'élève déclare son niveau (rôle 🪞 au kiosk) : c'est sa progression officielle.
+                    Un camarade juge observe un seul passage et <span class="text-white">confirme</span> ou <span class="text-white">ajuste</span> ce niveau.
+                    Le score parlant (grille du juge) reste un indicateur secondaire, jamais une condition de passage.
+                </p>
+            </div>
             <div>
                 <p class="text-xs font-bold text-slate-400 uppercase mb-2">Validation des contrats</p>
                 <div class="flex gap-2 flex-col sm:flex-row">
@@ -321,8 +367,16 @@ window.danseProfSetGlobal = function (champ, valeur) {
 };
 
 window.danseProfToggleRole = function (roleId) {
-    const role = (config.roles || []).find(r => r.id === roleId);
-    if (role) role.actif = role.actif === false;
+    if (!config.roles) config.roles = [];
+    const role = config.roles.find(r => r && r.id === roleId);
+    if (!role) {
+        // Configuration ancienne (transmise avant l'ajout d'un rôle) : le rôle
+        // est effectivement ouvert, le premier clic doit donc le refermer.
+        const modele = ROLES_DANSE.find(r => r.id === roleId) || { id: roleId, label: roleId, emoji: '' };
+        config.roles.push({ ...modele, actif: false, contrats: [] });
+        return;
+    }
+    role.actif = role.actif === false;
 };
 
 window.danseProfEnregistrer = async function () {
@@ -432,8 +486,8 @@ function htmlGroupeCarte(id, groupe, mapCodes) {
         ? genererProcede(groupe.organisation, (groupe.codes || []).length, { dureePointFinal: config?.dureePointFinal })
         : null;
 
-    // Une ligne par danseur : D1 · 👤 code 1111 · [N°7] · actions.
-    // La place (D), le code personnel et le numéro de carte sont toujours
+    // Une ligne par danseur : D1 · 👤 code élève : 1111 · [H] · actions.
+    // La place (D), le code élève et la lettre de la carte sont toujours
     // étiquetés pour rester lisibles côte à côte.
     const lignesDanseurs = (groupe.codes || []).map((code, index) => {
         const eleve = mapCodes[String(code)];
@@ -443,7 +497,7 @@ function htmlGroupeCarte(id, groupe, mapCodes) {
         return `
             <div class="flex items-center gap-1 flex-wrap">
                 <span class="w-5 shrink-0 text-[10px] font-black text-slate-300 tabular-nums">${echapper(libellePlace(index))}</span>
-                <span class="text-[10px] font-black text-white">👤 ${echapper(libelleCode(code))}</span>
+                <span class="whitespace-nowrap text-[10px] font-black text-white">👤 ${echapper(libelleCode(code))}</span>
                 ${nom ? `<span class="text-[9px] text-slate-500 truncate max-w-[6rem]">${echapper(nom)}</span>` : ''}
                 <button onclick="window.danseProfChoisirCarte('${id}', ${index})"
                         title="Choisir la carte de ce danseur (catalogue ou sur mesure)"
@@ -461,7 +515,7 @@ function htmlGroupeCarte(id, groupe, mapCodes) {
 
     const detailCartes = pairesCodeCarte(groupe).filter(p => p.carte).map(p => `
         <div class="mt-1">
-            <div class="text-[10px] font-black text-white">${echapper(libellePlace(p.index))} · ${echapper(libelleCode(p.code))} — ${echapper(libelleCarteLongue(p.carte))} (${echapper(signatureCarte(p.carte))})</div>
+            <div class="text-[10px] font-black text-white">${echapper(libellePlace(p.index))} · <span class="whitespace-nowrap">${echapper(libelleCode(p.code))}</span> — ${echapper(libelleCarteLongue(p.carte))} (${echapper(signatureCarte(p.carte))})</div>
             <div class="text-[10px] text-slate-400">
                 ${lignesCarte(p.carte).map(l => `${echapper(l.titre)} : ${echapper(l.texte)}`).join(' · ')}
             </div>
@@ -479,7 +533,7 @@ function htmlGroupeCarte(id, groupe, mapCodes) {
             </div>
             <div class="space-y-1">${lignesDanseurs || '<span class="text-[10px] text-slate-500">Aucun membre.</span>'}</div>
             <p class="text-[9px] text-slate-500 font-bold leading-tight">
-                D = ordre dans le groupe · code = numéro personnel de l'élève · N°… = carte du catalogue (1 à 30) · SUR MESURE = carte créée ici.
+                D = ordre dans le groupe · code élève = numéro personnel de l'élève · A…AD = carte du catalogue (lettre) · SUR MESURE = carte créée ici.
             </p>
             <div class="text-[10px] font-black ${procedure ? 'text-emerald-300' : 'text-slate-400'}">
                 ${procedure ? `${procedure.emoji} ${echapper(procedure.nom)}` : '👤 Solo (pas de procédé)'}
@@ -565,13 +619,13 @@ function htmlCatalogueCartes() {
         const boutons = cartes.map(c => {
             const prise = prises[c.n];
             const estActuelle = actuelle === c.n;
-            const apercu = `N°${c.n} — ${c.verbe.label} · ${c.qualites.energie} · ${c.espace.direction} · ${c.pointFinal}`;
+            const apercu = `${libelleCarte(c)} — ${c.verbe.label} · ${c.qualites.energie} · ${c.espace.direction} · ${c.pointFinal}`;
             return `
                 <button onclick="window.danseProfAffecterCarte(${c.n})"
                         ${prise ? 'disabled' : ''}
                         title="${echapper(apercu)}"
                         class="${prise ? 'bg-slate-800 text-slate-500 cursor-not-allowed' : 'bg-slate-700 text-white active:scale-95'} ${estActuelle ? 'ring-2 ring-blue-400' : ''} rounded-lg px-1 py-1 text-center">
-                    <div class="text-[10px] font-black">N°${c.n}</div>
+                    <div class="text-[10px] font-black">${libelleCarte(c)}</div>
                     <div class="text-[8px] font-bold truncate">${prise ? echapper(prise) : echapper(c.qualites.energie)}</div>
                 </button>`;
         }).join('');
@@ -639,7 +693,7 @@ function htmlChoixCarte() {
         <div class="bg-slate-900 border-2 border-blue-500 rounded-2xl p-3 space-y-2">
             <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div class="text-xs font-black text-white uppercase">
-                    🎴 Carte du danseur <span class="text-slate-400 normal-case">${echapper(libellePlace(choixCarte.index))}</span> · <span class="text-blue-300 normal-case">${echapper(libelleCode(code))}</span>
+                    🎴 Carte du danseur <span class="text-slate-400 normal-case">${echapper(libellePlace(choixCarte.index))}</span> · <span class="text-blue-300 normal-case whitespace-nowrap">${echapper(libelleCode(code))}</span>
                     <span class="text-slate-500 normal-case">(${echapper(groupe.label || choixCarte.groupeId)})</span>
                 </div>
                 <button onclick="window.danseProfAnnulerChoix()"
@@ -666,7 +720,7 @@ function renderTirages() {
         const resume = resumeTirage(t);
         return `
             <div class="bg-slate-900 border border-slate-700 rounded-xl p-2 flex items-center gap-2">
-                <span class="w-16 font-black text-white text-[11px]">${echapper(libelleCode(code))}</span>
+                <span class="shrink-0 whitespace-nowrap font-black text-white text-[11px]">${echapper(libelleCode(code))}</span>
                 <div class="flex-1 min-w-0">
                     <div class="text-xs font-black text-blue-300">${echapper(resume.phrase)}</div>
                     <div class="text-[10px] text-slate-500 truncate">${echapper(resume.organisation)} · ${echapper(resume.espace)}</div>
@@ -692,7 +746,7 @@ function renderTirages() {
                 </div>
                 <p class="text-[10px] text-slate-500 font-bold mt-1">
                     Une carte différente par danseur + 1 procédé (DÉCALAGE, CANON, UNISSON, VAGUE, MIROIR).
-                    Chaque ligne d'un groupe affiche : D = ordre · 👤 code = numéro personnel · 🎴 N°… = carte (ou SUR MESURE).
+                    Chaque ligne d'un groupe affiche : D = ordre · 👤 code élève = numéro personnel · 🎴 A…AD = carte (ou SUR MESURE).
                 </p>
             </div>
             <div class="space-y-2">${groupes}</div>
@@ -951,7 +1005,7 @@ function renderSeance() {
                         ${eleve ? `${echapper(eleve.prenom)} ${echapper(eleve.nom)}` : echapper(libelleCode(t.code))}
                     </div>
                     <div class="text-[10px] text-slate-400">
-                        ${echapper(t.contrat || '—')} · passage ${t.passage || '—'} · score ${t.scoreParlant ?? '—'}
+                        ${echapper(libelleDepuisId(t.contrat))}${t.contratAnnonce ? ` (annoncé : ${echapper(libelleDepuisId(t.contratAnnonce))})` : ''} · score ${t.scoreParlant ?? '—'}
                     </div>
                 </div>
                 <button onclick="window.danseProfValider('${t.cle}')" class="bg-emerald-600 px-3 py-1.5 rounded-lg font-black text-[11px] text-white active:scale-95">✅ Valider</button>
@@ -959,36 +1013,53 @@ function renderSeance() {
     }).join('') : '<p class="text-xs text-slate-500">Aucune validation en attente.</p>';
 
     const eleves = getExistingEleves(classeCourante) || [];
+    const seance = seanceCourante();
+    const nbAutoeval = eleves.filter(e => {
+        const code = (e.codeAutoEval !== undefined && e.codeAutoEval !== null) ? String(e.codeAutoEval) : null;
+        return code && niveauDuCode(code);
+    }).length;
+
     const cartes = eleves.map(e => {
         const code = (e.codeAutoEval !== undefined && e.codeAutoEval !== null) ? String(e.codeAutoEval) : null;
         const evs = code ? (parCode[code] || []) : [];
-        const atteint = contratAtteint(tentativesValides(evs), listeContrats);
-        const prochain = contratSuivant(evs, listeContrats, { verrouProf: !!config?.validationProfRequise });
+        const niveau = code ? niveauDuCode(code) : null;
+        const precedent = code ? niveauPrecedent(code) : null;
+        const autoSeance = code ? contratDepuisAutoeval(autoevalDeSeance(autoevals, code, seance), listeContrats) : null;
+        const prochain = niveau
+            ? listeContrats[Math.min(niveau.index + 1, listeContrats.length - 1)]
+            : contratSuivant(evs, listeContrats, { verrouProf: !!config?.validationProfRequise });
         const dernieres = evs.slice().sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0)).slice(0, 2);
         const paire = code ? plan[code] : null;
+        const source = niveau ? (niveau.autoeval.source === 'juge' ? '⚖️ juge' : '🪞 élève') : '—';
+
         return `
             <div class="bg-slate-900 border border-slate-700 rounded-xl p-2">
                 <div class="flex items-center gap-2">
                     <div class="flex-1 min-w-0">
                         <div class="text-xs font-black text-white truncate">${echapper(e.prenom)} ${echapper(e.nom)}</div>
                         <div class="text-[10px] text-slate-500">
-                            ${code != null ? echapper(libelleCode(code)) : '—'}${paire && paire.carte
+                            <span class="whitespace-nowrap">${code != null ? echapper(libelleCode(code)) : '—'}</span>${paire && paire.carte
                                 ? ` · ${echapper(libellePlace(paire.index))} · <span class="text-slate-300 font-black">${echapper(libelleCarte(paire.carte))}</span>`
                                 : ''}
                         </div>
                     </div>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-black"
-                          style="background:${atteint ? atteint.couleur : '#334155'}; color:${texteSurFond(atteint ? atteint.couleur : '#334155')}">
-                        ${atteint ? `${echapper(atteint.label)}${echapper(atteint.suffixe)}` : 'aucun'}
+                          style="background:${niveau ? niveau.couleur : '#334155'}; color:${texteSurFond(niveau ? niveau.couleur : '#334155')}">
+                        ${niveau ? echapper(`${niveau.label}${niveau.suffixe}`) : 'aucun'}
                     </span>
                 </div>
+                <div class="text-[10px] font-bold mt-1 ${niveau ? 'text-slate-300' : 'text-amber-400'}">
+                    🪞 Séance ${seance} : ${autoSeance ? echapper(libelleContrat(autoSeance.contrat)) : 'pas encore auto-évalué'}
+                    ${niveau ? `<span class="text-slate-500">(${source})</span>` : ''}
+                    ${precedent ? `<span class="text-slate-500"> · ↩︎ ${echapper(libelleContrat(precedent.contrat))}</span>` : ''}
+                </div>
                 <div class="text-[10px] text-slate-400 mt-1">
-                    À viser : ${prochain ? `${echapper(prochain.label)} ${prochain.numero} — ${echapper(prochain.titre || '')}` : '—'}
+                    À viser : ${prochain ? `${echapper(libelleContrat(infoContrat(prochain, listeContrats)))} — ${echapper(prochain.titre || '')}` : '—'}
                 </div>
                 <div class="text-[10px] text-slate-500 mt-1">
                     ${dernieres.length
-                        ? dernieres.map(t2 => `P${t2.passage || '?'} ${t2.scoreParlant ?? '—'} ${t2.valide ? '✅' : '🔁'}${t2.valideParProf === false ? '⏳' : ''}`).join(' · ')
-                        : 'aucune tentative'}
+                        ? `Juge : ${dernieres.map(t2 => `${t2.scoreParlant ?? '—'} ${t2.valide ? '✅' : '🔁'}${t2.valideParProf === false ? '⏳' : ''}`).join(' · ')}`
+                        : 'aucune observation'}
                 </div>
             </div>`;
     }).join('');
@@ -1002,7 +1073,10 @@ function renderSeance() {
             <div class="space-y-1">${attenteHtml}</div>
         </div>
         <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
-            <p class="text-xs font-black text-blue-400 uppercase mb-2">👥 Suivi des danseurs (${eleves.length})</p>
+            <div class="flex justify-between items-baseline flex-wrap gap-1 mb-2">
+                <p class="text-xs font-black text-blue-400 uppercase">👥 Suivi des danseurs (${eleves.length})</p>
+                <p class="text-[10px] font-bold text-slate-400">🪞 ${nbAutoeval}/${eleves.length} niveau(x) auto-évalué(s) · séance ${seance}</p>
+            </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${cartes || '<p class="text-xs text-slate-500">Aucun élève dans cette classe.</p>'}</div>
         </div>
     `;
@@ -1035,11 +1109,20 @@ function renderSequence() {
     const listeContrats = contrats();
     const eleves = getExistingEleves(classeCourante) || [];
     const parCode = tentativesParCode();
+    const seance = seanceCourante();
 
+    // La progression officielle est l'auto-évaluation ; le contrat atteint au
+    // score du juge ne sert que de repli (élève jamais auto-évalué).
     const badges = eleves.map(e => {
         const code = (e.codeAutoEval !== undefined && e.codeAutoEval !== null) ? String(e.codeAutoEval) : null;
         const evs = code ? (parCode[code] || []) : [];
-        return { eleve: e, badge: contratAtteint(tentativesValides(evs), listeContrats), evs };
+        const niveau = code ? niveauDuCode(code) : null;
+        return {
+            eleve: e,
+            badge: niveau || contratAtteint(tentativesValides(evs), listeContrats),
+            evs,
+            autoeval: code ? autoevalsDuCode(autoevals, code) : []
+        };
     });
 
     const parCouleur = {};
@@ -1072,16 +1155,21 @@ function renderSequence() {
             </div>`;
     }).join('');
 
-    const sansTentative = badges.filter(b => !b.evs.length).length;
+    const sansAutoeval = badges.filter(b => !b.autoeval.length).length;
+    const autoSeance = badges.filter(b => b.autoeval.some(a => a.seance === seance)).length;
+    const ajustes = badges.filter(b => b.autoeval.some(a => a.source === 'juge')).length;
 
     el.innerHTML = `
         <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
-            <p class="text-xs font-black text-blue-400 uppercase">Répartition des contrats atteints</p>
+            <p class="text-xs font-black text-blue-400 uppercase">🪞 Répartition des niveaux auto-déclarés</p>
             <div class="grid grid-cols-5 gap-2">${couleursHtml}</div>
-            <p class="text-[11px] text-slate-400">${sansTentative} élève(s) sans aucune tentative · ${eleves.length} élève(s) au total</p>
+            <p class="text-[11px] text-slate-400">
+                ${sansAutoeval} élève(s) sans auto-évaluation · ${autoSeance}/${eleves.length} ont déclaré leur niveau en séance ${seance}
+                · ${ajustes} niveau(x) confirmé(s) ou ajusté(s) par un juge · ${eleves.length} élève(s) au total
+            </p>
         </div>
         <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-2">
-            <p class="text-xs font-black text-emerald-400 uppercase">Taux de réussite par contrat</p>
+            <p class="text-xs font-black text-emerald-400 uppercase">Observations du juge — réussite par contrat (indicatif)</p>
             ${statsContrats}
         </div>
         <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">

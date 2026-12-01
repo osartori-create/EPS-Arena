@@ -32,6 +32,10 @@ export function getTiragesPath(classe) {
     return `${getBasePath(classe)}/tirages`;
 }
 
+export function getAutoevalsPath(classe) {
+    return `${getBasePath(classe)}/autoevals`;
+}
+
 // ============================================================
 // CONFIGURATION (non personnelle)
 // ============================================================
@@ -64,9 +68,10 @@ export function getDanseTentativesSnapshot(classe) {
 
 export function addDanseTentative(classe, data) {
     const clesAutorisees = [
-        'code', 'juge', 'contrat', 'notes', 'exigences', 'execution', 'interpretation',
-        'scoreParlant', 'valide', 'manques', 'profil', 'conseil', 'passage',
-        'seance', 'timestamp', 'valideParProf', 'carte', 'cartes', 'organisation', 'groupe'
+        'code', 'juge', 'contrat', 'contratAnnonce', 'decision', 'notes', 'exigences',
+        'execution', 'interpretation', 'scoreParlant', 'valide', 'manques', 'profil',
+        'conseil', 'passage', 'seance', 'timestamp', 'valideParProf', 'carte', 'cartes',
+        'organisation', 'groupe'
     ];
     const sanitized = {};
     clesAutorisees.forEach(k => {
@@ -78,6 +83,48 @@ export function addDanseTentative(classe, data) {
 // Validation professeur (mode « verrou prof »).
 export function validerTentativeDanse(classe, tentativeKey, valideParProf = true) {
     return update(ref(db, `${getTentativesPath(classe)}/${tentativeKey}`), { valideParProf });
+}
+
+// ============================================================
+// AUTO-ÉVALUATIONS (niveau officiel, anonyme : code + séance)
+// ============================================================
+// `autoevals/<code>/<seance> = { moi, groupe, source, seance, timestamp }`.
+// L'élève écrit (`source: 'eleve'`), le juge confirme ou ajuste le même nœud
+// (`source: 'juge'`). Aucune donnée nominative : `moi` est un identifiant de
+// contrat, `groupe` aussi.
+export function listenDanseAutoevals(classe, callback) {
+    return onValue(ref(db, getAutoevalsPath(classe)), (snap) => callback(snap.val() || {}));
+}
+
+export function getDanseAutoevalsSnapshot(classe) {
+    return new Promise((resolve) => {
+        onValue(ref(db, getAutoevalsPath(classe)), (snap) => resolve(snap.val() || {}), { onlyOnce: true });
+    });
+}
+
+/**
+ * Écrit l'auto-évaluation d'une séance. Le timestamp est posé ici : le dernier
+ * écrivain (élève puis juge) devient la version courante de la séance.
+ * @param {string} classe
+ * @param {string|number} code - code personnel anonyme
+ * @param {number} seance
+ * @param {{moi:string, groupe?:string|null, source?:'eleve'|'juge'}} data
+ */
+export function setDanseAutoeval(classe, code, seance, data = {}) {
+    const codePropre = String(code ?? '').trim();
+    const moi = String(data.moi ?? '').trim();
+    if (!codePropre) return Promise.reject(new Error('Code danseur manquant.'));
+    if (!moi) return Promise.reject(new Error('Contrat manquant.'));
+
+    const numero = Math.max(1, parseInt(seance, 10) || 1);
+    const entree = {
+        moi,
+        source: data.source === 'juge' ? 'juge' : 'eleve',
+        groupe: data.groupe ? String(data.groupe) : null,
+        seance: numero,
+        timestamp: Date.now()
+    };
+    return set(ref(db, `${getAutoevalsPath(classe)}/${codePropre}/${numero}`), entree);
 }
 
 // ============================================================

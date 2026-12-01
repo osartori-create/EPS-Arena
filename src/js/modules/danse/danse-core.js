@@ -1,6 +1,8 @@
 // src/js/modules/danse/danse-core.js
 // Logique métier pure du module Danse « La Phrase ».
-// - Score parlant à 2 chiffres : exécution (1-4) puis interprétation (1-4) → 11 à 44.
+// - Niveau officiel d'un danseur : SON auto-évaluation (le juge confirme ou
+//     ajuste). L'archive des séances précédentes est conservée.
+// - Score parlant à 2 chiffres (indicateur secondaire, jamais la progression) :
 //     exécution      = 1 + contacts tatami (0-2) + tenue du point final (0-2), plafonné à 4
 //     interprétation = 1 + contraste (0-2) + espace/organisation (0-2), plafonné à 4
 // - Validation d'un contrat (niveaux + exigences).
@@ -139,7 +141,40 @@ function rangContrat(contrats, contratId) {
 }
 
 /**
- * Dernier contrat validé d'un danseur.
+ * Fiche d'un contrat prête à afficher : pastille colorée + numéro dans sa
+ * couleur. Source unique de vérité, partagée par `contratAtteint()` (score du
+ * juge, secondaire) et par l'auto-évaluation (niveau officiel).
+ * @returns {{contrat:Object, index:number, numero:number, suffixe:string,
+ *            couleur:string, label:string}|null}
+ */
+export function infoContrat(contrat, contrats) {
+    if (!contrat || !contrat.id) return null;
+    const liste = contrats || [];
+    // Un contrat absent de la liste fournie n'a pas de rang exploitable : on
+    // préfère `null` à une pastille classée -1 (aucun badge inventé).
+    if (liste.length && !liste.some(c => c.id === contrat.id)) return null;
+    const memeCouleur = liste.filter(c => c.label === contrat.label);
+    const numero = memeCouleur.findIndex(c => c.id === contrat.id) + 1;
+    return {
+        contrat,
+        index: rangContrat(liste, contrat.id),
+        numero,
+        suffixe: memeCouleur.length > 1 ? ` N°${numero}` : '',
+        couleur: contrat.couleur || '#64748b',
+        label: contrat.label
+    };
+}
+
+// « Jaune N°2 » : l'étiquette lisible d'un contrat, partout (kiosk, prof,
+// Live, TV, exports). Jamais un simple numéro 1-3, qui se confondrait avec
+// la place du danseur (D2) ou son code personnel.
+export function libelleContrat(contrat) {
+    if (!contrat) return '';
+    return contrat.numero ? `${contrat.label} N°${contrat.numero}` : String(contrat.label || contrat.id || '');
+}
+
+/**
+ * Dernier contrat validé d'un danseur (score du juge).
  * @param {Array} evaluations - [{ contrat, valide, scoreParlant, timestamp }]
  * @param {Array} contrats - contrats du rôle (ordre croissant de difficulté)
  */
@@ -151,19 +186,7 @@ export function contratAtteint(evaluations, contrats) {
         return rang > acc.rang ? { rang, ev } : acc;
     }, { rang: -1, ev: null });
     if (!meilleur.ev) return null;
-
-    const contrat = (contrats || []).find(c => c.id === meilleur.ev.contrat);
-    if (!contrat) return null;
-    const memeCouleur = (contrats || []).filter(c => c.label === contrat.label);
-    const numero = memeCouleur.findIndex(c => c.id === contrat.id) + 1;
-    return {
-        contrat,
-        index: meilleur.rang,
-        numero,
-        suffixe: memeCouleur.length > 1 ? ` N°${numero}` : '',
-        couleur: contrat.couleur || '#64748b',
-        label: contrat.label
-    };
+    return infoContrat((contrats || []).find(c => c.id === meilleur.ev.contrat), contrats);
 }
 
 /**
@@ -184,6 +207,98 @@ export function contratSuivant(evaluations, contrats, options = {}) {
         if (enAttente) return atteint.contrat;
     }
     return liste[Math.min(atteint.index + 1, liste.length - 1)];
+}
+
+// ============================================================
+// AUTO-ÉVALUATION (le niveau officiel du danseur)
+// ============================================================
+// Modèle anonyme : `autoevals[code][seance] = { moi, groupe, source, seance,
+// timestamp }`. `moi` = identifiant du contrat que l'élève estime avoir atteint ;
+// `groupe` = contrat estimé pour le groupe entier (facultatif) ; `source`
+// distingue la déclaration de l'élève (`eleve`) de l'ajustement du juge (`juge`).
+// Le juge écrit dans le MÊME nœud : sa décision remplace la déclaration de la
+// séance, et la déclaration de l'élève reste consultable dans l'historique des
+// autres séances.
+export const SOURCE_AUTOEVAL_ELEVE = 'eleve';
+export const SOURCE_AUTOEVAL_JUGE = 'juge';
+
+function numeroSeance(valeur) {
+    const n = parseInt(valeur, 10);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * Auto-évaluations d'un code, la plus récente d'abord (timestamp, puis séance).
+ * @param {Object} autoevals - arbre `autoevals` du module
+ * @param {string|number} code - code personnel anonyme
+ * @returns {Array<{seance:number, moi:string, groupe:string|null, source:string, timestamp:number}>}
+ */
+export function autoevalsDuCode(autoevals, code) {
+    if (code === null || code === undefined || code === '') return [];
+    const brut = (autoevals || {})[String(code)];
+    if (!brut || typeof brut !== 'object') return [];
+
+    return Object.keys(brut)
+        .map(cle => {
+            const ev = brut[cle];
+            if (!ev || typeof ev !== 'object' || !ev.moi) return null;
+            return {
+                seance: numeroSeance(ev.seance) || numeroSeance(cle) || 1,
+                moi: String(ev.moi),
+                groupe: ev.groupe ? String(ev.groupe) : null,
+                source: ev.source === SOURCE_AUTOEVAL_JUGE ? SOURCE_AUTOEVAL_JUGE : SOURCE_AUTOEVAL_ELEVE,
+                timestamp: Number(ev.timestamp) || 0
+            };
+        })
+        .filter(Boolean)
+        .sort((a, b) => (b.timestamp - a.timestamp) || (b.seance - a.seance));
+}
+
+// Dernière auto-évaluation connue (toutes séances confondues).
+export function derniereAutoeval(autoevals, code) {
+    return autoevalsDuCode(autoevals, code)[0] || null;
+}
+
+// Auto-évaluation d'une séance précise (le nœud que le juge réécrit).
+export function autoevalDeSeance(autoevals, code, seance) {
+    const cible = numeroSeance(seance);
+    if (!cible) return null;
+    return autoevalsDuCode(autoevals, code).find(ev => ev.seance === cible) || null;
+}
+
+/**
+ * Auto-évaluation de la séance PRÉCÉDENTE la plus proche : c'est le rappel
+ * affiché à l'élève (« la séance dernière, tu étais Vert N°1 ») et la colonne
+ * « niveau précédent » des exports.
+ */
+export function autoevalPrecedente(autoevals, code, seance) {
+    const limite = numeroSeance(seance);
+    const historique = autoevalsDuCode(autoevals, code);
+    const anterieures = limite ? historique.filter(ev => ev.seance < limite) : historique.slice(1);
+    return anterieures
+        .sort((a, b) => (b.seance - a.seance) || (b.timestamp - a.timestamp))[0] || null;
+}
+
+/**
+ * Fiche du contrat auto-déclaré (pastille prête à afficher).
+ * @param {Object|null} autoeval
+ * @param {Array} contrats
+ */
+export function contratDepuisAutoeval(autoeval, contrats) {
+    if (!autoeval || !autoeval.moi) return null;
+    const info = infoContrat((contrats || []).find(c => c.id === autoeval.moi), contrats);
+    return info ? { ...info, autoeval } : null;
+}
+
+/**
+ * Niveau OFFICIEL d'un danseur : sa dernière auto-évaluation (ou le dernier
+ * ajustement du juge, qui vit dans le même nœud). `null` tant qu'il ne s'est
+ * jamais évalué : les écrans retombent alors sur `contratSuivant()`.
+ * @returns {{contrat:Object, label:string, suffixe:string, couleur:string,
+ *            index:number, numero:number, autoeval:Object}|null}
+ */
+export function niveauOfficiel(autoevals, code, contrats) {
+    return contratDepuisAutoeval(derniereAutoeval(autoevals, code), contrats);
 }
 
 // ============================================================
@@ -600,24 +715,47 @@ export function resoudreCarte(ref) {
 // donc ce que la carte est, pas à qui elle appartient.
 export const LIBELLE_CARTE_LIBRE = 'SUR MESURE';
 
-export function libelleCarte(ref) {
-    const n = numeroCarte(ref);
-    return n ? `N°${n}` : LIBELLE_CARTE_LIBRE;
+/**
+ * Lettre d'une carte du catalogue : A…Z pour les 26 premières, puis AA, AB…
+ * (notation des colonnes de tableur, qui va jusqu'à AD pour les 30 cartes).
+ * Une carte ne s'affiche donc jamais par un nombre : « 28 » se confondrait
+ * avec le code personnel de l'élève (« code élève : 1115 ») ou avec sa place
+ * (« D5 »).
+ * @param {number} numero - numéro du catalogue (1 à 30)
+ * @returns {string} lettre (« A », « H », « AB »…), ou '' hors catalogue
+ */
+export function lettreCarte(numero) {
+    let n = Math.floor(Number(numero));
+    if (!Number.isFinite(n) || n < 1) return '';
+    let lettres = '';
+    while (n > 0) {
+        lettres = String.fromCharCode(65 + ((n - 1) % 26)) + lettres;
+        n = Math.floor((n - 1) / 26);
+    }
+    return lettres;
 }
 
-// Vocabulaire affiché : ne jamais laisser un nombre nu à côté d'un autre.
-//   code 1115  -> numéro personnel anonyme du danseur (4 chiffres)
-//   N°28       -> numéro de la carte dans le catalogue (1 à 30)
-//   D5         -> place du danseur dans le groupe (ordre du procédé)
+// Étiquette courte d'une carte : sa lettre (« H »), ou « SUR MESURE ».
+export function libelleCarte(ref) {
+    const n = numeroCarte(ref);
+    return n ? lettreCarte(n) : LIBELLE_CARTE_LIBRE;
+}
+
+// Vocabulaire affiché : trois repères qui ne peuvent pas se confondre.
+//   code élève : 1115 -> numéro personnel anonyme du danseur (4 chiffres)
+//   H                 -> lettre de la carte dans le catalogue (A à AD pour 30 cartes)
+//   D5                -> place du danseur dans le groupe (ordre du procédé)
+// « code élève : » (et non « élève 1115 ») : l'élève ne doit pas se lire comme
+// un rang, la notation de place (D5) restant le seul ordinal des écrans.
 export function libelleCode(code) {
-    return `code ${String(code ?? '').trim()}`;
+    return `code élève : ${String(code ?? '').trim()}`;
 }
 
 export function libellePlace(index) {
     return `D${Number(index) + 1}`;
 }
 
-// « carte N°7 » / « carte sur mesure » : forme longue, pour les phrases.
+// « carte H » / « carte sur mesure » : forme longue, pour les phrases.
 export function libelleCarteLongue(ref) {
     return estCartePerso(ref) ? 'carte sur mesure' : `carte ${libelleCarte(ref)}`;
 }
