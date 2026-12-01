@@ -1,12 +1,15 @@
 // src/js/modules/grilles/connecteurs/danse.js
 // Connecteur : remplit automatiquement les critères de la grille Danse.
-// Les tentatives sont anonymes (code personnel), la résolution code -> élève
-// se fait en local à partir de l'administration des élèves.
+// Les tentatives et les auto-évaluations sont anonymes (code personnel), la
+// résolution code -> élève se fait en local à partir de l'administration.
+// La progression (`danse_contrat`, `danse_badge`) vient du niveau OFFICIEL
+// (auto-évaluation de l'élève, ajustée par le juge) ; les axes et le score
+// restent issus de la grille d'observation.
 
 import { getEtab } from '../../../core/firebase-service.js';
 import { db, ref, onValue } from '../../../core/firebase-service.js';
 import { getExistingEleves } from '../../../services/admin-service.js';
-import { contratAtteint } from '../../danse/danse-core.js';
+import { contratAtteint, niveauOfficiel, libelleContrat } from '../../danse/danse-core.js';
 
 function contratsDanseur(config) {
     const role = (config?.roles || []).find(r => r && r.id === 'danseur');
@@ -38,44 +41,72 @@ export function calculerNiveauxDanse(classe, eleveId, config, options = {}) {
         }
 
         const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
-        const path = `${getEtab()}/profs/${profCode}/${classe}/danse/tentatives`;
+        const base = `${getEtab()}/profs/${profCode}/${classe}/danse`;
 
-        onValue(ref(db, path), (snap) => {
-            const toutes = snap.val() || {};
-            const mesTentatives = Object.entries(toutes)
+        let tentatives = {};
+        let autoevals = {};
+        let recuTentatives = false;
+        let recuAutoevals = false;
+
+        const essayer = () => {
+            if (!recuTentatives || !recuAutoevals) return;
+            const mesTentatives = Object.entries(tentatives)
                 .map(([cle, t]) => ({ cle, ...t }))
                 .filter(t => t && t.code !== undefined && String(t.code) === code);
+            resolve(analyserTentatives(mesTentatives, autoevals, code, contratsDanseur(config), config, options));
+        };
 
-            resolve(analyserTentatives(mesTentatives, contratsDanseur(config), config, options));
+        onValue(ref(db, `${base}/tentatives`), (snap) => {
+            tentatives = snap.val() || {};
+            recuTentatives = true;
+            essayer();
+        }, { onlyOnce: true });
+
+        onValue(ref(db, `${base}/autoevals`), (snap) => {
+            autoevals = snap.val() || {};
+            recuAutoevals = true;
+            essayer();
         }, { onlyOnce: true });
     });
 }
 
-function analyserTentatives(tentatives, contrats, config, options = {}) {
+function analyserTentatives(tentatives, autoevals, code, contrats, config, options = {}) {
     const result = {};
-    if (!tentatives.length) return result;
-
     const verrou = !!config?.validationProfRequise;
-    const evaluees = tentatives.filter(t => t.valide && (!verrou || t.valideParProf === true));
-    const reference = evaluees.length ? evaluees : tentatives;
+    const evaluees = (tentatives || []).filter(t => t.valide && (!verrou || t.valideParProf === true));
+    const reference = evaluees.length ? evaluees : (tentatives || []);
 
-    const maxExec = Math.max(...reference.map(t => Number(t.execution) || 1));
-    const maxInterp = Math.max(...reference.map(t => Number(t.interpretation) || 1));
-    const meilleurScore = Math.max(...reference.map(t => Number(t.scoreParlant) || 11));
+    // Niveau OFFICIEL : l'auto-évaluation de l'élève (ajustée par le juge).
+    const niveau = niveauOfficiel(autoevals, code, contrats);
+
+    if (reference.length) {
+        const maxExec = Math.max(...reference.map(t => Number(t.execution) || 1));
+        const maxInterp = Math.max(...reference.map(t => Number(t.interpretation) || 1));
+        const meilleurScore = Math.max(...reference.map(t => Number(t.scoreParlant) || 11));
+
+        // Niveau global 1..4 : moyenne des deux axes, arrondie au supérieur.
+        const global = Math.max(1, Math.min(4, Math.round((maxExec + maxInterp) / 2)));
+
+        result['danse'] = global;
+        result['danse_execution'] = Math.max(1, Math.min(4, maxExec));
+        result['danse_interpretation'] = Math.max(1, Math.min(4, maxInterp));
+        result['danse_score'] = meilleurScore;
+    }
+
+    // Repli : contrat validé au score du juge, si aucune auto-évaluation.
     const badge = contratAtteint(evaluees, contrats);
+    const progression = niveau ? niveau.contrat : (badge ? badge.contrat : null);
+    const rangProgression = niveau ? niveau.index : (badge ? badge.index : -1);
 
-    // Niveau global 1..4 : moyenne des deux axes, arrondie au supérieur.
-    const global = Math.max(1, Math.min(4, Math.round((maxExec + maxInterp) / 2)));
-    // Niveau contrat : 15 contrats ramenés sur 1..4.
-    const niveauContrat = badge ? Math.max(1, Math.min(4, Math.ceil((badge.index + 1) / 4))) : 1;
+    if (progression) {
+        // 15 contrats ramenés sur 1..4.
+        result['danse_contrat'] = Math.max(1, Math.min(4, Math.ceil((rangProgression + 1) / 4)));
+        result['danse_badge'] = libelleContrat(progression);
+    }
 
-    result['danse'] = global;
-    result['danse_execution'] = Math.max(1, Math.min(4, maxExec));
-    result['danse_interpretation'] = Math.max(1, Math.min(4, maxInterp));
-    result['danse_contrat'] = niveauContrat;
-    result['danse_score'] = meilleurScore;
-    if (badge) result['danse_badge'] = `${badge.label}${badge.suffixe}`;
+    if (!Object.keys(result).length) return result;
+    if (result['danse'] === undefined) result['danse'] = result['danse_contrat'] || 1;
 
-    console.log(`[Danse] ${tentatives.length} tentative(s) — exec ${maxExec}, interp ${maxInterp}, score ${meilleurScore}, badge ${badge ? badge.label : 'aucun'} (niveau grille ${options.niveau || '—'})`);
+    console.log(`[Danse] ${reference.length} observation(s) — exec ${result['danse_execution'] || '—'}, interp ${result['danse_interpretation'] || '—'}, score ${result['danse_score'] || '—'}, niveau ${result['danse_badge'] || 'aucun'} (niveau grille ${options.niveau || '—'})`);
     return result;
 }

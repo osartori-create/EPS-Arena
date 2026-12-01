@@ -11,6 +11,11 @@ Le professeur peut à tout moment **réaffecter la carte d'un danseur** : soit u
 carte du catalogue (30), soit une **carte sur mesure** réglée paramètre par
 paramètre (voir « Affectation des cartes »).
 
+L'évaluation est **centrée sur l'élève** : il déclare son niveau (rôle 🪞 **Je
+m'évalue**), un camarade juge observe un passage et **confirme ou ajuste** ce
+niveau. La progression officielle est donc l'auto-évaluation ; le score parlant
+n'est qu'un indicateur secondaire (voir « Auto-évaluation »).
+
 ## Sources pédagogiques
 
 - « Cartes Inducteurs Danse 5e — La Phrase » : 30 cartes phrases + cartes
@@ -61,21 +66,71 @@ Dossier `src/js/modules/danse/` :
 
 | Fichier | Rôle |
 | --- | --- |
-| `danse-config.js` | 30 cartes, 5 procédés (gabarits paramétriques), espace, mémo, grille, profils, conseils, 15 contrats, config par défaut |
-| `danse-core.js` | Logique pure : scores parlants (11 à 44), validation de contrat/groupe, progression, tirages équilibrés, `genererProcede(id, n)`, cartes sur mesure (`normaliserCartePerso`, `resoudreCarte`, `libelleCarte`, `VOCABULAIRE_CARTE`), appariement `pairesCodeCarte()` + libellés `libelleCode` / `libellePlace` / `libelleCarteLongue` / `signatureCarte` |
-| `danse-firebase.js` | Chemins RTDB + relais anonyme (codes uniquement) |
+| `danse-config.js` | 30 cartes, 5 procédés (gabarits paramétriques), espace, mémo, grille, profils, conseils, 15 contrats, rôles (dont 🪞 auto-évaluation), config par défaut + `normaliserConfigDanse()` (migration des configs déjà transmises) |
+| `danse-core.js` | Logique pure : niveau officiel (`niveauOfficiel`, `derniereAutoeval`, `autoevalPrecedente`, `contratDepuisAutoeval`), scores parlants (11 à 44, secondaires), validation de contrat/groupe, progression, tirages équilibrés, `genererProcede(id, n)`, cartes (`lettreCarte`, `libelleCarte`) et cartes sur mesure (`normaliserCartePerso`, `resoudreCarte`, `VOCABULAIRE_CARTE`), appariement `pairesCodeCarte()` + libellés `libelleCode` / `libellePlace` / `libelleContrat` / `libelleCarteLongue` / `signatureCarte` |
+| `danse-firebase.js` | Chemins RTDB + relais anonyme (codes uniquement), `setDanseAutoeval()` pour le niveau officiel |
 | `danse-tirages.js` | Groupes (composition, cartes, procédé, espace) + persistance ; migration `trios` → `groupes` ; `affecterCarteGroupe()` |
 | `danse-roue.js` | Roue du destin gestuelle (canvas), révélation des cartes, feux d'artifice, fanfare, `jouerTic()` |
-| `danse-kiosk.js` | Kiosk élève : composition du groupe → roue → Danseur / Juge / Observateur |
-| `danse-live.js` | Live « Mur des contrats » + fiche élève locale |
-| `danse-tv.js` | TV : distribution par couleurs, top scores, groupes |
+| `danse-kiosk.js` | Kiosk élève : composition du groupe → roue → Danseur / 🪞 Je m'évalue (grille tap-to-place des 15 niveaux) / Juge / Observateur |
+| `danse-live.js` | Live « Mur des niveaux » + fiche élève locale (historique des auto-évaluations) |
+| `danse-tv.js` | TV : répartition des niveaux par **couleur de contrat** (une carte par couleur, une barre par niveau, avatars des élèves), carte « Niveau non déclaré », score parlant secondaire et groupes |
 | `danse-prof.js` | Interface prof (Config, Contrats, Groupes, Séance, Séquence) + transmission |
-| `danse-exports.js` | Export Excel 3 feuilles + archivage Grist |
+| `danse-exports.js` | Export Excel 4 feuilles (dont « Auto-évaluations ») + archivage Grist |
 
 Connecteur grilles : `src/js/modules/grilles/connecteurs/danse.js`.
 
 
-## Score parlant
+## Auto-évaluation (progression officielle)
+
+L'évaluation du module est **centrée sur l'élève** : il déclare lui-même le
+contrat qu'il estime avoir atteint, et le juge ne fait que **confirmer ou
+ajuster**. Le niveau auto-déclaré est donc la progression officielle ; le score
+parlant (grille du juge) devient un indicateur secondaire.
+
+| Étape | Qui | Où | Effet |
+| --- | --- | --- | --- |
+| 1. Je déclare mon niveau | élève | kiosk, rôle 🪞 **Je m'évalue** | écrit `autoevals/<code>/<seance>` avec `source: 'eleve'` |
+| 2. J'observe un passage | élève juge | kiosk, rôle ⚖️ **Je juge** | grille à 4 indicateurs, **un seul passage** |
+| 3. Je confirme / j'ajuste | élève juge | même écran, après la grille | réécrit le **même** nœud avec `source: 'juge'` |
+| 4. Je consulte | professeur | onglet **Séance**, Live, TV, export | lit le niveau officiel (et l'archive des séances) |
+
+- L'écran **Je m'évalue** est une grille **tap-to-place** : deux emplacements en
+  haut (`🪞 Mon niveau`, obligatoire, et `👥 Niveau du groupe`, facultatif avec
+  un ✖ pour le retirer), puis les 15 contrats en **5 lignes de couleur × 3
+  cartes**. Chaque carte affiche sa couleur, son libellé (`Vert N°2`), son
+  titre, son **descriptif complet**, ses repères `exé x/4 · int y/4` et ses
+  exigences éventuelles ; les cartes posées portent `✓ moi` / `👥 groupe`.
+- L'élève touche un emplacement (surligné) puis une carte ; aucun glisser-déposer
+  (peu fiable sur iPad). L'emplacement choisi reste visible en haut de l'écran
+  (`sticky`) pendant le défilement de la grille.
+- L'envoi reste **désactivé** tant que `moi` n'est pas choisi : un élève qui ne
+  s'est jamais évalué n'a aucune carte présélectionnée. La séance en cours ou,
+  à défaut, la précédente, sert de rappel et pré-remplit la grille.
+- Le **niveau du groupe** est facultatif : il décrit le collectif (procédé,
+  espace), pas la progression individuelle.
+- Le juge voit le **niveau annoncé en indice** et ne peut que le confirmer ou en
+  choisir un autre : `✅ Je confirme` / `✏️ J'ajuste`.
+- Quand le juge ajuste, la déclaration de l'élève n'est pas perdue : elle reste
+  l'historique des séances précédentes, et la tentative enregistre
+  `contratAnnonce` (niveau annoncé) et `decision` (`confirmer` / `ajuster`).
+- Un élève qui ne s'est jamais auto-évalué retombe sur `contratSuivant()` (repli
+  historique), sans écrire de niveau à sa place.
+
+Helpers purs correspondants (`danse-core.js`) :
+
+| Fonction | Rôle |
+| --- | --- |
+| `autoevalsDuCode(autoevals, code)` | entrées d'un code, la plus récente d'abord |
+| `derniereAutoeval(autoevals, code)` | dernière déclaration toutes séances |
+| `autoevalDeSeance(autoevals, code, seance)` | version courante d'une séance (nœud que le juge réécrit) |
+| `autoevalPrecedente(autoevals, code, seance)` | séance précédente la plus proche (archive) |
+| `contratDepuisAutoeval(autoeval, contrats)` | fiche du contrat (couleur, libellé `Jaune N°2`) |
+| `niveauOfficiel(autoevals, code, contrats)` | niveau de progression, `null` sans auto-évaluation |
+
+## Score parlant (indicateur secondaire)
+
+> Le score ne décide plus du passage d'un contrat : il documente la qualité
+> observée du passage et alimente le conseil donné à l'élève.
 
 Deux axes notés par le juge sur 4 (grille à 4 indicateurs, 3 cases chacun) :
 
@@ -85,10 +140,11 @@ interprétation = 1 + contraste (0-2) + espace/organisation (0-2)      → 1..4
 score parlant  = exécution × 10 + interprétation                      → 11..44
 ```
 
-Un contrat est validé si `exécution ≥ cible` **et** `interprétation ≥ cible`
-**et** toutes ses exigences supplémentaires sont remplies (les exigences
-`contacts-2`, `point-final-4s` et `contraste-2` sont déduites de la grille, les
-autres sont cochées par le juge).
+`evaluerContratDanse(contrat, notes, declarees)` continue de calculer
+`valide` (`exécution ≥ cible` **et** `interprétation ≥ cible` **et** exigences
+remplies) : cette valeur ne sert plus qu'à l'historique, au taux de réussite de
+l'onglet **Séquence** et à la colonne « Contrat validé au score » de l'export.
+La progression, elle, vient exclusivement de l'auto-évaluation.
 
 ## Les 15 contrats
 
@@ -102,13 +158,18 @@ autres sont cochées par le juge).
 | Rouge | L'interprète | 44 · 44 + contraste · 44 + orientations |
 | Noir | L'artiste | 44 + contacts/statue · 44 + procédé/mémoire · 44 + regard public/création |
 
-## Deux modes de validation
+## Modes d'observation (« à par défaut » / verrou prof)
 
-- **À par défaut** (`modeDefaut: 'individuel'`) : le danseur tente directement le
-  contrat suivant, le kiosk enregistre `valideParProf: true`.
-- **Verrou prof** (`validationProfRequise: true`) : la tentative est écrite avec
+Ces deux modes ne changent **pas** la progression (qui vient de l'auto-évaluation) :
+ils règlent le statut de l'observation du juge.
+
+- **À par défaut** (`modeDefaut: 'individuel'`) : l'observation est enregistrée
+  avec `valideParProf: true`.
+- **Verrou prof** (`validationProfRequise: true`) : l'observation est écrite avec
   `valideParProf: false` ; le professeur l'entérine dans l'onglet **Séance**.
-  Tant qu'elle n'est pas validée, le danseur reste sur le même contrat.
+
+Dans les deux cas, le niveau affiché à l'élève reste celui de son auto-évaluation
+(ou de l'ajustement du juge, qui est la même information).
 
 ## Groupes de passage (3 à 6)
 
@@ -126,18 +187,28 @@ autres sont cochées par le juge).
 - Le professeur peut composer librement (onglet **Groupes**), ajouter/retirer un
   membre, choisir/remplacer une carte, relancer le procédé ou tout le paquet.
 
-### Vocabulaire affiché : place (D), code, carte
+### Vocabulaire affiché : place (D), code, carte (lettre)
 
-Trois nombres différents se croisent sur les écrans (positions du groupe,
-numéros personnels des élèves, numéros du catalogue) : ils sont désormais
-**toujours étiquetés**, pour qu'aucun ne soit pris pour un autre.
+Trois repères se croisent sur les écrans (position du danseur, code personnel,
+carte du catalogue) : ils sont **toujours étiquetés**, et une carte ne s'écrit
+**jamais en chiffres** — un nombre ressemblerait au code personnel de l'élève.
 
 | Repère | Exemple | Sens | Origine |
 | --- | --- | --- | --- |
 | place | `D5` | position du danseur dans le groupe (ordre du procédé) | calculée, jamais stockée |
 | code | `code 1115` | numéro personnel anonyme de l'élève (`codeAutoEval`) | Firebase |
-| carte | `N°28` | carte n° 28 du catalogue (paquet de 30) | `groupe.cartes[i]` (entier) |
-| carte | `SUR MESURE` | carte composée par le professeur (aucun numéro) | `groupe.cartes[i]` (objet `perso`) |
+| carte | `AB` | carte 28 du catalogue (paquet de 30), affichée par sa lettre | `groupe.cartes[i]` (entier) |
+| carte | `SUR MESURE` | carte composée par le professeur (aucune lettre) | `groupe.cartes[i]` (objet `perso`) |
+
+`lettreCarte(n)` (`danse-core.js`) est la **source unique** de l'étiquette :
+1 → `A`, 8 → `H`, 26 → `Z`, puis 27 → `AA`, 28 → `AB`, 29 → `AC`, 30 → `AD`
+(notation des colonnes de tableur). Le numéro reste un **entier** dans Firebase,
+dans `groupe.cartes` et dans la logique de tirage : seule l'étiquette change,
+aucune donnée à migrer. Comme `libelleCarte()` renvoie cette lettre, la table du
+kiosk, l'accordéon des cartes, la roue (secteurs et badges), l'interface prof,
+la TV, le Live et la colonne `Carte du danseur` de l'export Excel suivent tous.
+Les **contrats** (`Jaune`, `Jaune N°2`…) gardent leur numéro : ce ne sont pas
+des cartes, et ce numéro ne peut plus être confondu avec une lettre.
 
 `pairesCodeCarte(groupe)` (dans `danse-core.js`) est la **source unique** de
 l'appariement : `[{ place, index, code, ref, carte }]`, index toujours alignés
@@ -149,7 +220,7 @@ le nom en local (prénom + initiale).
 
 ### Affectation des cartes (onglet Groupes)
 
-Chaque danseur est listé sur une ligne `D1 · 👤 code 1234 · 🎴 N°7 ▸ · 🔄 · ✖` :
+Chaque danseur est listé sur une ligne `D1 · 👤 code 1234 · 🎴 H ▸ · 🔄 · ✖` :
 
 | Bouton | Effet |
 | --- | --- |
@@ -198,9 +269,9 @@ contenu de `danse-config.js` (`{n}`, `{nmoins1}`, `{pf}`) et génère :
 
 Le procédé renvoie `{ ordres, phases, principe, regle, exigence }` : le kiosk
 affiche les ordres (« D2 : carte de D2 → carte de D3 → carte de D1 ») et la
-timeline. Aucun numéro de carte n'est plus affiché nu dans un procédé : on parle
-de « la carte de D3 » (les cartes sont nommées par leur place, pas par un
-numéro qui ressemblerait à celui du catalogue).
+timeline. Aucune carte n'y est nommée par un nombre : on parle de « la carte de
+D3 » — les cartes sont désignées par leur place, jamais par une étiquette qui
+se confondrait avec le code personnel d'un élève.
 
 ## Mise en scène du tirage
 
@@ -208,7 +279,8 @@ numéro qui ressemblerait à celui du catalogue).
 `eps_arena_danse_tirage_v2_<classe>`, clé = id du groupe) :
 
 1. **Roue du destin** — secteurs colorés par famille de vitesse, libellés
-   `N°carte` (ou `SUR MESURE` pour une carte créée par le professeur). L'élève
+   par la lettre de la carte (`A`…`AD`, ou `SUR MESURE` pour une carte créée par
+   le professeur). L'élève
    **glisse la roue au doigt** (Pointer Events, `touch-action:none`) :
    la rotation suit le doigt, la vitesse du geste détermine le nombre de tours
    (3 à 12), puis la roue décélère et s'arrête sur la carte du groupe.
@@ -216,7 +288,7 @@ numéro qui ressemblerait à celui du catalogue).
 2. **Feux d'artifice + fanfare** (canvas et Web Audio, aucun fichier son).
 3. **Révélation** — « 🎴 La phrase de notre groupe — N cartes » : les cartes
    apparaissent une par une (300 ms, `jouerTic()`), chacune avec son étiquette
-   (`N°28` / `SUR MESURE`), le `code` du danseur qui la danse et ses 5 contraintes
+   (`AB` / `SUR MESURE`), le `code` du danseur qui la danse et ses 5 contraintes
    dans une grille défilante, puis « ✅ C'est parti ».
 
 Désactivable dans Config (`miseEnScene: false`) : le groupe est alors créé sans
@@ -228,20 +300,63 @@ le tirage est définitif (l'enseignant reste maître des cartes via l'onglet
 
 | Rôle | Écran |
 | --- | --- |
-| 🕺 Danseur | Contrat individuel, table « Qui danse quelle carte ? » (`D1` · `code 1115` · `N°28`), les N cartes en accordéon (5 contraintes chacune), procédé paramétré (ordres + déroulé), espace, rappel de sa carte |
-| ⚖️ Juge | Code du danseur jugé, table du groupe observé (`🎯 observé` sur la ligne du danseur jugé), cartes + procédé, grille 4 indicateurs × 2 passages, exigences, 1 conseil, score en direct |
+| 🕺 Danseur | Son **niveau officiel** (auto-évalué) + rappel de la séance précédente, table « Qui danse quelle carte ? » (`D1` · `code 1115` · `AB`), les N cartes en accordéon (5 contraintes chacune), procédé paramétré (ordres + déroulé), espace, rappel de sa carte, raccourci 🪞 |
+| 🪞 Je m'évalue | Les 15 contrats groupés par couleur, sélecteur **Mon niveau** + **niveau du groupe** facultatif, rappel de la séance précédente, aperçu du contrat choisi, historique des auto-évaluations, bouton 📤 |
+| ⚖️ Juge | Code du danseur jugé, **niveau annoncé** en indice (provenance + niveau de groupe + séance précédente), table du groupe observé (`🎯 observé`), cartes + procédé, grille 4 indicateurs × **1 passage**, exigences, 1 conseil, score indicatif, puis `✅ Je confirme` / `✏️ J'ajuste` |
 | 👁️ Observateur | Fiche de rôle complète : règle d'or, protocole, grille, profils, conseils, mémo, cartes espace |
+
+L'ordre du menu suit `ROLES_DANSE` (`danse-config.js`) et chaque rôle peut être
+fermé depuis l'onglet **Config** (`role.actif`).
 
 Le compte à rebours « point final » a été retiré du kiosk : la durée reste un
 réglage du professeur (`dureePointFinal`, utilisée dans les procédés et la carte
 sur mesure), mais les élèves gèrent le « STATUE ! » avec l'enseignant.
+
+## TV (mode diffusion)
+
+La TV est calquée sur la TV **Contrats** de l'escalade (`escalade-contrats-tv.js`) :
+même mur anthracite (`#0f172a`), mêmes cartes arrondies (`#1e293b`, bordure
+`#334155`), mêmes **barres colorées remplies d'avatars**.
+
+- **Une carte par couleur** de la progression (Jaune → Noir), avec son emoji et
+  son palier (`🌱 Jaune — Premiers pas`), puis **une barre par niveau** de la
+  couleur (`N°1`, `N°2`, `N°3`) : libellé à gauche, barre à la couleur du
+  contrat, **avatars des élèves** à l'intérieur, effectif et pourcentage à
+  droite. Toutes les barres partagent la même échelle (le plus gros effectif de
+  la classe fait 100 %) : la progression de la classe se lit d'un coup d'œil,
+  du jaune au noir.
+- La carte **🪞 Niveau non déclaré** referme le mur et compte les élèves sans
+  auto-évaluation ni score validé — aucun niveau n'est inventé.
+- Niveau affiché = **niveau officiel** (`niveauOfficiel`), avec repli sur le
+  dernier contrat validé au score du juge (`contratAtteint`, lui-même filtré par
+  `tentativesBadge` en mode verrou prof).
+- Second rideau, sous le mur : **🏅 Meilleur score parlant** (indicateur
+  secondaire, 6 premiers) et **👥 Groupes de la séance** (place `D1`, nom résolu
+  en local, `code 1115`, carte `AB` / `SUR MESURE`, procédé).
+- Les **photos** sont résolues en local (`getPhotoUrl`) et mises en cache : le
+  mur se rafraîchit à chaque validation kiosk sans re-résoudre les images, et un
+  rendu asynchrone ancien ne peut pas écraser un rendu plus récent (jeton de
+  rendu). Le conteneur défile verticalement et **conserve sa position de
+  défilement** entre deux rafraîchissements.
+- Contraste : le titre d'une carte et le libellé de ses barres utilisent
+  `teinteSurFondSombre()` (le contrat **Noir** s'affiche en gris clair sur le
+  mur, jamais en `#111827`), et les barres portent une bordure blanche
+  translucide pour rester visibles sur le noir.
 
 ## Modèle de données Firebase
 
 ```
 <etab>/profs/<profCode>/<classe>/config              → { activite: 'danse' }
 <etab>/profs/<profCode>/<classe>/danse/config        → configuration (contrats, groupes, modes)
-<etab>/profs/<profCode>/<classe>/danse/tentatives    → push { code, juge, contrat, notes, cartes, … }
+<etab>/profs/<profCode>/<classe>/danse/tentatives    → push { code, juge, contrat, contratAnnonce, decision,
+                                                              notes, cartes, scoreParlant, … }
+<etab>/profs/<profCode>/<classe>/danse/autoevals     → {
+    '1115': {
+      1: { moi: 'jaune-1', groupe: null,       source: 'eleve', seance: 1, timestamp: … },
+      2: { moi: 'vert-1',  groupe: 'jaune-2',  source: 'eleve', seance: 2, timestamp: … },
+      3: { moi: 'vert-2',  groupe: 'jaune-2',  source: 'juge',  seance: 3, timestamp: … }
+    }
+  }
 <etab>/profs/<profCode>/<classe>/danse/tirages       → {
     seance, maj,
     groupes: {
@@ -256,10 +371,17 @@ sur mesure), mais les élèves gèrent le « STATUE ! » avec l'enseignant.
   }
 ```
 
+`autoevals/<code>/<seance>` est **le niveau officiel** : un nœud par séance, que
+le juge réécrit (`source: 'juge'`) après avoir confirmé ou ajusté la déclaration
+de l'élève. `moi` = identifiant du contrat (`jaune-1`…`noir-3`), `groupe` =
+contrat estimé pour le groupe (facultatif, conservé lors d'un ajustement),
+`timestamp` posé par l'écrivain. Aucune donnée nominative : code + identifiants
+de contrat uniquement.
+
 `groupe.cartes` est une liste de **références de cartes**, alignée sur
 `groupe.codes` :
 
-- un **entier** = numéro du catalogue (`7`, `22`…), unique dans la classe ;
+- un **entier** = numéro du catalogue (`7`, `22`…), affiché par sa lettre (`G`, `V`…), unique dans la classe ;
 - un **objet** = carte sur mesure, de même forme que `CARTES_PHRASE`, avec
   `n: 0` et `perso: true` (`majuscule`, `verbe`, `qualites`, `espace`,
   `pointFinal`, `dureePointFinal`). Elle traverse sans adaptation
@@ -272,9 +394,12 @@ historiques (et le mode solo).
 ## RGPD
 
 - Aucun nom, prénom, photo ou identifiant réel dans Firebase : **uniquement le
-  code personnel** (`codeAutoEval`) côté kiosk, et des codes danseur/juge.
+  code personnel** (`codeAutoEval`) côté kiosk, des codes danseur/juge et des
+  identifiants de contrat (`autoevals`) ou des cartes (`tirages`).
 - La résolution code → nom est faite **en local** (prof, Live, TV, exports).
-- La configuration et les tirages sont non personnels.
+- La configuration et les tirages sont non personnels ; les auto-évaluations ne
+  contiennent aucun texte libre (uniquement `moi`, `groupe`, `source`, `seance`,
+  `timestamp`).
 - L'archivage Grist reprend les mêmes règles que les autres modules (repli
   Excel local si Grist n'est pas configuré).
 
@@ -287,8 +412,15 @@ historiques (et le mode solo).
 | `danse` | niveau global 1-4 (moyenne arrondie des deux axes) |
 | `danse_execution` | meilleure exécution observée (1-4) |
 | `danse_interpretation` | meilleure interprétation observée (1-4) |
-| `danse_contrat` | niveau contrat ramené sur 1-4 |
+| `danse_contrat` | niveau contrat **officiel** (auto-évaluation, ajustée par le juge) ramené sur 1-4 ; repli sur le score du juge si l'élève ne s'est jamais auto-évalué |
 | `danse_score` | meilleur score parlant |
+| `danse_badge` | libellé du niveau (`Vert N°1`) |
+
+Le connecteur lit désormais **deux** nœuds (`tentatives` et `autoevals`) et ne
+résout qu'une fois les deux reçus. Les clés `danse_execution`,
+`danse_interpretation` et `danse_score` restent issues de la grille
+d'observation ; `danse` ne bascule sur `danse_contrat` que si aucune observation
+n'existe.
 
 Un critère de grille dont le nom contient « danse » (et « exécution »,
 « interprétation » ou « contrat ») est rempli automatiquement. Un générateur de
@@ -309,11 +441,72 @@ données de test est disponible dans l'interface Grilles.
 ```powershell
 # Syntaxe de tous les fichiers du module (ESM)
 Get-ChildItem src\js\modules\danse\*.js | ForEach-Object { node --check $_.FullName }
+
+# Aucun « N° » de carte ne doit subsister : seul le suffixe de contrat en garde un
+Select-String -Path src\js\modules\danse\*.js -Pattern 'N°'
 ```
+
+Contrôles effectués lors de la refonte « auto-évaluation » (trois harnais Node
+jetables, supprimés après validation : `danse-config.js` + `danse-core.js`,
+`danse-exports.js` avec des stubs des services et de Firebase, et l'écran kiosk
+🪞 **Je m'évalue** avec les fonctions extraites de `danse-kiosk.js` et un DOM
+factice) :
+
+- `libelleContrat()` → `Jaune N°2`, `Noir N°3` ; `infoContrat()` donne le rang, le
+  numéro dans la couleur, la couleur et le suffixe, et renvoie `null` pour un
+  contrat absent de la liste (aucune pastille classée -1) ;
+- `autoevalsDuCode()` : tri du plus récent au plus ancien, code inconnu ou vide →
+  `[]` ; `derniereAutoeval()`, `autoevalDeSeance()`, `autoevalPrecedente()`
+  (séance 3 → séance 2, séance 2 → séance 1, séance 1 → `null`) ;
+- `niveauOfficiel()` : `Vert N°2` avec sa couleur et son niveau de groupe, `null`
+  sans auto-évaluation ou si le contrat stocké n'existe plus ; `contratAtteint()`
+  (repli au score) inchangé ;
+- `normaliserConfigDanse()` : une configuration ancienne (sans rôle `autoeval`)
+  reçoit le rôle **ouvert**, un rôle volontairement fermé reste fermé, les
+  contrats modifiés et la séance courante sont conservés ;
+- `ROLES_DANSE` = `danseur`, `autoeval`, `juge`, `observateur` ; la config par
+  défaut donne 15 contrats au rôle danseur et aucun au rôle auto-évaluation ;
+- export **Auto-évaluations** : une ligne par code × séance, tri code puis séance,
+  nom résolu en local, niveau lisible (`Vert N°2`), source (`élève` / `juge`),
+  niveau de groupe, horodatage ISO, code sans élève → nom vide ;
+- export **Contrats atteints** : `niveau_auto` / `niveau_source` /
+  `niveau_groupe` / `niveau_precedent` viennent de l'auto-évaluation,
+  `contrat_atteint` du score, couleur = celle du niveau officiel, élève sans code
+  → colonnes vides ;
+- écran kiosk 🪞 : **15 cartes** (une par contrat), 5 groupes de couleur,
+  descriptif complet, repères `exé x/4 · int y/4`, exigences, marqueurs
+  `✓ moi` / `👥 groupe` ; emplacement `Mon niveau` surligné quand il est actif,
+  `Niveau du groupe` avec son bouton ✖ ; plus aucun `<select>` ; envoi
+  **désactivé** sans niveau personnel et actif dès qu'une carte est posée.
+
+Contrôles effectués lors de la refonte de la **TV** (harnais Node jetable,
+supprimé après validation : `danse-tv.js` avec `danse-config.js`,
+`danse-core.js`, `danse-tirages.js` et `danse-live.js` copiés dans un dossier
+temporaire, un faux `danse-firebase.js` en mémoire et un faux
+`admin-service.js` fournissant élèves et photos) — **29 contrôles** :
+
+- 5 cartes de couleur avec leur palier (`🌱 Jaune — Premiers pas` …), **15
+  barres** `N°1`…`N°3`, 6 avatars (2 photos locales, 4 replis 👤) ;
+- répartition : quatre auto-évaluations (`jaune-1`, `jaune-2`, `vert-2`,
+  `noir-1`), **repli score du juge** (un élève jamais auto-évalué rangé dans
+  `Bleu N°1`), et un élève sans rien dans l'unique barre **Aucun** de la carte
+  « Niveau non déclaré » ;
+- pourcentages sur l'effectif total, barres à l'échelle du plus gros effectif,
+  aucun `undefined` dans le HTML ;
+- contraste : en-tête Jaune dans sa couleur, en-tête Noir éclairci (`#e2e8f0`),
+  barre noire bordée de blanc ;
+- second rideau : score parlant marqué « indicateur secondaire », groupes
+  (`Groupe 1`, `Alice M.`) ; classe vide → message dédié ; le désabonnement
+  renvoyé par `renderDanseTV()` est bien une fonction.
 
 Contrôles effectués lors de l'implémentation des groupes (harnais Node jetable,
 supprimé après validation, avec un faux `danse-firebase.js` en mémoire) :
 
+- `lettreCarte()` : 1 → `A`, 8 → `H`, 26 → `Z`, 27 → `AA`, 28 → `AB`, 30 → `AD`
+  (30 lettres distinctes), refus hors catalogue (`0`, `31`, valeur non numérique) ;
+  `libelleCarte()` renvoie la lettre, `libelleCarteLongue()` → `carte H`, et une
+  carte sur mesure reste `SUR MESURE` / `carte sur mesure` ; plus aucun `N°` de
+  carte dans le module (seuls les contrats gardent un numéro, ex. `Jaune N°2`) ;
 - 5 procédés générés pour n = 3, 4, 5, 6 : nombre d'ordres, couverture des cartes
   1…n, phases non vides, aucun gabarit `{…}` restant ;
 - `rotation()` / `pairesMiroir()` (n pair et impair) ;
@@ -334,11 +527,11 @@ supprimé après validation, avec un faux `danse-firebase.js` en mémoire) :
   prise (autre groupe / autre danseur du même groupe), ancienne carte libérée ;
 - `cartesUtilisees()` ignore les cartes sur mesure (elles ne consomment aucune
   carte du paquet de 30) ;
-- `pairesCodeCarte()` : `code 1115` / `D5` / `N°28` / `SUR MESURE` toujours
+- `pairesCodeCarte()` : `code 1115` / `D5` / `AB` / `SUR MESURE` toujours
   étiquetés, appariement conservé quand une référence est invalide au milieu
   (aucun décalage de carte), nombre de lignes = nombre de codes ; aucun
   « carte 1 » ni « cartes 1 → 3 » nu dans les procédés générés (n = 1…6) ;
-- export Excel : colonnes `Place (D)`, `Carte du danseur` (`N°28` / `SUR MESURE`)
+- export Excel : colonnes `Place (D)`, `Carte du danseur` (`AB` / `SUR MESURE`)
   et `Signature carte` dans **Contrats atteints** (une ligne par élève, avec nom,
   groupe et place) et **Tirages** (une ligne par danseur), plus `Détail des cartes`
   (5 contraintes par carte, y compris les cartes sur mesure) — plus aucun
@@ -362,4 +555,7 @@ Pour rejouer ces contrôles, recréer un dossier temporaire avec un
 `package.json` `{ "type": "module" }`, y copier `danse-config.js`,
 `danse-core.js`, `danse-tirages.js` et un faux `danse-firebase.js` exposant
 `getDanseTiragesSnapshot` / `setDanseTirages` / `listenDanseTirages` en mémoire.
+Pour les exports, copier en plus `danse-exports.js` dans une arborescence
+`src/js/modules/danse/` avec des stubs de `services/{admin,export,archive}-service.js`
+et de `core/firebase-service.js`.
 

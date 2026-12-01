@@ -5,6 +5,7 @@ import { templateTableauBord, templateFicheEleve } from './evaluation-templates.
 import { getElevesTous, setResultat, setStatutEleve, sauvegarderDonnees } from './evaluation-stockage.js';
 import { COULEURS_GROUPES, LIBELLES_GROUPES, FONCTIONS_GROUPE, LIBELLES_TESTS } from './evaluation-utils.js';
 import { renderRadar } from './evaluation-graphiques.js';
+import { getPhotoUrl } from '../../services/admin-service.js';
 
 let currentData = null;
 let currentEleveId = null;
@@ -23,6 +24,29 @@ export function afficherResultats(data) {
     window.evalGenererFactices = genererFactices;
     window.evalReinitialiser = reinitialiser;
     window.evalRetourResultats = afficherResultats.bind(null, data);
+
+    chargerPhotosTableau(data);
+}
+
+// ============================================================
+// PHOTOS DU TABLEAU DE BORD
+// Les avatars « 👤 » sont remplacés par la photo de l'élève dès qu'elle
+// est récupérée depuis IndexedDB. En cas d'absence, l'emoji est conservé.
+// ============================================================
+
+async function chargerPhotosTableau(data) {
+    if (!data || !data.eleves) return;
+    const ids = Object.keys(data.eleves);
+    await Promise.all(ids.map(async id => {
+        try {
+            const url = await getPhotoUrl(id);
+            if (!url) return;
+            // Le tableau a pu être re-rendu entre-temps : on relit les placeholders.
+            document.querySelectorAll(`[data-photo="${id}"]`).forEach(el => {
+                el.innerHTML = `<img src="${url}" class="w-full h-full object-cover" alt="">`;
+            });
+        } catch (err) { /* photo absente : emoji conservé */ }
+    }));
 }
 
 function retourMenu() {
@@ -100,7 +124,6 @@ async function chargerPhoto(eleveId) {
     const container = document.getElementById('eval-photo-container');
     if (!container) return;
     try {
-        const { getPhotoUrl } = await import('../../services/admin-service.js');
         const url = await getPhotoUrl(eleveId);
         if (url) {
             container.innerHTML = `<img src="${url}" class="w-32 h-32 rounded-full object-cover">`;

@@ -31,6 +31,7 @@ import {
     resoudreCarte,
     normaliserRefCarte,
     numeroCarte,
+    libelleCarte,
     libelleCode,
     textePhrase
 } from './danse-core.js';
@@ -390,12 +391,12 @@ export function affecterCarteGroupe(tirages, groupeId, index, ref) {
         const autreGroupe = Object.entries(normalises.groupes)
             .find(([id, g]) => id !== groupeId && g.cartes.some(r => numeroCarte(r) === numero));
         if (autreGroupe) {
-            return { tirages: normalises, erreur: `La carte N°${numero} est déjà prise par ${autreGroupe[1].label}.` };
+            return { tirages: normalises, erreur: `La carte ${libelleCarte(numero)} est déjà prise par ${autreGroupe[1].label}.` };
         }
 
         const autrePlace = groupe.cartes.findIndex((r, i) => i !== place && numeroCarte(r) === numero);
         if (autrePlace >= 0) {
-            return { tirages: normalises, erreur: `La carte N°${numero} est déjà sur ${libelleCode(groupe.codes[autrePlace])}.` };
+            return { tirages: normalises, erreur: `La carte ${libelleCarte(numero)} est déjà sur ${libelleCode(groupe.codes[autrePlace])}.` };
         }
     }
 

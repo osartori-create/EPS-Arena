@@ -208,7 +208,7 @@ export const MEMO_CYCLE = [
     {
         etape: '1. Individuel',
         seances: 'Séances 1–2',
-        impose: 'Ta carte N°1 à 30 (Majuscule avec partie du corps + Verbe physique + Vitesse/Énergie + Trajectoire).',
+        impose: 'Ta carte (lettre A à AD) : Majuscule avec partie du corps + Verbe physique + Vitesse/Énergie + Trajectoire.',
         choisi: "Le chemin moteur pour passer du sol au début et ta posture d'arrêt (Point final 4 secondes)."
     },
     {
@@ -235,7 +235,9 @@ export const CRITERES_VALIDATION = [
 // ============================================================
 // GRILLE D'OBSERVATION (FICHE DE RÔLE ÉLÈVE OBSERVATEUR)
 // ============================================================
-// Chaque indicateur propose 3 cases (valeur 0, 1, 2) identiques en P1 et P2.
+// Chaque indicateur propose 3 cases (valeur 0, 1, 2). Le juge observe UN SEUL
+// passage : sa grille alimente le score parlant (indicatif) et le conseil, pas
+// la progression (qui vient de l'auto-évaluation).
 export const GRILLE_OBSERVATEUR = [
     {
         id: 'contacts',
@@ -315,7 +317,7 @@ export const PROFILS = [
 ];
 
 // ============================================================
-// CONSEILS D'AMÉLIORATION (1 SEULE PRIORITÉ AVANT LE PASSAGE 2)
+// CONSEILS D'AMÉLIORATION (1 SEULE PRIORITÉ POUR LA SÉANCE SUIVANTE)
 // ============================================================
 export const CONSEILS = [
     {
@@ -420,8 +422,12 @@ export const EXIGENCES_DEDUITES = {
 // ============================================================
 // CONFIGURATION PAR DÉFAUT (« À par défaut » + verrou prof)
 // ============================================================
+// L'auto-évaluation est le cœur de l'évaluation : l'élève déclare SON niveau,
+// le juge ne fait que confirmer ou ajuster. Le rôle est donc proposé au kiosk
+// à côté du danseur.
 export const ROLES_DANSE = [
     { id: 'danseur', label: 'Danseur', emoji: EMOJI_DANSEUR },
+    { id: 'autoeval', label: "Je m'évalue", emoji: '🪞' },
     { id: 'juge', label: 'Juge', emoji: '⚖️' },
     { id: 'observateur', label: 'Observateur', emoji: '👁️' }
 ];
@@ -455,4 +461,37 @@ export function construireConfigDanseDefaut() {
 
 // Tailles de groupe proposées dans les interfaces (prof + kiosk).
 export const TAILLES_GROUPE = [3, 4, 5, 6];
+
+/**
+ * Configuration exploitable par le kiosk, le prof, le Live et la TV.
+ *
+ * Une configuration déjà transmise aux iPads peut dater d'avant l'ajout d'un
+ * rôle (l'auto-évaluation, par exemple) : on complète alors les rôles connus
+ * avec la valeur par défaut du modèle, sans jamais écraser un réglage existant
+ * (un rôle volontairement désactivé le reste).
+ * @param {Object|null} data - valeur brute lue dans Firebase
+ * @returns {Object} configuration complète
+ */
+export function normaliserConfigDanse(data) {
+    const base = construireConfigDanseDefaut();
+    if (!data || typeof data !== 'object') return base;
+
+    const rolesBruts = Array.isArray(data.roles) ? data.roles.filter(r => r && r.id) : [];
+    if (!rolesBruts.length) return base;
+
+    const roles = ROLES_DANSE.map(modele => {
+        const stocke = rolesBruts.find(r => r.id === modele.id);
+        if (!stocke) {
+            const defaut = base.roles.find(r => r.id === modele.id) || { ...modele, actif: true, contrats: [] };
+            return { ...defaut };
+        }
+        return { ...modele, ...stocke };
+    });
+    // Rôles personnalisés (ajoutés à la main) : conservés tels quels.
+    rolesBruts.forEach(r => {
+        if (!roles.some(x => x.id === r.id)) roles.push(r);
+    });
+
+    return { ...base, ...data, roles };
+}
 
