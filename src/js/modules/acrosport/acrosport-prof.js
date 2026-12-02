@@ -3,10 +3,16 @@
 // - Onglet Validation : valider un palier par groupe (ultra-rapide ou détail).
 //                        En mode détail, on attribue « qui fait quoi » FIGURE PAR FIGURE
 //                        et on consulte le schéma « fil de fer » tracé au kiosk.
-// - Onglet Config     : nombre de figures + descriptif qualitatif des paliers
-//                        (aucun barème chiffré, plus de tenue chronométrée).
-// La composition des groupes se fait par glisser-déposer (acrosport-interface.js),
-// comme en Escalade, SANS rôle au niveau du groupe.
+// - Onglet Groupes    : groupes composés PAR LES ÉLÈVES au kiosk (temps réel,
+//                        cartes élèves photo/nom/code). Le professeur peut y
+//                        corriger un groupe, en créer un ou le dissoudre.
+// - Onglet Config     : taille du groupe composé au kiosk + nombre de figures
+//                        (enregistrement AUTOMATIQUE, aucun bouton à oublier)
+//                        + descriptif qualitatif des paliers (aucun barème
+//                        chiffré, plus de tenue chronométrée).
+// Les groupes composés par les élèves sont la SEULE source de composition : il
+// n'y a ni interrupteur « composition élève » à enregistrer, ni glisser-déposer
+// professeur à tenir à jour.
 // RGPD : les noms/photos restent en local ; Firebase ne reçoit que des codes
 // anonymes et des identifiants de groupes.
 
@@ -16,6 +22,7 @@ import {
     getAcrosportConfigSnapshot,
     setAcrosportConfig,
     listenAcrosportPerformances,
+    listenAcrosportGroupesComposes,
     addAcrosportPerformance
 } from './acrosport-firebase.js';
 import {
@@ -39,24 +46,45 @@ import {
     evaluationFigureVide,
     CHAMP_ROLE
 } from './acrosport-core.js';
-import {
-    initAcrosportInterface,
-    loadAcrosportAssignments,
-    lireGroupesAcrosport
-} from './acrosport-interface.js';
 import { dessinerCroquis } from './acrosport-croquis.js';
-import { getExistingEleves } from '../../services/admin-service.js';
+import { getExistingEleves, getPhotoUrl } from '../../services/admin-service.js';
+import {
+    bornesGroupeCompose,
+    groupesComposesListe,
+    groupesComposesAffichage,
+    COULEURS_GROUPE,
+    codesEnGroupeCompose,
+    prochainIdGroupeCompose,
+    ajouterCodeGroupeCompose,
+    retirerCodeGroupeCompose,
+    normaliserGroupesComposes,
+    enregistrerGroupeComposeClasse,
+    dissoudreGroupeCompose,
+    viderGroupesComposesClasse
+} from './acrosport-groupes.js';
 import { registerModule } from '../registry.js';
 
 let currentClasse = '';
 let config = null;
 let performances = {};
-let groupes = [];
 let onglet = 'validation';
 let configListener = null;
 let perfListener = null;
 let detail = null; // { groupeId, palierId, enchainement }
 let croquisAgrandi = false; // mode détail : schéma fil de fer agrandi
+
+// Enregistrement AUTOMATIQUE de l'onglet Config : les clics +/- sont regroupés
+// (le professeur n'a plus de bouton « 💾 Enregistrer » à penser à cliquer, ce
+// qui était la cause d'une configuration silencieusement non enregistrée).
+const DELAI_SAUVEGARDE_CONFIG = 400; // ms
+let sauvegardeConfigTimer = null;
+
+// Groupes composés par les élèves au kiosk (nœud /acrosport/groupees).
+let groupesComposes = {};
+let composesListener = null;
+
+// Cache des photos : une seule lecture IndexedDB par élève et par session.
+const photosCache = new Map();
 
 // ============================================================
 // HELPERS
@@ -78,8 +106,82 @@ function texteLisible(couleur) {
     return (0.299 * r + 0.587 * g + 0.114 * b) < 140 ? '#ffffff' : '#0f172a';
 }
 
-function rafraichirGroupes() {
-    groupes = currentClasse ? lireGroupesAcrosport(currentClasse) : [];
+// ============================================================
+// GROUPES AFFICHÉS (composition élève au kiosk)
+// ============================================================
+// Les groupes composés au kiosk ne contiennent que des CODES : le nom et la
+// photo de chaque élève sont résolus ICI, en local (jamais dans Firebase).
+function elevesParCode() {
+    const map = {};
+    (getExistingEleves(currentClasse) || []).forEach(e => {
+        const code = e && e.codeAutoEval;
+        if (code === undefined || code === null || String(code).trim() === '') return;
+        map[String(code).trim()] = e;
+    });
+    return map;
+}
+
+function groupesAffiches() {
+    const parCode = elevesParCode();
+    return groupesComposesAffichage(groupesComposes).map(g => ({
+        ...g,
+        membres: (g.membres || []).map(m => {
+            const eleve = parCode[String(m.code)] || null;
+            return {
+                ...m,
+                eleveId: eleve ? eleve.id : null,
+                nom: eleve
+                    ? `${eleve.prenom || ''} ${eleve.nom || ''}`.trim()
+                    : `Code ${m.code}`
+            };
+        })
+    }));
+}
+
+function depuis(ts) {
+    const t = Number(ts) || 0;
+    if (!t) return '—';
+    const minutes = Math.max(0, Math.floor((Date.now() - t) / 60000));
+    if (minutes < 1) return "à l'instant";
+    if (minutes < 60) return `il y a ${minutes} min`;
+    const heures = Math.floor(minutes / 60);
+    if (heures < 24) return `il y a ${heures} h`;
+    return `il y a ${Math.floor(heures / 24)} j`;
+}
+
+// Carte élève (photo + prénom/nom + code), rendue sans lecture asynchrone :
+// la photo est remplie après coup par chargerPhotosCartes().
+function htmlCarteEleve(membre) {
+    const nom = membre.nom || `Code ${membre.code ?? '?'}`;
+    const photo = membre.eleveId
+        ? `<div data-photo="${echapper(membre.eleveId)}" class="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center text-base overflow-hidden shrink-0">👤</div>`
+        : `<div class="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center text-base shrink-0">👤</div>`;
+    return `<span class="inline-flex items-center gap-1.5 pl-0.5 pr-2 py-0.5 rounded-full bg-slate-950 border border-slate-700">
+        ${photo}
+        <span class="flex flex-col leading-tight min-w-0">
+            <span class="text-[11px] font-black text-white truncate max-w-[8rem]">${echapper(nom)}</span>
+            <span class="text-[10px] font-bold text-amber-400">#${echapper(membre.code ?? '—')}</span>
+        </span>
+    </span>`;
+}
+
+// Remplit les photos des cartes élèves APRÈS injection du HTML (une lecture
+// IndexedDB par élève, mise en cache pour la session).
+async function chargerPhotosCartes() {
+    const cibles = document.querySelectorAll('#acrosport-prof-container [data-photo]');
+    for (const el of cibles) {
+        if (el.querySelector('img')) continue;
+        const id = el.getAttribute('data-photo');
+        if (!id) continue;
+        try {
+            let url = photosCache.get(id);
+            if (url === undefined) {
+                url = (await getPhotoUrl(id)) || '';
+                photosCache.set(id, url);
+            }
+            if (url) el.innerHTML = `<img src="${url}" class="w-full h-full object-cover">`;
+        } catch (err) { /* photo absente : le pictogramme reste */ }
+    }
 }
 
 function performancesDuGroupe(groupeId) {
@@ -214,7 +316,6 @@ function badgeRotation(rotation) {
 export function initAcrosportProf(classe) {
     if (!classe) return;
     currentClasse = classe;
-    rafraichirGroupes();
 
     let container = document.getElementById('acrosport-prof-container');
     if (!container) {
@@ -229,12 +330,9 @@ export function initAcrosportProf(classe) {
         parent.appendChild(container);
     }
 
-    // Composition des groupes par glisser-déposer (bloc au-dessus des onglets).
-    initAcrosportInterface();
-    loadAcrosportAssignments();
-
     if (configListener) configListener();
     if (perfListener) perfListener();
+    if (composesListener) composesListener();
 
     configListener = listenAcrosportConfig(classe, (data) => {
         config = migrerConfig(data);
@@ -246,20 +344,23 @@ export function initAcrosportProf(classe) {
         afficherInterface();
     });
 
+    // Groupes composés en direct par les élèves : ils apparaissent dans l'onglet
+    // Groupes et dans la validation, sans passer par « Transmettre ».
+    composesListener = listenAcrosportGroupesComposes(classe, (data) => {
+        groupesComposes = normaliserGroupesComposes(data);
+        afficherInterface();
+    });
+
     afficherInterface();
 }
 
 export function cleanupAcrosportProf() {
     if (configListener) { configListener(); configListener = null; }
     if (perfListener) { perfListener(); perfListener = null; }
+    if (composesListener) { composesListener(); composesListener = null; }
+    if (sauvegardeConfigTimer) { clearTimeout(sauvegardeConfigTimer); sauvegardeConfigTimer = null; }
     detail = null;
 }
-
-// Appelé par acrosport-interface.js après chaque modification des groupes.
-window.acrosportOnGroupesChange = function () {
-    rafraichirGroupes();
-    if (config) afficherInterface();
-};
 
 function migrerConfig(data) {
     return migrerConfigAcrosport(data);
@@ -279,15 +380,18 @@ function afficherInterface() {
     const container = document.getElementById('acrosport-prof-container');
     if (!container) return;
 
+    const nbComposes = groupesComposesListe(groupesComposes).length;
+
     container.innerHTML = `
         <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
             <div class="flex flex-wrap items-center gap-2 mb-3">
                 <h3 class="font-black text-blue-400 uppercase text-sm">🤸 Acrosport</h3>
-                <span class="text-xs text-slate-500">${groupes.length} groupe(s)</span>
+                ${nbComposes ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-900 text-emerald-300 border border-emerald-700">👥 ${nbComposes} composé(s) au kiosk</span>` : ''}
                 <button onclick="window.acrosportTransmettre()" class="ml-auto bg-emerald-600 px-3 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-emerald-400 active:scale-95">📡 Transmettre</button>
             </div>
             <div class="flex flex-wrap gap-2 font-black text-xs uppercase">
                 ${ongletBtn('validation', '🏅 Validation')}
+                ${ongletBtn('groupes', '👥 Groupes')}
                 ${ongletBtn('config', '⚙️ Config')}
             </div>
         </div>
@@ -298,7 +402,9 @@ function afficherInterface() {
     if (!zone) return;
     if (detail) { zone.innerHTML = renderDetail(); dessinerCroquisProf(); }
     else if (onglet === 'config') zone.innerHTML = renderConfig();
+    else if (onglet === 'groupes') zone.innerHTML = renderGroupes();
     else zone.innerHTML = renderValidation();
+    chargerPhotosCartes();
 }
 
 window.acrosportOnglet = function (id) {
@@ -316,7 +422,7 @@ function afficherToast(message) {
 }
 
 function nomGroupe(groupeId) {
-    return (groupes.find(g => g.id === groupeId) || {}).nom || 'Groupe';
+    return (groupesAffiches().find(g => g.id === groupeId) || {}).nom || 'Groupe';
 }
 
 function labelPalier(palierId) {
@@ -329,13 +435,15 @@ function labelPalier(palierId) {
 // ONGLET VALIDATION
 // ============================================================
 function renderValidation() {
-    if (!groupes.length) {
+    const liste = groupesAffiches();
+    if (!liste.length) {
         return `<div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 text-center">
-            <p class="text-slate-400 text-sm">Aucun groupe composé. Glisse des élèves dans les colonnes <b>A</b>, <b>B</b>, <b>C</b>… ci-dessus pour former les groupes.</p>
-            <p class="text-slate-500 text-xs mt-2">Le bouton « 🔄 Générer Acrosport » place tous les élèves dans la réserve.</p>
+            <p class="text-slate-400 text-sm">Aucun groupe pour l'instant.</p>
+            <p class="text-slate-500 text-xs mt-2">Les élèves composent leur groupe directement au kiosk : les groupes apparaissent ici en direct.</p>
+            <p class="text-slate-500 text-xs mt-1">Tu peux aussi en créer un à la main dans l'onglet « 👥 Groupes ».</p>
         </div>`;
     }
-    return `<div class="space-y-3">${groupes.map(renderCarteGroupe).join('')}</div>`;
+    return `<div class="space-y-3">${liste.map(renderCarteGroupe).join('')}</div>`;
 }
 
 function renderCarteGroupe(groupe) {
@@ -358,14 +466,18 @@ function renderCarteGroupe(groupe) {
             !!actuel && actuel.id === p.id, { large: true })
     ).join('');
 
-    const membresHtml = membres.map(m =>
-        `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-900 text-slate-300 border border-slate-700">👤 ${echapper(m.nom || m.code || '?')}</span>`
-    ).join(' ');
+    const membresHtml = membres.map(htmlCarteEleve).join(' ');
+
+    // Origine du groupe : composé en autonomie au kiosk, ou glisser-déposer prof.
+    const badgeSource = groupe.source === 'eleves'
+        ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-900 text-emerald-300 border border-emerald-700">👥 Composé au kiosk</span>'
+        : '';
 
     return `<div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
         <div class="flex flex-wrap items-center gap-2 mb-2">
             <span class="inline-block w-3 h-3 rounded-full" style="background:${groupe.couleur}"></span>
             <span class="font-black text-white text-sm">${echapper(groupe.nom)}</span>
+            ${badgeSource}
             ${badgePalier(actuel)}
             ${badgeRotation(rotation)}
             <span class="text-[11px] text-slate-400">${suivant ? `Objectif : ${echapper(suivant.label)}` : 'Palier maximal atteint'}</span>
@@ -516,7 +628,7 @@ function renderFigureCard(groupe, figure, index) {
 
 
 function renderDetail() {
-    const groupe = groupes.find(g => g.id === detail.groupeId);
+    const groupe = groupesAffiches().find(g => g.id === detail.groupeId);
     if (!groupe) {
         detail = null;
         return renderValidation();
@@ -745,7 +857,7 @@ window.acrosportDetailFigureEval = function (index, critere, niveau) {
 
 window.acrosportDetailFigureRole = function (index, membreIndex, role) {
     if (!detail) return;
-    const groupe = groupes.find(g => g.id === detail.groupeId);
+    const groupe = groupesAffiches().find(g => g.id === detail.groupeId);
     const membre = (groupe && groupe.membres) ? groupe.membres[membreIndex] : null;
     const fig = (detail.enchainement.figures || [])[index];
     const champCible = CHAMP_ROLE[role];
@@ -794,13 +906,209 @@ window.acrosportDetailValider = async function () {
 
 
 // ============================================================
-// ONGLET CONFIG (paliers + nombre de figures)
+// ONGLET GROUPES (composition élève au kiosk)
+// ============================================================
+// Les élèves composent leur groupe au kiosk : ces groupes arrivent ici en
+// direct (nœud /acrosport/groupees) et sont affichés en CARTES ÉLÈVES
+// (photo + prénom/nom + code), résolues en local.
+// Le professeur garde la main : il peut créer un groupe à la main (tablette
+// indisponible, élève absent), ajouter/retirer un élève, dissoudre.
+function renderGroupes() {
+    const { min, max } = bornesGroupeCompose(config || {});
+    const affiches = groupesAffiches();
+    const parIdAff = {};
+    affiches.forEach(g => { parIdAff[g.id] = g; });
+    const composes = groupesComposesListe(groupesComposes);
+
+    const cartesComposees = composes.map(g => {
+        const affiche = parIdAff[g.id] || { membres: [] };
+        const membres = (affiche.membres || []).map(m => `
+            <span class="inline-flex items-center gap-1">
+                ${htmlCarteEleve(m)}
+                <button onclick="window.acrosportProfRetirerMembreCompose('${g.id}','${echapper(m.code)}')"
+                        title="Retirer cet élève du groupe"
+                        class="text-[11px] font-black text-slate-400 hover:text-red-400 px-0.5 active:scale-95">✖</button>
+            </span>`).join(' ');
+
+        return `<div class="bg-slate-900 border border-slate-700 rounded-xl p-2 space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="inline-block w-3 h-3 rounded-full shrink-0" style="background:${g.couleur}"></span>
+                <span class="font-black text-white text-xs">${echapper(g.label)}</span>
+                <span class="text-[10px] font-bold text-slate-400">${g.codes.length} élève(s)</span>
+                <span class="text-[10px] text-slate-500">${echapper(depuis(g.cree))}</span>
+                <button onclick="window.acrosportProfDissoudreGroupe('${g.id}')"
+                        class="ml-auto bg-red-950 px-2 py-1 rounded-lg text-[10px] font-black text-red-300 border border-red-800 active:scale-95">🗑️ Dissoudre</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-1">${membres || '<span class="text-[10px] text-slate-500">Aucun membre.</span>'}</div>
+            <div class="flex gap-1">
+                <input id="acrosport-compose-code-${g.id}" placeholder="Code" maxlength="4" inputmode="numeric"
+                       onkeydown="if(event.key==='Enter'){window.acrosportProfAjouterMembreCompose('${g.id}');}"
+                       class="w-16 bg-slate-950 border border-slate-600 rounded-lg px-1 py-1 text-[11px] font-black text-white text-center">
+                <button onclick="window.acrosportProfAjouterMembreCompose('${g.id}')"
+                        class="bg-blue-600 px-2 py-1 rounded-lg text-[10px] font-black text-white active:scale-95">＋ Élève</button>
+            </div>
+        </div>`;
+    }).join('');
+
+    return `<div class="space-y-3">
+        <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-2">
+            <div class="flex flex-wrap items-center gap-2">
+                <h4 class="font-black text-blue-400 uppercase text-xs">👥 Groupes composés au kiosk</h4>
+                <span class="text-[11px] font-bold text-slate-400">${composes.length} groupe(s) · ${min}–${max} élèves</span>
+                ${composes.length ? `<button onclick="window.acrosportProfViderGroupesComposes()"
+                    class="ml-auto bg-red-800 px-2 py-1 rounded-lg text-[10px] font-black text-white active:scale-95">🧹 Tout effacer</button>` : ''}
+            </div>
+            <p class="text-[11px] text-slate-500">Les élèves composent librement au kiosk avec leurs codes. Les groupes apparaissent ici en direct ; tu peux corriger un groupe ou le dissoudre.</p>
+            ${cartesComposees || '<p class="text-[11px] text-slate-600">Aucun groupe composé pour l’instant.</p>'}
+            <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-700">
+                <input id="acrosport-nouveau-code" placeholder="Code du 1er élève" maxlength="4" inputmode="numeric"
+                       onkeydown="if(event.key==='Enter'){window.acrosportProfNouveauGroupe();}"
+                       class="w-32 bg-slate-950 border border-slate-600 rounded-lg px-2 py-1 text-[11px] font-black text-white text-center">
+                <button onclick="window.acrosportProfNouveauGroupe()"
+                        class="bg-emerald-600 px-2 py-1 rounded-lg text-[10px] font-black text-white active:scale-95">➕ Nouveau groupe</button>
+                <span class="text-[10px] text-slate-500">Solution de repli : tablette indisponible ou élève absent.</span>
+            </div>
+        </div>
+    </div>`;
+}
+
+// --- Actions sur les groupes composés au kiosk (filet de sécurité prof) ---
+
+window.acrosportProfDissoudreGroupe = async function (id) {
+    if (!currentClasse) return;
+    if (!confirm('Dissoudre ce groupe ? Les élèves pourront en composer un autre.')) return;
+    try {
+        await dissoudreGroupeCompose(currentClasse, id);
+        afficherToast('🗑️ Groupe dissous');
+    } catch (err) {
+        console.error('[Acrosport] Dissolution impossible :', err);
+        alert('❌ Suppression impossible : vérifie la connexion.');
+    }
+};
+
+window.acrosportProfRetirerMembreCompose = async function (id, code) {
+    if (!currentClasse) return;
+    const propre = retirerCodeGroupeCompose(groupesComposes, id, code);
+    const groupe = propre.groupes[id];
+    try {
+        // Groupe vidé -> on le supprime ; sinon on réécrit CE groupe seul.
+        if (!groupe) await dissoudreGroupeCompose(currentClasse, id);
+        else await enregistrerGroupeComposeClasse(currentClasse, id, groupe);
+        groupesComposes = propre;
+        afficherInterface();
+    } catch (err) {
+        console.error('[Acrosport] Retrait impossible :', err);
+        alert('❌ Modification impossible : vérifie la connexion.');
+    }
+};
+
+window.acrosportProfAjouterMembreCompose = async function (id) {
+    if (!currentClasse) return;
+    const input = document.getElementById(`acrosport-compose-code-${id}`);
+    const code = (input && input.value ? input.value : '').trim();
+    if (!code) return;
+
+    const { min, max } = bornesGroupeCompose(config || {});
+    const resultat = ajouterCodeGroupeCompose(groupesComposes, id, code, { groupeMin: min, groupeMax: max });
+    if (resultat.erreur) {
+        alert(`⚠️ ${resultat.erreur}`);
+        return;
+    }
+    try {
+        await enregistrerGroupeComposeClasse(currentClasse, id, resultat.groupe);
+        groupesComposes = resultat.data;
+        afficherInterface();
+    } catch (err) {
+        console.error('[Acrosport] Ajout impossible :', err);
+        alert('❌ Modification impossible : vérifie la connexion.');
+    }
+};
+
+// Crée un groupe à la main (repli professeur) : le premier code est saisi ici,
+// les suivants s'ajoutent avec le bouton « ＋ Élève » du groupe. Le groupe est
+// enregistré dans le MÊME nœud que ceux composés au kiosk (source « prof »),
+// pour que les élèves le retrouvent en entrant leur code.
+window.acrosportProfNouveauGroupe = async function () {
+    if (!currentClasse) return;
+    const input = document.getElementById('acrosport-nouveau-code');
+    const code = (input && input.value ? input.value : '').trim();
+    if (!code) return;
+
+    if (codesEnGroupeCompose(groupesComposes).includes(code)) {
+        alert('⚠️ Ce code est déjà dans un groupe.');
+        return;
+    }
+
+    const liste = groupesComposesListe(groupesComposes);
+    const prises = new Set(liste.map(g => g.couleur));
+    const couleur = COULEURS_GROUPE.find(c => !prises.has(c)) || COULEURS_GROUPE[0];
+    const id = prochainIdGroupeCompose(groupesComposes);
+    const maintenant = Date.now();
+    const groupe = {
+        label: `Groupe ${id.replace(/^compo-/, '')}`,
+        couleur,
+        codes: [code],
+        cree: maintenant,
+        maj: maintenant,
+        source: 'prof'
+    };
+
+    try {
+        await enregistrerGroupeComposeClasse(currentClasse, id, groupe);
+        if (input) input.value = '';
+        afficherToast('➕ Groupe créé');
+    } catch (err) {
+        console.error('[Acrosport] Création de groupe impossible :', err);
+        alert('❌ Création impossible : vérifie la connexion.');
+    }
+};
+
+window.acrosportProfViderGroupesComposes = async function () {
+    if (!currentClasse) return;
+    if (!confirm('Effacer TOUS les groupes composés au kiosk ? Les élèves recomposeront leurs groupes.')) return;
+    try {
+        await viderGroupesComposesClasse(currentClasse);
+        groupesComposes = normaliserGroupesComposes({});
+        afficherToast('🧹 Groupes composés effacés');
+    } catch (err) {
+        console.error('[Acrosport] Effacement impossible :', err);
+        alert('❌ Suppression impossible : vérifie la connexion.');
+    }
+};
+
+// ============================================================
+// ONGLET CONFIG (taille du groupe + nombre de figures + paliers)
 // ============================================================
 function renderConfig() {
     const paliers = (config.paliers || []).map(renderCartePalier).join('');
     const nb = config.nbFigures || 5;
+    const { min, max } = bornesGroupeCompose(config);
 
     return `<div class="space-y-3">
+        <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-2">
+            <div class="flex flex-wrap items-center gap-2">
+                <h4 class="font-black text-blue-400 uppercase text-xs">Composition des groupes</h4>
+                <span class="ml-auto text-[10px] font-bold text-emerald-400">💾 enregistré automatiquement</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+                <span class="text-[11px] font-bold text-slate-400 uppercase">Taille du groupe</span>
+                <div class="flex items-center gap-1">
+                    <button onclick="window.acrosportConfigBornes(-1,0)" class="w-7 h-7 rounded-lg bg-slate-700 font-black text-white active:scale-95">−</button>
+                    <span class="w-6 text-center font-black text-white">${min}</span>
+                    <button onclick="window.acrosportConfigBornes(1,0)" class="w-7 h-7 rounded-lg bg-slate-700 font-black text-white active:scale-95">+</button>
+                </div>
+                <span class="text-[11px] text-slate-500">à</span>
+                <div class="flex items-center gap-1">
+                    <button onclick="window.acrosportConfigBornes(-1,1)" class="w-7 h-7 rounded-lg bg-slate-700 font-black text-white active:scale-95">−</button>
+                    <span class="w-6 text-center font-black text-white">${max}</span>
+                    <button onclick="window.acrosportConfigBornes(1,1)" class="w-7 h-7 rounded-lg bg-slate-700 font-black text-white active:scale-95">+</button>
+                </div>
+            </div>
+            <p class="text-[11px] text-slate-500">
+                Les élèves composent TOUJOURS leur groupe au kiosk (codes de leurs camarades). Le glisser-déposer reste le filet de sécurité :
+                un élève déjà placé dans un groupe y entre directement, les autres composent le leur.
+            </p>
+        </div>
         <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
             <div class="flex flex-wrap items-center gap-2">
                 <h4 class="font-black text-blue-400 uppercase text-xs">Nombre de figures par enchaînement</h4>
@@ -809,7 +1117,7 @@ function renderConfig() {
                     <span class="w-8 text-center font-black text-white">${nb}</span>
                     <button onclick="window.acrosportConfigNbFigures(1)" class="w-8 h-8 rounded-lg bg-slate-700 font-black text-white">+</button>
                 </div>
-                <button onclick="window.acrosportConfigSauver()" class="bg-emerald-600 px-3 py-2 rounded-xl text-xs font-black text-white border-2 border-emerald-400">💾 Enregistrer</button>
+                <span class="text-[10px] font-bold text-emerald-400">💾 enregistré automatiquement</span>
             </div>
             <p class="text-[11px] text-slate-500 mt-1">Nombre de figures proposé par défaut au kiosk. Les élèves peuvent en ajouter ou en retirer.</p>
         </div>
@@ -833,27 +1141,49 @@ function renderCartePalier(palier) {
     </div>`;
 }
 
+// Bornes de taille du groupe composé : quelle = 0 (min) ou 1 (max).
+window.acrosportConfigBornes = function (delta, quelle) {
+    if (!config) return;
+    const { min, max } = bornesGroupeCompose(config);
+    if (quelle === 0) config.groupeMin = Math.max(2, Math.min(max, min + delta));
+    else config.groupeMax = Math.max(min, Math.min(8, max + delta));
+    afficherInterface();
+    planifierSauvegardeConfig();
+};
+
 window.acrosportConfigNbFigures = function (delta) {
     if (!config) return;
     const v = (Number(config.nbFigures) || 5) + delta;
     config.nbFigures = Math.max(1, Math.min(8, v));
     afficherInterface();
+    planifierSauvegardeConfig();
 };
 
-window.acrosportConfigSauver = async function () {
+// Enregistre la configuration courante + les codes de la classe.
+// `groupes` reste VIDE : la composition vit dans /acrosport/groupees (kiosk),
+// jamais dupliquée dans la config.
+async function sauvegarderConfig() {
     if (!currentClasse || !config) return;
     try {
-        rafraichirGroupes();
-        const anonymes = groupesAnonymes();
-        const aEnvoyer = { ...config, groupes: anonymes, codes: codesValidesClasse() };
+        const aEnvoyer = { ...config, groupes: [], codes: codesValidesClasse() };
         await setAcrosportConfig(currentClasse, aEnvoyer);
-        config.groupes = anonymes;
+        config.groupes = [];
         afficherToast('💾 Configuration enregistrée');
     } catch (err) {
-        console.error(err);
-        alert('❌ Erreur lors de l\'enregistrement.');
+        console.error('[Acrosport] Enregistrement de la configuration impossible :', err);
+        afficherToast('⚠️ Enregistrement impossible');
     }
-};
+}
+
+// Regroupe les clics successifs sur −/+ en UNE seule écriture Firebase : à
+// chaque modification, la config part toute seule après 400 ms d'inactivité.
+function planifierSauvegardeConfig() {
+    if (sauvegardeConfigTimer) clearTimeout(sauvegardeConfigTimer);
+    sauvegardeConfigTimer = setTimeout(() => {
+        sauvegardeConfigTimer = null;
+        sauvegarderConfig();
+    }, DELAI_SAUVEGARDE_CONFIG);
+}
 
 // ============================================================
 // TRANSMISSION (anonymisée) + ENREGISTREMENT MODULE
@@ -865,24 +1195,9 @@ function codesValidesClasse() {
         .map(c => String(c).trim());
 }
 
-// Transforme les groupes locaux (nominatifs) en groupes anonymes (codes seuls).
-// Plus AUCUN rôle ici : les rôles sont attribués figure par figure au kiosk.
-function groupesAnonymes() {
-    return groupes.map(g => ({
-        id: g.id,
-        nom: g.nom,
-        couleur: g.couleur,
-        membres: (g.membres || [])
-            .filter(m => m.code !== null && m.code !== undefined && String(m.code).trim() !== '')
-            .map(m => ({ code: String(m.code).trim() }))
-    }));
-}
-
 window.acrosportTransmettre = async function (classeArg, opts = {}) {
     if (classeArg) currentClasse = classeArg;
     if (!currentClasse) return alert('Sélectionne une classe.');
-
-    rafraichirGroupes();
 
     if (!config) {
         let existant = null;
@@ -890,18 +1205,15 @@ window.acrosportTransmettre = async function (classeArg, opts = {}) {
         config = migrerConfig(existant);
     }
 
-    if (!groupes.length) {
-        return alert('Aucun groupe. Compose les groupes par glisser-déposer avant de transmettre.');
-    }
-
+    // Les groupes ne sont JAMAIS transmis : ils vivent dans /acrosport/groupees
+    // (composés au kiosk). On transmet la config + les codes de la classe.
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
     const baseProf = `${getEtab()}/profs/${profCode}`;
 
-    const anonymes = groupesAnonymes();
     const configAEnvoyer = {
         ...config,
         seance: config.seance || 1,
-        groupes: anonymes,
+        groupes: [],
         codes: codesValidesClasse()
     };
 
@@ -909,11 +1221,9 @@ window.acrosportTransmettre = async function (classeArg, opts = {}) {
         await setAcrosportConfig(currentClasse, configAEnvoyer);
         await set(ref(db, `${baseProf}/${currentClasse}/config`), { activite: 'acrosport' });
         await set(ref(db, `${baseProf}/active_classes/${currentClasse}`), true);
-        config.groupes = anonymes;
+        config.groupes = [];
         if (!opts.silencieux) {
-            const sansCode = anonymes.filter(g => !(g.membres || []).length).length;
-            const note = sansCode ? `\n⚠️ ${sansCode} groupe(s) sans code élève.` : '';
-            alert(`✅ Acrosport transmis aux iPads !${note}`);
+            alert('✅ Acrosport transmis aux iPads !\n👥 Les élèves composeront leur groupe au kiosk (codes des camarades).');
         }
     } catch (err) {
         console.error(err);

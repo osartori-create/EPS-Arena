@@ -2,8 +2,9 @@
 // TV Escalade : photos individuelles des élèves + défilement latéral.
 import { getEtab } from '../../core/firebase-service.js';
 import { db, ref, onValue } from '../../core/firebase-service.js';
-import { getLocalMapping, getCurrentClasse } from '../../core/live-engine.js';
+import { getLocalMapping, getCurrentClasse, getEleveIdFromCode } from '../../core/live-engine.js';
 import { getPhotoUrl } from '../../services/admin-service.js';
+import { codeMontee } from './escalade-cordees.js';
 
 let currentUnsub = null;
 let currentEscaladeMode = 'classic';
@@ -88,8 +89,11 @@ export async function renderEscaladeTV() {
     }
 }
 
-// Résout l'identifiant local d'un élève à partir de sa lettre de groupe et de son rôle.
-function resolveEleveId(classe, lettre, role) {
+// Résout l'identifiant local d'un élève à partir de son code personnel
+// (nouveau format) ou, à défaut, de sa lettre de groupe + rôle (historique).
+function resolveEleveId(classe, code, lettre, role) {
+    const parCode = getEleveIdFromCode(code, classe);
+    if (parCode) return parCode;
     const localMapping = getLocalMapping(classe) || {};
     const cleTableau = `${classe}_${lettre}`;
     if (localMapping[cleTableau] && Array.isArray(localMapping[cleTableau])) {
@@ -115,16 +119,16 @@ async function photoHtml(eleveId, taille = 72, bordure = '#3b82f6') {
 async function renderClassicTV(container, montees, classe) {
     const eleves = JSON.parse(localStorage.getItem(`eps_arena_eleves_${classe}`) || '[]');
 
-    // Agrège le score par élève (code = groupe + rôle).
-    const scores = {}; // { code: { eleveId, score, lettre, role } }
+    // Agrège le score par élève (code personnel ; repli « groupe + rôle » historique).
+    const scores = {}; // { code: { eleveId, score, cordee } }
     Object.values(montees).forEach(m => {
-        const code = `${m.groupe}${m.role}`;
+        const code = codeMontee(m);
+        if (!code) return;
         if (!scores[code]) {
             scores[code] = {
-                eleveId: resolveEleveId(classe, m.groupe, m.role),
+                eleveId: resolveEleveId(classe, code, m.groupe, m.role),
                 score: 0,
-                lettre: m.groupe,
-                role: m.role
+                cordee: m.groupe || ''
             };
         }
         scores[code].score += Number(m.points || m.hauteur || 0);
@@ -144,7 +148,7 @@ async function renderClassicTV(container, montees, classe) {
     const cards = [];
     for (const s of classement) {
         const eleve = eleves.find(e => e.id === s.eleveId);
-        const nom = eleve ? `${eleve.prenom} ${eleve.nom}` : `Code ${s.lettre}${s.role}`;
+        const nom = eleve ? `${eleve.prenom} ${eleve.nom}` : `Code ${s.code}`;
         const pct = Math.round((s.score / maxScore) * 100);
         const medaille = s.code === classement[0].code ? '🥇' : s.code === classement[1].code ? '🥈' : s.code === classement[2].code ? '🥉' : '';
 
@@ -155,7 +159,7 @@ async function renderClassicTV(container, montees, classe) {
                     ${medaille ? `<div style="position:absolute; top:-6px; right:-6px; font-size:28px;">${medaille}</div>` : ''}
                 </div>
                 <div style="color:white; font-weight:800; font-size:14px; margin-top:8px; text-align:center; line-height:1.1;">${nom}</div>
-                <div style="color:#94a3b8; font-size:11px; margin-top:2px; font-weight:700;">${s.lettre} · poste ${s.role}</div>
+                <div style="color:#94a3b8; font-size:11px; margin-top:2px; font-weight:700;">${s.cordee}</div>
                 <div style="width:100%; background:#0f172a; height:10px; border-radius:5px; overflow:hidden; margin-top:8px;">
                     <div style="background:linear-gradient(90deg,#3b82f6,#22c55e); width:${pct}%; height:100%;"></div>
                 </div>

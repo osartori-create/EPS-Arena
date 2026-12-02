@@ -226,7 +226,7 @@ function masquerTousLesModules() {
 
     // Modules gérés uniquement par la classe .hidden (affichage sans style inline).
     [
-        'escalade-module', 'multi-module', 'badminton-module',
+        'escalade-module', 'escalade-cordee-gate', 'multi-module', 'badminton-module',
         'arcathlon-module', 'tournoi-module'
     ].forEach(id => {
         const el = document.getElementById(id);
@@ -247,15 +247,29 @@ function showWaiting() {
 // ============================================================
 // ESCALADE CLASSIQUE — saisie par code personnel (pavé)
 // ============================================================
-// Construit un index { codePersonnel: { groupe, role } } à partir d'une config
-// dont les valeurs sont des tableaux de codes. Renvoie null si la config est
-// au format historique (nombres = effectifs) ou ne contient aucun groupe.
+// Construit un index { codePersonnel: {...} } à partir de la config transmise.
+//  - Format actuel : { activite:'escalade', codes:['1234','5678', …] }.
+//    Les cordées, elles, se composent au kiosk (/escalade/groupees).
+//  - Ancien format : { A:['code1','code2'], … } (groupes letterés + rôles).
+// Renvoie null si la config est au format historique (nombres = effectifs) ou
+// ne contient aucun code.
 function extraireIndexCodesEscalade(cfg) {
     if (!cfg) return null;
     const index = {};
+
+    // Format actuel : liste plate des codes personnels (aucun groupe transmis).
+    if (Array.isArray(cfg.codes)) {
+        cfg.codes.forEach(code => {
+            const c = String(code ?? '').trim();
+            if (c) index[c] = { code: c };
+        });
+        if (Object.keys(index).length) return index;
+    }
+
+    // Ancien format : groupes letterés dont les valeurs sont des tableaux de codes.
     let aDesCodes = false;
     Object.keys(cfg).forEach(cle => {
-        if (cle === 'activite' || cle === 'sousModules') return;
+        if (cle === 'activite' || cle === 'sousModules' || cle === 'codes') return;
         const val = cfg[cle];
         if (!Array.isArray(val)) return;
         val.forEach((code, i) => {
@@ -268,18 +282,20 @@ function extraireIndexCodesEscalade(cfg) {
     return aDesCodes ? index : null;
 }
 
-// Lance le kiosque escalade classique. `codeAutoEval` reste vide en mode legacy.
-function selectionnerEscalade(groupCode, codeAutoEval) {
-    selectedCode = groupCode;
-    selectedCodeAutoEval = codeAutoEval || '';
-    document.getElementById('selected-code').innerText = groupCode;
+// Lance le kiosque escalade classique avec le code PERSONNEL de l'élève.
+// C'est ce code qui identifie l'élève partout ensuite (cordée, montées, exports).
+function selectionnerEscalade(codePersonnel) {
+    selectedCode = codePersonnel;
+    selectedCodeAutoEval = codePersonnel;
+    document.getElementById('selected-code').innerText = codePersonnel;
     loginScreen.classList.add('hidden');
     activityScreen.classList.remove('hidden');
     masquerTousLesModules();
     codeInfo.classList.remove('hidden');
     if (escaladeModule) {
-        escaladeModule.classList.remove('hidden');
-        initEscaladeKiosk(selectedClass, groupCode);
+        // initEscaladeKiosk décide : cordée déjà composée -> formulaire de montée,
+        // sinon -> écran de composition de la cordée (cf. escalade-kiosk.js).
+        initEscaladeKiosk(selectedClass, codePersonnel);
     }
 }
 
@@ -298,12 +314,11 @@ function renderPaveEscalade(index) {
             prefixe: 'esc',
             erreur,
             onValider: (numero) => {
-                const loc = index[numero];
-                if (!loc) {
+                if (!index[numero]) {
                     renderPave(`Code ${numero} inconnu. Vérifie auprès de ton prof.`);
                     return;
                 }
-                selectionnerEscalade(`${loc.groupe}${loc.role}`, numero);
+                selectionnerEscalade(numero);
             }
         });
     };
@@ -315,7 +330,7 @@ function renderGrilleEscalade(cfg) {
     codeList.className = 'grid grid-cols-3 gap-3';
     codeList.innerHTML = '';
     Object.keys(cfg).forEach(cle => {
-        if (cle === 'activite' || cle === 'sousModules') return;
+        if (cle === 'activite' || cle === 'sousModules' || cle === 'codes') return;
         const val = cfg[cle];
         const count = typeof val === 'number' ? val : (Array.isArray(val) ? val.length : 0);
         for (let i = 0; i < count; i++) {
@@ -323,7 +338,7 @@ function renderGrilleEscalade(cfg) {
             const btn = document.createElement('button');
             btn.className = "bg-blue-600 p-4 rounded-xl font-black text-white text-xl active:scale-95 transition-transform";
             btn.innerText = code;
-            btn.onclick = () => selectionnerEscalade(code, '');
+            btn.onclick = () => selectionnerEscalade(code);
             codeList.appendChild(btn);
         }
     });
@@ -345,14 +360,16 @@ function showLoginEscaladeClassique(config) {
     );
     if (aDesEffectifs) return false;
 
-    // 3) Multi-ateliers : la config classique est stockée dans escalade/config.
+    // 3) Config stockée dans le nœud escalade/config (transmission classique).
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
     const cfgRef = ref(db, `${getEtab()}/profs/${profCode}/${selectedClass}/escalade/config`);
     onValue(cfgRef, (snap) => {
         const data = snap.val() || {};
         const index = extraireIndexCodesEscalade(data);
+        // Une config réduite à { activite, codes:[] } ne contient aucun code :
+        // elle ne doit pas faire apparaître une grille vide.
         const aDesGroupes = Object.keys(data).some(
-            cle => cle !== 'activite' && cle !== 'sousModules'
+            cle => cle !== 'activite' && cle !== 'sousModules' && cle !== 'codes'
         );
         if (index) {
             renderPaveEscalade(index);
@@ -360,7 +377,7 @@ function showLoginEscaladeClassique(config) {
             renderGrilleEscalade(data);
         } else {
             codeList.className = 'grid grid-cols-3 gap-3';
-            codeList.innerHTML = '<p class="text-slate-400 text-center py-6">⏳ Aucun groupe transmis pour l\'instant.<br>Demande à ton prof de transmettre la configuration, puis recharge la page.</p>';
+            codeList.innerHTML = '<p class="text-slate-400 text-center py-6">⏳ Aucun code transmis pour l\'instant.<br>Demande à ton prof de transmettre la configuration, puis recharge la page.</p>';
         }
     }, { onlyOnce: true });
     return true;
@@ -1060,7 +1077,7 @@ function selectCode(code) {
     masquerTousLesModules();
 
     if (currentConfig.activite === 'escalade') {
-        escaladeModule.classList.remove('hidden');
+        // initEscaladeKiosk gère lui-même l'affichage (cordée / composition).
         initEscaladeKiosk(selectedClass, selectedCode);
     }
     else if (currentConfig.activite === 'co') {

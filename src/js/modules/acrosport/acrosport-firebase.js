@@ -8,7 +8,7 @@
 //   - La correspondance code -> élève est résolue UNIQUEMENT en local.
 
 import { getEtab } from '../../core/firebase-service.js';
-import { db, ref, onValue, push, set } from '../../core/firebase-service.js';
+import { db, ref, onValue, push, set, update, remove } from '../../core/firebase-service.js';
 
 function getBasePath(classe) {
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
@@ -21,6 +21,13 @@ export function getConfigPath(classe) {
 
 export function getPerformancesPath(classe) {
     return `${getBasePath(classe)}/performances`;
+}
+
+// Nœud DÉDIÉ à la composition des groupes par les élèves (kiosk).
+// Il est volontairement SÉPARÉ de `config` : « Transmettre » réécrit `config`
+// en entier (set), ce qui effacerait les groupes composés en direct.
+export function getGroupesComposesPath(classe) {
+    return `${getBasePath(classe)}/groupees`;
 }
 
 // ============================================================
@@ -58,3 +65,51 @@ export function addAcrosportPerformance(classe, data) {
     });
     return push(ref(db, getPerformancesPath(classe)), sanitized);
 }
+
+// ============================================================
+// GROUPES COMPOSÉS PAR LES ÉLÈVES (kiosk, temps réel)
+// ============================================================
+// Structure (anonyme) :
+//   <...>/acrosport/groupees
+//     maj: 1700000000000
+//     groupes:
+//       compo-1: { label:'Groupe 1', couleur:'#22c55e',
+//                  codes:['1234','5678','9012'], cree, maj, source:'eleve' }
+// ⚠️ Seuls des CODES circulent : aucun nom, prénom, photo ni sexe.
+export function listenAcrosportGroupesComposes(classe, callback) {
+    return onValue(ref(db, getGroupesComposesPath(classe)), (snap) => callback(snap.val() || {}));
+}
+
+export function getAcrosportGroupesComposesSnapshot(classe) {
+    return new Promise((resolve) => {
+        onValue(ref(db, getGroupesComposesPath(classe)), (snap) => resolve(snap.val() || null), { onlyOnce: true });
+    });
+}
+
+// Écriture CIBLÉE : seul le groupe visé est touché (`update` multi-chemins),
+// jamais le nœud entier. Deux tablettes peuvent donc composer en parallèle
+// sans qu'une composition écrase l'autre.
+export function enregistrerGroupeCompose(classe, id, groupe) {
+    const clesAutorisees = ['label', 'couleur', 'codes', 'cree', 'maj', 'source'];
+    const sanitized = {};
+    clesAutorisees.forEach(k => {
+        if (groupe[k] !== undefined) sanitized[k] = groupe[k];
+    });
+    return update(ref(db, getGroupesComposesPath(classe)), {
+        maj: Date.now(),
+        [`groupes/${id}`]: sanitized
+    });
+}
+
+// `null` sur un chemin d'un `update` = suppression de ce seul enfant.
+export function supprimerGroupeCompose(classe, id) {
+    return update(ref(db, getGroupesComposesPath(classe)), {
+        maj: Date.now(),
+        [`groupes/${id}`]: null
+    });
+}
+
+export function viderGroupesComposes(classe) {
+    return remove(ref(db, getGroupesComposesPath(classe)));
+}
+

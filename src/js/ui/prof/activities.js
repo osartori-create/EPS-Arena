@@ -5,11 +5,8 @@ import { populateReserveWithStudents, exportCOConfig, importCOConfig } from '../
 import { renderCircuits, getCircuits, addCircuit as addCircuitCO, editCircuit as editCircuitCO, delCircuit } from '../../modules/co/circuit-manager.js';
 
 // ─── Modules Escalade ───────────────────────────────────────
-import { initEscaladeInterface, populateReserveEscalade, initSortableEscalade, loadEscaladeAssignments, exportEscaladeConfig, importEscaladeConfig } from '../../modules/escalade/escalade-interface.js';
+// (les cordées se composent au kiosk : plus d'interface de glisser-déposer)
 import { initBlocProf } from '../../modules/escalade/escalade-prof-blocs.js';
-
-// ─── Modules Acrosport ──────────────────────────────────────
-import { initAcrosportInterface, populateReserveAcrosport } from '../../modules/acrosport/acrosport-interface.js';
 
 // ─── Modules Badminton ──────────────────────────────────────
 import { initBadmintonInterface, generateBadmintonTeams, loadBadmintonAssignments, initSortableBadminton, saveBadmintonAssignments, updateCodes, exportBadmintonConfig, importBadmintonConfig, transmettreBadmintonConfig } from '../../modules/badminton/badminton-interface.js';
@@ -157,7 +154,6 @@ export function initActivities() {
     console.log("🚀 initActivities appelée !");
 
     // Initialisations par défaut (fallback)
-    try { initEscaladeInterface(6); } catch (e) { console.error("Erreur Escalade :", e); }
     try { initBadmintonInterface(6); } catch (e) { console.error("Erreur Badminton :", e); }
     try { initArcathlonInterface(); } catch (e) { console.error("Erreur Arcathlon :", e); }
     try { initEvaluationInterface(); } catch (e) { console.error("Erreur Évaluation :", e); }
@@ -280,10 +276,6 @@ window.switchDiscipline = async function(disc) {
         if (escaladeModule?.initProf) {
             const classe = document.getElementById('selectClasse').value;
             escaladeModule.initProf(classe);
-        } else {
-            initEscaladeInterface();
-            initSortableEscalade();
-            loadEscaladeAssignments();
         }
         const mode = disc === 'bloccontest' ? 'bloc' : 'classic';
         import('../../modules/escalade/escalade-live.js').then(m => { if (m.setEscaladeMode) m.setEscaladeMode(mode); });
@@ -383,22 +375,12 @@ window.switchDiscipline = async function(disc) {
                     alert("Tous les élèves sont dans la réserve CO.");
                 }
             },
-            'escalade': async () => {
-                const escaladeModule = getModule('escalade');
-                if (escaladeModule?.generateTeams) {
-                    await escaladeModule.generateTeams(activeClasse);
-                } else {
-                    const nbGroupes = Math.ceil(eleves.length / 3);
-                    initEscaladeInterface(nbGroupes, true);
-                    await populateReserveEscalade(eleves);
-                    alert(`Tous les élèves sont dans la réserve Escalade (${nbGroupes} groupes).`);
-                }
+            'escalade': () => {
+                // Les cordées se composent au kiosk : rien à générer ici.
+                alert('Les élèves composent leurs cordées au kiosk (2 à 4 grimpeurs).\nRien à générer côté professeur : ouvre l’onglet Escalade pour les voir en direct.');
             },
-            'bloccontest': async () => {
-                const escaladeModule = getModule('escalade');
-                if (escaladeModule?.generateTeams) {
-                    await escaladeModule.generateTeams(activeClasse);
-                }
+            'bloccontest': () => {
+                alert('Les cordées se composent au kiosk : rien à générer côté professeur.');
             },
             'badminton': () => {
                 const joueurs = eleves.filter(e => e.code !== 'INAPTE');
@@ -408,12 +390,6 @@ window.switchDiscipline = async function(disc) {
             },
             'arcathlon': () => {
                 generateArcathlonTeams();
-            },
-            'acrosport': async () => {
-                const nbGroupes = Math.max(1, Math.ceil(eleves.length / 3));
-                initAcrosportInterface(nbGroupes, true);
-                await populateReserveAcrosport(eleves);
-                alert(`Tous les élèves sont dans la réserve Acrosport (${nbGroupes} groupes). Glissez-les !`);
             },
             'multi': async () => {
                 const multiModule = getModule('multi');
@@ -468,7 +444,7 @@ window.switchDiscipline = async function(disc) {
     'viewMultiSettings', 'viewCOSettings', 'viewEscaladeSettings',
     'viewBadmintonSettings', 'viewArcathlonSettings', 'viewEvaluationSettings',
     'viewTournoiSettings', 'viewNatationSettings', 'viewRelaisSettings',
-    'viewPPGSettings', 'viewDanseSettings'
+    'viewPPGSettings', 'viewDanseSettings', 'viewAcrosportSettings'
 ];
         settingsViews.forEach(id => {
             const el = document.getElementById(id);
@@ -505,7 +481,8 @@ window.switchDiscipline = async function(disc) {
     'relais': 'viewRelaisSettings',
     'demi-fond': 'viewDemiFondSettings',
     'ppg': 'viewPPGSettings',
-    'danse': 'viewDanseSettings'
+    'danse': 'viewDanseSettings',
+    'acrosport': 'viewAcrosportSettings'
 };
             const targetId = map[disc];
             if (targetId) {
@@ -766,25 +743,8 @@ window.switchDiscipline = async function(disc) {
                         return;
                     }
                 }
-                // Fallback
-                const configData = JSON.parse(localStorage.getItem(`eps_arena_escalade_assignments_${activeClasse}`) || '{}');
-                configData.activite = 'escalade';
-                const localMapping = {};
-                Object.keys(configData).forEach(lettre => {
-                    if (lettre !== 'activite' && Array.isArray(configData[lettre])) {
-                        localMapping[`${activeClasse}_${lettre}`] = configData[lettre];
-                        configData[lettre] = configData[lettre].length;
-                    }
-                });
-                localStorage.setItem(`eps_arena_local_mapping_${activeClasse}`, JSON.stringify(localMapping));
-                try {
-                    await set(ref(db, `${baseProf}/${activeClasse}/config`), configData);
-                    await set(ref(db, `${baseProf}/active_classes/${activeClasse}`), true);
-                    alert("✅ Configuration Escalade transmise aux iPads !");
-                } catch (e) {
-                    console.error("Erreur transmission :", e);
-                    alert("❌ Erreur lors de la transmission.\nVérifie la console (F12) pour plus de détails.");
-                }
+                // Le module escalade est toujours enregistré : aucun repli local.
+                alert('❌ Module Escalade indisponible : recharge la page puis réessaie.');
             },
             'bloccontest': async () => {
                 if (window.transmettreConfigBloc) {
@@ -1205,19 +1165,13 @@ window.switchDiscipline = async function(disc) {
     // ============================================================
     window.exportCOConfig = exportCOConfig;
     window.importCOConfig = importCOConfig;
-    window.exportEscaladeConfig = exportEscaladeConfig;
-    window.importEscaladeConfig = importEscaladeConfig;
     window.exportBadmintonConfig = exportBadmintonConfig;
     window.importBadmintonConfig = importBadmintonConfig;
     window.generateArcathlonTeams = generateArcathlonTeams;
     window.transmettreArcathlonConfig = transmettreArcathlonConfig;
 
     // ============================================================
-    // INITIALISATION SORTABLE (fallback)
-    // ============================================================
-    try { initSortableEscalade(); } catch (e) {}
-
-        // ✅ Écoute globale du changement de classe :
+    // ✅ Écoute globale du changement de classe :
     // re-dispatche vers la discipline courante pour recharger les équipes/élèves
     const selectClasseEl = document.getElementById('selectClasse');
     if (selectClasseEl && !selectClasseEl.__multiDispatchListener) {

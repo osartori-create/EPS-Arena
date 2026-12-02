@@ -2,6 +2,7 @@
 import { db, ref, onValue, push } from '../../core/firebase-service.js';
 import { BAREME_ESCALADE } from '../../config/constants.js';
 import { calculateClimbingPoints } from './escalade-calculations.js';
+import { codeMontee } from './escalade-cordees.js';
 
 export const BAREME = BAREME_ESCALADE;
 
@@ -16,9 +17,11 @@ export function exportIDoceo(students, montees, assignments, className) {
     let csv = "\uFEFFNom,Total_Metres,Nb_Voies,Meilleure_Cotation\n";
     students.forEach(name => {
         const post = assignments[name] || "";
-        const gNum = post.slice(0, -1);
-        const rLet = post.slice(-1);
-        const perf = Object.values(montees).filter(m => post && m.groupe === gNum && m.role === rLet);
+        // `post` peut être un code personnel (cordée composée au kiosk) ou,
+        // historiquement, une position « A1 » (groupe + rôle).
+        const perf = Object.values(montees).filter(m => post && (
+            codeMontee(m) === post || `${m.groupe}${m.role}` === post
+        ));
         const totalMetres = perf.reduce((a, b) => a + (parseFloat(b.points) || 0), 0).toFixed(1);
         let meilleureCotation = "";
         perf.forEach(m => {
@@ -41,7 +44,8 @@ export function calculerStatsGlobales(montees) {
     const progressionPct = Math.min((totalMetres / OBJECTIF_METRES) * 100, 100);
     const scoresParCode = {};
     allMontees.forEach(m => {
-        const code = `${m.groupe}${m.role}`;
+        const code = codeMontee(m);
+        if (!code) return;
         if (!scoresParCode[code]) scoresParCode[code] = 0;
         scoresParCode[code] += parseFloat(m.points) || 0;
     });

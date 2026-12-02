@@ -158,6 +158,15 @@ export function construireConfigAcrosportDefaut() {
         actif: true,
         seance: 1,
         nbFigures: 5,
+        // Bornes du groupe composé au kiosk (2 à 8, 3-6 par défaut).
+        // Aucun interrupteur « composition élève » : les élèves peuvent TOUJOURS
+        // composer leur groupe au kiosk (nœud /acrosport/groupees). Le
+        // glisser-déposer du professeur n'est pas une alternative mais un FILET
+        // DE SÉCURITÉ : ses groupes sont simplement fusionnés avec les groupes
+        // composés, et un code déjà placé par le professeur entre directement
+        // dans son groupe.
+        groupeMin: 3,
+        groupeMax: 6,
         paliers: paliersDefaut(),
         groupes: []
     };
@@ -196,5 +205,18 @@ export function migrerConfigAcrosport(data) {
     if (!cfg.seance) cfg.seance = 1;
     if (!cfg.nbFigures) cfg.nbFigures = base.nbFigures;
     if (!Array.isArray(cfg.groupes)) cfg.groupes = [];
+
+    // Bornes du groupe composé au kiosk, ramenées dans [2, 8] avec max >= min.
+    const min = Math.max(2, Math.min(8, Number(cfg.groupeMin) || base.groupeMin));
+    const max = Math.max(2, Math.min(8, Number(cfg.groupeMax) || base.groupeMax));
+    cfg.groupeMin = min;
+    cfg.groupeMax = Math.max(min, max);
+
+    // L'ancien interrupteur `compositionEleve` est ABANDONNÉ : la composition au
+    // kiosk est toujours possible, le glisser-déposer servant de filet de
+    // sécurité. Une config qui le porte encore est nettoyée ici (le drapeau
+    // n'était de toute façon jamais relu s'il n'avait pas été enregistré).
+    delete cfg.compositionEleve;
+
     return cfg;
 }

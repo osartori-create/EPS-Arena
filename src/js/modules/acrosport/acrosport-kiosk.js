@@ -1,17 +1,34 @@
 // src/js/modules/acrosport/acrosport-kiosk.js
 // Kiosk élève du module « Acrosport ».
-// Flux : code personnel -> groupe -> construction de l'enchaînement (avec
-// attribution « qui fait quoi » FIGURE PAR FIGURE) -> schéma fil de fer
-// facultatif sur une photo LOCALE -> envoi libre au professeur (aucun palier
-// n'est calculé ici : le prof choisit la couleur après avoir vu la prestation).
+// Flux : code personnel -> groupe (composé au kiosk, ou transmis par le
+// professeur) -> construction de l'enchaînement (avec attribution « qui fait
+// quoi » FIGURE PAR FIGURE) -> schéma fil de fer facultatif sur une photo
+// LOCALE -> envoi libre au professeur (aucun palier n'est calculé ici : le prof
+// choisit la couleur après avoir vu la prestation).
+// Comme en Danse, les élèves peuvent COMPOSER EUX-MÊMES leur groupe : ils
+// saisissent les codes de leurs camarades, le groupe est publié en temps réel
+// dans /acrosport/groupees (nœud séparé de `config`, cf. acrosport-groupes.js).
+// Aucun réglage à activer : la composition est TOUJOURS proposée. Le
+// glisser-déposer du professeur reste le filet de sécurité — s'il a déjà placé
+// l'élève dans un groupe, ce groupe est trouvé en premier et l'élève y entre
+// directement ; sinon il compose le sien.
 // 100 % anonyme côté Firebase : seul le code circule, jamais le nom ni la photo.
 // Les membres d'un groupe ne sont connus que par leur code anonyme.
 
 import {
     listenAcrosportConfig,
     listenAcrosportPerformances,
+    listenAcrosportGroupesComposes,
     addAcrosportPerformance
 } from './acrosport-firebase.js';
+import {
+    bornesGroupeCompose,
+    composerGroupeCompose,
+    groupeComposeDeCode,
+    groupesComposesListe,
+    enregistrerGroupeComposeClasse
+} from './acrosport-groupes.js';
+import { getExistingEleves } from '../../services/admin-service.js';
 import {
     enchainementVide,
     palierGroupe,
@@ -41,6 +58,20 @@ let enchainement = enchainementVide();
 let ecranConfirmation = false;
 let configListener = null;
 let perfListener = null;
+
+// Groupes composés PAR LES ÉLÈVES (nœud /acrosport/groupees, temps réel).
+let groupesComposes = {};
+let groupesListener = null;
+
+// Écran affiché : sert à ce que les listeners Firebase ne re-rendent QUE les
+// écrans en lecture (code / groupe) et ne détruisent jamais une saisie en
+// cours de composition.
+let ecranCourant = 'code';
+
+// Composition en cours (écran « Composer notre groupe »).
+let codeEnComposition = '';
+let codesSaisis = [];
+let erreurComposition = '';
 
 // « Carnet d'entraînement » : quand un élève revient avec son code, on recharge
 // le dernier enchaînement envoyé par son groupe au lieu de repartir de zéro.
@@ -273,14 +304,26 @@ export function initAcrosportKiosk(classe) {
     ecranConfirmation = false;
     performancesChargees = false;
     restauree = false;
+    groupesComposes = {};
+    codeEnComposition = '';
+    codesSaisis = [];
+    erreurComposition = '';
+    ecranCourant = 'code';
     libererPhotosCroquis();
     croquisCouleur = COULEURS_CROQUIS[0].couleur;
 
     if (configListener) configListener();
     configListener = listenAcrosportConfig(classe, (data) => {
         currentConfig = data || {};
-        if (!currentGroupe) afficherSaisieCode();
-        else if (!ecranConfirmation) afficherEspaceGroupe();
+        rafraichirEcranLecture();
+    });
+
+    // Composition des groupes par les élèves : alimente l'écran de composition
+    // et la liste des codes déjà engagés (aucun nom ne circule).
+    if (groupesListener) groupesListener();
+    groupesListener = listenAcrosportGroupesComposes(classe, (data) => {
+        groupesComposes = data || {};
+        rafraichirEcranLecture();
     });
 
     if (perfListener) perfListener();
@@ -298,9 +341,17 @@ export function initAcrosportKiosk(classe) {
     afficherSaisieCode();
 }
 
+// Les données temps réel ne re-rendent QUE les écrans en lecture : l'écran de
+// composition (saisie en cours) et la confirmation restent intacts.
+function rafraichirEcranLecture() {
+    if (ecranCourant === 'code') afficherSaisieCode();
+    else if (ecranCourant === 'groupe') afficherEspaceGroupe();
+}
+
 export function cleanupAcrosportKiosk() {
     if (configListener) { configListener(); configListener = null; }
     if (perfListener) { perfListener(); perfListener = null; }
+    if (groupesListener) { groupesListener(); groupesListener = null; }
     currentClasse = '';
     currentCode = '';
     currentGroupe = null;
@@ -308,35 +359,82 @@ export function cleanupAcrosportKiosk() {
     ecranConfirmation = false;
     performancesChargees = false;
     restauree = false;
+    groupesComposes = {};
+    codeEnComposition = '';
+    codesSaisis = [];
+    erreurComposition = '';
+    ecranCourant = 'code';
     libererPhotosCroquis();
 }
 
 // ============================================================
 // ÉCRAN 1 — SAISIE DU CODE
 // ============================================================
-function trouverGroupeParCode(code) {
+// Groupes composés par les élèves, au format d'affichage du kiosk.
+function groupesElevesAffichage() {
+    return groupesComposesListe(groupesComposes).map(g => ({
+        id: g.id,
+        nom: g.label,
+        couleur: g.couleur,
+        source: 'eleves',
+        membres: g.codes.map(code => ({ code }))
+    }));
+}
+
+// Groupes du glisser-déposer du professeur (transmis dans `config.groupes`).
+function groupesProfAffichage() {
     const groupes = (currentConfig && Array.isArray(currentConfig.groupes)) ? currentConfig.groupes : [];
+    return groupes.map(g => ({ ...g, source: 'prof' }));
+}
+
+// Ordre de priorité : groupe composé par les élèves, PUIS groupe du professeur
+// (le glisser-déposer reste le filet de sécurité : un élève déjà placé par le
+// professeur entre directement dans son groupe, un autre compose le sien).
+function groupesPourCode() {
+    return groupesElevesAffichage().concat(groupesProfAffichage());
+}
+
+function trouverGroupeParCode(code) {
     const c = String(code);
-    for (const g of groupes) {
+    for (const g of groupesPourCode()) {
         const liste = Array.isArray(g.membres)
             ? g.membres
             : (g.membres && typeof g.membres === 'object' ? Object.values(g.membres) : []);
-        const membre = liste.find(m => String(m.code) === c);
+        const membre = liste.find(m => m && String(m.code) === c);
         if (membre) return { groupe: g, membre };
     }
     return null;
 }
 
+// Le code correspond-il à un élève de la classe ? Le kiosk n'a pas toujours la
+// liste locale : la transmission du professeur embarque les codes (`config.codes`).
+function codeExiste(code) {
+    const eleves = getExistingEleves(currentClasse) || [];
+    const locaux = eleves
+        .map(e => e.codeAutoEval)
+        .filter(c => c !== undefined && c !== null && String(c).trim() !== '')
+        .map(c => String(c).trim());
+    if (locaux.length) return locaux.includes(String(code));
+
+    const transmis = Array.isArray(currentConfig?.codes)
+        ? currentConfig.codes.map(c => String(c).trim()).filter(Boolean)
+        : [];
+    if (transmis.length) return transmis.includes(String(code));
+
+    return true; // classe non synchronisée : on reste permissif
+}
+
 function afficherSaisieCode(erreur = '') {
     const container = getContainer();
     if (!container) return;
-    const groupes = (currentConfig && Array.isArray(currentConfig.groupes)) ? currentConfig.groupes : [];
+    ecranCourant = 'code';
+    const nbGroupes = groupesPourCode().length;
 
     afficherPaveCode(container, {
         titre: 'Acrosport — entre ton code',
-        sousTitre: groupes.length
-            ? `${groupes.length} groupe(s) prêt(s)`
-            : 'En attente de la configuration du professeur…',
+        sousTitre: nbGroupes
+            ? `${nbGroupes} groupe(s) prêt(s)`
+            : 'Aucun groupe pour l’instant : tu pourras composer le tien',
         emoji: '🤸',
         prefixe: 'acrosport',
         erreur,
@@ -346,14 +444,32 @@ function afficherSaisieCode(erreur = '') {
     });
 }
 
+// Un code mène TOUJOURS au même endroit, sans réglage à activer :
+//   • groupe trouvé (composé au kiosk ou placé par le professeur) -> on entre ;
+//   • code connu mais sans groupe -> on compose le sien ;
+//   • code inconnu -> erreur explicite.
 function traiterCode(code) {
     const trouve = trouverGroupeParCode(code);
-    if (!trouve) {
-        afficherSaisieCode(`Code ${code} non attribué à un groupe.`);
+    if (trouve) {
+        ouvrirGroupe(code, trouve.groupe);
         return;
     }
+
+    if (!codeExiste(code)) {
+        afficherSaisieCode(`Code inconnu (${code}).`);
+        return;
+    }
+
+    codeEnComposition = String(code);
+    codesSaisis = [];
+    erreurComposition = '';
+    afficherCompositionGroupe();
+}
+
+// Entrée dans l'espace de travail d'un groupe (composé au kiosk ou transmis).
+function ouvrirGroupe(code, groupe) {
     currentCode = String(code);
-    currentGroupe = trouve.groupe;
+    currentGroupe = groupe;
     restauree = false;
     enchainement = enchainementVide(currentConfig?.nbFigures || 5);
     // Carnet d'entraînement : si le groupe a déjà envoyé un enchaînement lors
@@ -364,6 +480,152 @@ function traiterCode(code) {
     libererPhotosCroquis();
     afficherEspaceGroupe();
 }
+
+// ============================================================
+// ÉCRAN 1 bis — COMPOSITION DU GROUPE PAR LES ÉLÈVES
+// ============================================================
+function afficherCompositionGroupe() {
+    const container = getContainer();
+    if (!container) return;
+    ecranCourant = 'composition';
+
+    const { min, max } = bornesGroupeCompose(currentConfig);
+    const total = 1 + codesSaisis.length;
+    const peutValider = total >= min && total <= max;
+
+    const membres = [`<span class="px-3 py-1 rounded-xl bg-emerald-600 text-white font-black text-sm">${echapper(codeEnComposition)} (toi)</span>`]
+        .concat(codesSaisis.map(c => `
+            <button onclick="window.acrosportKioskComposerRetirer('${echapper(c)}')"
+                    class="px-3 py-1 rounded-xl bg-slate-700 text-white font-black text-sm active:scale-95">
+                ${echapper(c)} ✖
+            </button>`))
+        .join('');
+
+    container.innerHTML = `<div class="space-y-3">
+        <div class="flex items-center justify-between">
+            <h2 class="font-black text-emerald-400 uppercase text-sm">👥 Notre groupe</h2>
+            <button onclick="window.acrosportKioskComposerAnnuler()"
+                    class="bg-slate-700 px-3 py-1.5 rounded-xl font-black text-xs text-white">← Code</button>
+        </div>
+
+        <div class="bg-slate-800 border-2 border-emerald-500 rounded-2xl p-3 space-y-2">
+            <p class="text-xs font-black text-white uppercase">Composez votre groupe</p>
+            <p class="text-[11px] text-slate-400 font-bold">
+                Ajoutez les codes de vos camarades : <span class="text-white">${min} à ${max} élèves</span>.
+                Vous construirez ensuite l'enchaînement ensemble, avec les rôles figure par figure.
+            </p>
+            <div class="flex flex-wrap gap-1">${membres}</div>
+            <div class="flex gap-2">
+                <input id="acrosport-compo-input" type="text" inputmode="numeric" maxlength="4" placeholder="Code"
+                       onkeydown="if(event.key==='Enter'){window.acrosportKioskComposerAjouter();}"
+                       class="w-24 bg-slate-900 border border-slate-600 rounded-lg px-2 py-2 text-sm font-black text-white text-center">
+                <button onclick="window.acrosportKioskComposerAjouter()"
+                        class="flex-1 bg-blue-600 py-2 rounded-xl font-black text-xs text-white active:scale-95">＋ Ajouter</button>
+            </div>
+            ${erreurComposition ? `<p class="text-[11px] font-black text-red-400">⚠️ ${echapper(erreurComposition)}</p>` : ''}
+            <p class="text-[10px] text-slate-500 font-bold">${total}/${max} élève(s)${total < min ? ` — encore ${min - total}` : ''}</p>
+        </div>
+
+        <button onclick="window.acrosportKioskComposerValider()" ${peutValider ? '' : 'disabled'}
+                class="${peutValider ? 'bg-emerald-600 border-emerald-400' : 'bg-slate-700 border-slate-600 opacity-60'} w-full py-3 rounded-2xl font-black text-base text-white border-2 active:scale-95">
+            ✅ Créer notre groupe
+        </button>
+
+        <div class="bg-slate-900 border border-slate-700 rounded-2xl p-3">
+            <p class="text-[11px] text-slate-400 font-bold">
+                🛡️ Un code = un élève. On n'écrit jamais son nom : seulement son numéro personnel.
+            </p>
+        </div>
+    </div>`;
+}
+
+
+
+// Un code peut-il être ajouté au groupe en composition ? (chaîne vide = oui)
+function codeAjoutable(code) {
+    const propre = String(code || '').trim();
+    if (!/^\d{1,4}$/.test(propre)) return 'Code à chiffres uniquement (ex : 1234).';
+    if (propre === String(codeEnComposition)) return "C'est déjà toi.";
+    if (codesSaisis.includes(propre)) return 'Ce code est déjà dans le groupe.';
+    if (groupeComposeDeCode(groupesComposes, propre)) return 'Ce camarade a déjà son groupe.';
+    if (!codeExiste(propre)) return `Code inconnu (${propre}).`;
+    const { max } = bornesGroupeCompose(currentConfig);
+    if (1 + codesSaisis.length >= max) return `Le groupe est complet (${max} élèves).`;
+    return '';
+}
+
+window.acrosportKioskComposerAjouter = function () {
+    const input = document.getElementById('acrosport-compo-input');
+    const code = (input && input.value ? input.value : '').trim();
+    if (!code) return;
+    const erreur = codeAjoutable(code);
+    if (erreur) {
+        erreurComposition = erreur;
+        afficherCompositionGroupe();
+        return;
+    }
+    codesSaisis.push(code);
+    erreurComposition = '';
+    afficherCompositionGroupe();
+};
+
+window.acrosportKioskComposerRetirer = function (code) {
+    codesSaisis = codesSaisis.filter(c => c !== String(code));
+    erreurComposition = '';
+    afficherCompositionGroupe();
+};
+
+window.acrosportKioskComposerAnnuler = function () {
+    codeEnComposition = '';
+    codesSaisis = [];
+    erreurComposition = '';
+    afficherSaisieCode();
+};
+
+window.acrosportKioskComposerValider = async function () {
+    if (!codeEnComposition || !currentClasse) return;
+
+    const { min, max } = bornesGroupeCompose(currentConfig);
+    const codes = [codeEnComposition, ...codesSaisis];
+
+    const resultat = composerGroupeCompose(groupesComposes, codes, { groupeMin: min, groupeMax: max });
+    if (resultat.erreur) {
+        erreurComposition = resultat.erreur;
+        afficherCompositionGroupe();
+        return;
+    }
+
+    const container = getContainer();
+    if (container) {
+        container.innerHTML = '<p class="text-slate-400 text-center font-bold">Le groupe est enregistré, on prépare l’enchaînement…</p>';
+    }
+
+    try {
+        await enregistrerGroupeComposeClasse(currentClasse, resultat.id, resultat.groupe);
+    } catch (err) {
+        console.error('[acrosport] Enregistrement du groupe impossible :', err);
+        erreurComposition = 'Enregistrement impossible : vérifie la connexion.';
+        afficherCompositionGroupe();
+        return;
+    }
+
+    // Le listener Firebase va livrer la même composition ; on l'applique aussi
+    // localement pour entrer immédiatement dans l'espace du groupe.
+    groupesComposes = resultat.data;
+
+    const groupe = {
+        id: resultat.id,
+        nom: resultat.groupe.label,
+        couleur: resultat.groupe.couleur,
+        source: 'eleves',
+        membres: resultat.groupe.codes.map(code => ({ code }))
+    };
+    const code = codeEnComposition;
+    codeEnComposition = '';
+    codesSaisis = [];
+    erreurComposition = '';
+    ouvrirGroupe(code, groupe);
+};
 
 
 // ============================================================
@@ -462,6 +724,7 @@ function afficherEspaceGroupe() {
     }
     const container = getContainer();
     if (!container) return;
+    ecranCourant = 'groupe';
 
     const paliers = currentConfig?.paliers || [];
     const actuel = palierDuGroupeActuel();
@@ -681,6 +944,9 @@ window.acrosportKioskChanger = function () {
     // On repart du nombre de figures configuré par le professeur (et non de 1).
     enchainement = enchainementVide(currentConfig?.nbFigures || 5);
     ecranConfirmation = false;
+    codeEnComposition = '';
+    codesSaisis = [];
+    erreurComposition = '';
     libererPhotosCroquis();
     afficherSaisieCode();
 };
@@ -729,6 +995,7 @@ function afficherConfirmation() {
     const container = getContainer();
     if (!container) return;
     ecranConfirmation = true;
+    ecranCourant = 'confirmation';
 
     container.innerHTML = `<div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 text-center">
         <div class="text-6xl mb-3">📨</div>

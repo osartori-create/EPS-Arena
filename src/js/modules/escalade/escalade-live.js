@@ -4,6 +4,7 @@ import { db, ref, onValue, remove, update } from '../../core/firebase-service.js
 import { getNomFromCode, getPhotoHtml, getEleveIdFromCode, getCurrentClasse } from '../../core/live-engine.js';
 import { getPhotoUrl } from '../../services/admin-service.js';
 import { BAREME, coeffToCotation } from './escalade-calculations.js';
+import { codeMontee } from './escalade-cordees.js';
 import { normaliserEscalade, normaliserBlocContest, archiver } from '../../services/archive-service.js';
 
 let currentUnsub = null;
@@ -139,7 +140,7 @@ function renderClassicLive(container, data, classe) {
     </div><div class="space-y-2">`;
     
     const promises = entries.slice(0, 20).map(async m => {
-        const code = `${m.groupe}${m.role}`;
+        const code = codeMontee(m);
         const nom = getNomFromCode(code, classe);
         const photoHtml = await getPhotoHtml(code, classe);
         
@@ -160,7 +161,7 @@ function renderClassicLive(container, data, classe) {
 
     window.openBilan = async function(code) {
         const allData = data;
-        const entrees = Object.entries(allData).filter(([, m]) => `${m.groupe}${m.role}` === code);
+        const entrees = Object.entries(allData).filter(([, m]) => codeMontee(m) === code);
         const mesMontees = entrees.map(([, m]) => m);
         const nom = getNomFromCode(code, classe);
         
