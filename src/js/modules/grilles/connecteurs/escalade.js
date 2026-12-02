@@ -34,10 +34,13 @@ export function calculerNiveauxEscalade(classe, eleveId, config, options = {}) {
 
         onValue(ref(db, path), (snap) => {
             const montees = snap.val() || {};
-            const mesMontees = Object.values(montees).filter(m =>
-                m.groupe === localisation.groupe &&
-                String(m.role) === String(localisation.role)
-            );
+            // Les montées portent le code PERSONNEL de l'élève (cordée composée
+            // au kiosk). Le repli « groupe + rôle » couvre les données antérieures.
+            const mesMontees = Object.values(montees).filter(m => {
+                if (localisation.code) return String(m.code ?? '').trim() === localisation.code;
+                return m.groupe === localisation.groupe &&
+                    String(m.role) === String(localisation.role);
+            });
             const result = analyserMontees(mesMontees, options.niveau);
             resolve(result);
         }, { onlyOnce: true });
@@ -45,6 +48,15 @@ export function calculerNiveauxEscalade(classe, eleveId, config, options = {}) {
 }
 
 function getLocalisationEscalade(classe, eleveId) {
+    // 1) Code personnel de l'élève (source actuelle, résolue en LOCAL).
+    const eleves = JSON.parse(localStorage.getItem(`eps_arena_eleves_${classe}`) || '[]');
+    const eleve = eleves.find(e => e && String(e.id) === String(eleveId));
+    const code = (eleve && eleve.codeAutoEval !== undefined && eleve.codeAutoEval !== null)
+        ? String(eleve.codeAutoEval).trim()
+        : '';
+    if (code) return { code };
+
+    // 2) Repli historique : mapping local « classe_LETTRE -> [ids] ».
     const mapping = getLocalMapping(classe) || {};
     for (const [key, value] of Object.entries(mapping)) {
         const codePart = key.replace(`${classe}_`, '');

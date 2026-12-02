@@ -2,16 +2,6 @@
 // Module professeur pour l’Escalade (classique et Bloc Contest)
 
 import { getEtab } from '../../core/firebase-service.js';
-import {
-    initEscaladeInterface,
-    populateReserveEscalade,
-    initSortableEscalade,
-    loadEscaladeAssignments,
-    exportEscaladeConfig,
-    importEscaladeConfig,
-    saveEscaladeAssignments,
-    updateRanks
-} from './escalade-interface.js';
 
 import {
     initBlocProf,
@@ -20,6 +10,15 @@ import {
 } from './escalade-prof-blocs.js';
 import { initSuiviProf, cleanupSuiviProf } from './escalade-voies-prof.js';
 import { initContratsProf, cleanupContratsProf } from './escalade-contrats-prof.js';
+import {
+    listenCordees,
+    cordeesListe,
+    ajouterCodeCordee,
+    retirerCodeCordee,
+    enregistrerCordeeClasse,
+    dissoudreCordee,
+    viderCordeesClasse
+} from './escalade-cordees.js';
 
 import { registerModule, getModule } from '../registry.js';
 
@@ -43,7 +42,7 @@ const SOUS_MODULES_ESCALADE = [
 
 // Courte description affichée quand on clique sur un bouton de mode (vue de configuration).
 const DESCRIPTIONS_MODULES = {
-    classic: 'Cordées et voies : répartis les élèves en groupes et enregistre leurs montées (hauteur, cotation, points).',
+    classic: 'Cordées et voies : les élèves composent leurs cordées au kiosk (2 à 4 grimpeurs), puis enregistrent leurs montées (hauteur, cotation, points).',
     bloc: 'Défis de blocs notés (score + décote) avec classement par équipe.',
     suivi: 'Tableau de suivi des montées et de la progression de chaque élève, par secteur et voie.',
     contrats: 'Évaluation par contrats (grimpeur, dégaines, erreurs) validés au fil de la séance/séquence.'
@@ -163,9 +162,7 @@ function setEscaladeMode(mode) {
     const activeClasse = document.getElementById('selectClasse') ? document.getElementById('selectClasse').value : '';
 
     if (mode === 'classic') {
-        initEscaladeInterface();
-        initSortableEscalade();
-        loadEscaladeAssignments();
+        initCordeesEscalade(activeClasse);
     } else if (mode === 'bloc') {
         if (!blocEl && escView) {
             blocEl = document.createElement('div');
@@ -209,9 +206,7 @@ export function initProf(classe) {
         // On s'assure que le conteneur classique est visible
         const classicContainer = document.getElementById('escalade-classic-block');
         if (classicContainer) classicContainer.style.display = '';
-        initEscaladeInterface();
-        initSortableEscalade();
-        loadEscaladeAssignments();
+        initCordeesEscalade(classe);
     }
 }
 
@@ -286,56 +281,174 @@ export async function transmettre(classe) {
     }
 }
 
-// Transmet les groupes/assignations de l'escalade classique (chemin dédié).
+// Transmet l'activité escalade classique : uniquement la liste des codes
+// personnels qui alimente le pavé du kiosk.
+// Les CORDÉES ne sont pas transmises : elles se composent au kiosk et vivent
+// dans /escalade/groupees (nœud séparé, temps réel — cf. escalade-cordees.js).
 async function transmettreClassique(classe, baseProf, ref, set, db) {
-    const configData = JSON.parse(localStorage.getItem(`eps_arena_escalade_assignments_${classe}`) || '{}');
-    configData.activite = 'escalade';
-
-    // Roster local (prof) pour résoudre eleveId → codeAutoEval. Aucun nom transmis.
     const eleves = JSON.parse(localStorage.getItem(`eps_arena_eleves_${classe}`) || '[]');
-    const codeParId = {};
+    const codes = eleves
+        .map(e => (e && e.codeAutoEval !== undefined && e.codeAutoEval !== null) ? String(e.codeAutoEval).trim() : '')
+        .filter(Boolean);
+
+    if (!codes.length) {
+        // Sans codes personnels, le pavé du kiosk n'aurait aucune touche.
+        throw new Error('aucun code personnel (renseigne-les dans Carnet > Élèves)');
+    }
+
+    await set(ref(db, `${baseProf}/${classe}/escalade/config`), { activite: 'escalade', codes });
+}
+
+// ============================================================
+// CORDÉES COMPOSÉES PAR LES ÉLÈVES (vue professeur, temps réel)
+// ============================================================
+let cordeesClasse = '';
+let cordeesData = {};
+let cordeesListener = null;
+
+// Annuaire LOCAL code -> « Prénom NOM ». Aucun nom ne part dans Firebase.
+function nomsParCode(classe) {
+    const eleves = JSON.parse(localStorage.getItem(`eps_arena_eleves_${classe}`) || '[]');
+    const map = {};
     eleves.forEach(e => {
-        if (e && e.id !== undefined && e.id !== null) {
-            codeParId[String(e.id)] = (e.codeAutoEval === undefined || e.codeAutoEval === null) ? '' : String(e.codeAutoEval);
-        }
+        if (!e) return;
+        const code = (e.codeAutoEval !== undefined && e.codeAutoEval !== null) ? String(e.codeAutoEval).trim() : '';
+        if (!code) return;
+        map[code] = `${e.prenom || ''} ${e.nom || ''}`.trim() || code;
     });
-
-    const localMapping = {};
-    Object.keys(configData).forEach(lettre => {
-        if (lettre !== 'activite' && Array.isArray(configData[lettre])) {
-            const ids = configData[lettre];
-            localMapping[`${classe}_${lettre}`] = ids;
-            // On transmet les codes personnels (parallèles aux ids) pour le pavé kiosque.
-            configData[lettre] = ids.map(id => codeParId[String(id)] || '');
-        }
-    });
-
-    localStorage.setItem(`eps_arena_local_mapping_${classe}`, JSON.stringify(localMapping));
-    await set(ref(db, `${baseProf}/${classe}/escalade/config`), configData);
+    return map;
 }
 
-// ============================================================
-// GÉNÉRATION DES GROUPES
-// ============================================================
+export function cleanupCordeesEscalade() {
+    if (cordeesListener) { cordeesListener(); cordeesListener = null; }
+    cordeesClasse = '';
+    cordeesData = {};
+}
 
-export async function generateTeams(classe) {
-    const eleves = JSON.parse(localStorage.getItem(`eps_arena_eleves_${classe}`) || '[]');
-    if (eleves.length === 0) return alert('Aucun élève dans cette classe.');
-    
-    if (escaladeMode === 'bloc') {
-        alert('Pour Bloc Contest, configurez les blocs depuis l’interface professeur.');
+// Abonnement temps réel : toute composition / correction apparaît aussitôt.
+export function initCordeesEscalade(classe) {
+    const cl = classe || document.getElementById('selectClasse')?.value || '';
+    if (!cl) {
+        const c = document.getElementById('escaladeCordeesProf');
+        if (c) c.innerHTML = '<p class="text-slate-500 text-xs">Sélectionnez une classe.</p>';
         return;
     }
-    if (escaladeMode === 'suivi') {
-        alert('Pour le Suivi des réalisations, configurez les secteurs et voies dans l’onglet dédié.');
+    if (cordeesClasse === cl && cordeesListener) {
+        afficherCordees();
         return;
     }
 
-    const nbGroupes = Math.ceil(eleves.length / 3);
-    initEscaladeInterface(nbGroupes, true);
-    await populateReserveEscalade(eleves);
-    alert(`Tous les élèves sont dans la réserve Escalade (${nbGroupes} groupes). Glissez-les !`);
+    cleanupCordeesEscalade();
+    cordeesClasse = cl;
+    cordeesListener = listenCordees(cl, (data) => {
+        cordeesData = data || {};
+        afficherCordees();
+    });
+    afficherCordees();
 }
+
+function afficherCordees() {
+    const container = document.getElementById('escaladeCordeesProf');
+    if (!container) return;
+
+    const liste = cordeesListe(cordeesData);
+    if (!liste.length) {
+        container.innerHTML = `<div class="bg-slate-900 p-4 rounded-2xl border border-dashed border-slate-600">
+            <p class="text-xs text-slate-400 font-bold">Aucune cordée pour l'instant.</p>
+            <p class="text-[11px] text-slate-500 mt-1">Les élèves composent les leurs au kiosk : ils saisissent leur code personnel puis celui de 1 à 3 camarades (2 à 4 grimpeurs). Ils peuvent ensuite modifier leur cordée (bouton « ✏️ Ma cordée »).</p>
+        </div>`;
+        return;
+    }
+
+    const noms = nomsParCode(cordeesClasse);
+    container.innerHTML = liste.map(c => {
+        const membres = c.codes.map(code => {
+            const nom = noms[code] || '';
+            return `<div class="flex items-center gap-2 bg-slate-900 rounded-lg px-2 py-1 border border-slate-700">
+                <span class="font-black text-white text-xs">${code}</span>
+                ${nom ? `<span class="text-[11px] font-bold text-slate-400 truncate flex-1">${nom}</span>` : '<span class="flex-1"></span>'}
+                <button onclick="window.escaladeProfRetirerMembre('${c.id}','${code}')" title="Retirer de la cordée"
+                    class="bg-red-950 text-red-300 px-1.5 rounded text-[10px] font-black border border-red-800 active:scale-95">✖</button>
+            </div>`;
+        }).join('');
+
+        return `<div class="bg-slate-800 p-3 rounded-2xl border-2 border-slate-700 space-y-2" style="border-left:6px solid ${c.couleur || '#64748b'}">
+            <div class="flex items-center gap-2">
+                <span class="inline-block w-3 h-3 rounded-full" style="background:${c.couleur || '#64748b'}"></span>
+                <span class="font-black text-white text-sm">${c.label}</span>
+                <span class="text-[10px] font-bold text-slate-400 uppercase">${c.codes.length} grimpeur(s)</span>
+                <button onclick="window.escaladeProfSupprimerCordee('${c.id}')" title="Dissoudre la cordée"
+                    class="ml-auto bg-red-950 text-red-300 px-2 py-1 rounded-lg text-[11px] font-black border border-red-800 active:scale-95">🗑️</button>
+            </div>
+            <div class="space-y-1">${membres}</div>
+            <div class="flex gap-1">
+                <input id="escalade-prof-add-${c.id}" type="text" inputmode="numeric" maxlength="4" placeholder="Code"
+                    class="w-20 bg-slate-900 border border-slate-600 rounded-lg px-2 py-1 text-xs font-black text-white text-center">
+                <button onclick="window.escaladeProfAjouterMembre('${c.id}')"
+                    class="flex-1 bg-blue-600 py-1 rounded-lg text-[11px] font-black text-white active:scale-95">＋ Ajouter</button>
+            </div>
+        </div>`;
+    }).join('');
+}
+
+// Retire un élève ; il ne resterait qu'un grimpeur -> la cordée est dissoute
+// (une cordée d'escalade compte au minimum 2 personnes).
+window.escaladeProfRetirerMembre = async function (id, code) {
+    if (!cordeesClasse) return;
+    const cordee = cordeesListe(cordeesData).find(c => c.id === id);
+    if (!cordee) return;
+
+    if (cordee.codes.length <= 2) {
+        if (!confirm(`${cordee.label} ne compterait plus qu'un grimpeur : dissoudre la cordée ?`)) return;
+        const suivant = { ...cordeesData, groupes: { ...(cordeesData.groupes || {}) } };
+        delete suivant.groupes[id];
+        cordeesData = suivant;
+        afficherCordees();
+        try { await dissoudreCordee(cordeesClasse, id); } catch (err) { console.error('[escalade] Dissolution impossible :', err); }
+        return;
+    }
+
+    const suivant = retirerCodeCordee(cordeesData, id, code);
+    cordeesData = suivant;
+    afficherCordees();
+    try { await enregistrerCordeeClasse(cordeesClasse, id, suivant.groupes[id]); } catch (err) { console.error('[escalade] Retrait impossible :', err); }
+};
+
+window.escaladeProfAjouterMembre = async function (id) {
+    const input = document.getElementById(`escalade-prof-add-${id}`);
+    const code = (input && input.value ? input.value : '').trim();
+    if (!code) return;
+
+    const resultat = ajouterCodeCordee(cordeesData, id, code);
+    if (resultat.erreur) { alert(resultat.erreur); return; }
+
+    cordeesData = resultat.data;
+    afficherCordees();
+    try { await enregistrerCordeeClasse(cordeesClasse, id, resultat.data.groupes[id]); } catch (err) { console.error('[escalade] Ajout impossible :', err); }
+};
+
+window.escaladeProfSupprimerCordee = async function (id) {
+    if (!cordeesClasse) return;
+    const cordee = cordeesListe(cordeesData).find(c => c.id === id);
+    if (!cordee) return;
+    if (!confirm(`Dissoudre ${cordee.label} ? Les ${cordee.codes.length} grimpeurs devront recomposer une cordée au kiosk.`)) return;
+
+    const suivant = { ...cordeesData, groupes: { ...(cordeesData.groupes || {}) } };
+    delete suivant.groupes[id];
+    cordeesData = suivant;
+    afficherCordees();
+    try { await dissoudreCordee(cordeesClasse, id); } catch (err) { console.error('[escalade] Dissolution impossible :', err); }
+};
+
+window.escaladeProfViderCordees = async function () {
+    const cl = cordeesClasse || document.getElementById('selectClasse')?.value || '';
+    if (!cl) return alert('Sélectionnez une classe.');
+    if (!confirm(`Effacer TOUTES les cordées de ${cl} ?\nLes élèves devront les recomposer au kiosk.`)) return;
+
+    cordeesData = {};
+    afficherCordees();
+    try { await viderCordeesClasse(cl); } catch (err) { console.error('[escalade] Effacement impossible :', err); }
+};
 
 // ============================================================
 // LIVE / TV
@@ -357,7 +470,7 @@ export function renderTV(classe) {
 // ============================================================
 // ALIAS POUR COMPATIBILITÉ AVEC activities.js
 // ============================================================
-export const generateEscaladeTeams = generateTeams;
+export const generateEscaladeTeams = null; // plus de génération automatique : les cordées se composent au kiosk
 export const initEscaladeProf = initProf;
 export const transmettreEscalade = transmettre;
 
@@ -365,14 +478,7 @@ export const transmettreEscalade = transmettre;
 // EXPOSITION DES FONCTIONS GLOBALES (compatibilité HTML)
 // ============================================================
 
-window.initEscaladeInterface = initEscaladeInterface;
-window.populateReserveEscalade = populateReserveEscalade;
-window.initSortableEscalade = initSortableEscalade;
-window.loadEscaladeAssignments = loadEscaladeAssignments;
-window.exportEscaladeConfig = exportEscaladeConfig;
-window.importEscaladeConfig = importEscaladeConfig;
-window.saveEscaladeAssignments = saveEscaladeAssignments;
-window.updateRanks = updateRanks;
+window.initCordeesEscalade = initCordeesEscalade;
 window.transmettreConfigBloc = transmettreConfigBloc;
 
 // ============================================================
@@ -386,7 +492,6 @@ export function registerEscaladeModule() {
         initProf,
         initKiosk,
         transmettre,
-        generateTeams,
         renderLive,
         renderTV,
         isDefault: false,
@@ -394,6 +499,7 @@ export function registerEscaladeModule() {
             cleanupBlocProf();
             cleanupSuiviProf();
             cleanupContratsProf();
+            cleanupCordeesEscalade();
             console.log('[Escalade] Nettoyage effectué');
         }
     });
@@ -413,7 +519,6 @@ export default {
     initProf,
     initKiosk,
     transmettre,
-    generateTeams,
     renderLive,
     renderTV,
     registerEscaladeModule

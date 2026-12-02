@@ -4,7 +4,8 @@
 // RGPD : performances anonymes ; résolution code -> élève en local.
 
 import { getExistingEleves, getPhotoUrl } from '../../services/admin-service.js';
-import { listenAcrosportConfig, listenAcrosportPerformances } from './acrosport-firebase.js';
+import { listenAcrosportConfig, listenAcrosportPerformances, listenAcrosportGroupesComposes } from './acrosport-firebase.js';
+import { groupesComposesAffichage } from './acrosport-groupes.js';
 import { palierGroupe, couvertureRoles } from './acrosport-core.js';
 import { getCurrentClasse } from '../../core/live-engine.js';
 
@@ -58,10 +59,11 @@ export function renderAcrosportTV(container, classe) {
 
     let config = {};
     let performances = {};
+    let composes = {};
     let loaded = 0;
 
     function essayerRendu() {
-        if (loaded >= 2) renderTV(container, classe, config, performances);
+        if (loaded >= 3) renderTV(container, classe, config, performances, composes);
     }
 
     const unsubConfig = listenAcrosportConfig(classe, (cfg) => {
@@ -74,17 +76,25 @@ export function renderAcrosportTV(container, classe) {
         loaded++;
         essayerRendu();
     });
+    // Groupes composés au kiosk (nœud séparé de `config`).
+    const unsubComposes = listenAcrosportGroupesComposes(classe, (data) => {
+        composes = data || {};
+        loaded++;
+        essayerRendu();
+    });
 
     currentUnsub = () => {
         try { unsubConfig && unsubConfig(); } catch (e) { /* noop */ }
         try { unsubPerf && unsubPerf(); } catch (e) { /* noop */ }
+        try { unsubComposes && unsubComposes(); } catch (e) { /* noop */ }
     };
     return currentUnsub;
 }
 
-function renderTV(container, classe, config, performances) {
+function renderTV(container, classe, config, performances, composes) {
     const paliers = config.paliers || [];
-    const groupes = config.groupes || [];
+    // Groupes du glisser-déposer (transmis) + groupes composés par les élèves.
+    const groupes = (config.groupes || []).concat(groupesComposesAffichage(composes));
 
     if (!groupes.length) {
         container.innerHTML = '<p style="text-align:center;color:#64748b;margin-top:50px;">Aucun groupe transmis. Transmettez la configuration aux iPads.</p>';

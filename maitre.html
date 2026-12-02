@@ -48,6 +48,14 @@
         [class*="bg-slate-700"] { background-color: #e2e8f0 !important; }
         [class*="bg-slate-600"] { background-color: #cbd5e1 !important; }
 
+        /* bg-slate-950 n'est PAS éclairci (pastilles et champs des cartes élèves
+           Acrosport) : il reste noir, donc ses textes blancs doivent rester
+           blancs — sinon .text-white ci-dessous les rend invisibles (noir sur
+           noir). Les deux formes sont couvertes : élément portant lui-même les
+           deux classes (input) et descendants (pastille > nom). */
+        [class*="bg-slate-950"].text-white,
+        [class*="bg-slate-950"] .text-white { color: #ffffff !important; }
+
         /* Textes clairs (prévus pour fond sombre) → foncés */
         .text-white { color: #0f172a !important; }
         .text-slate-100, .text-slate-200 { color: #0f172a !important; }
@@ -308,34 +316,21 @@
             <div id="viewEscaladeSettings" class="hidden space-y-4">
                 <div id="escalade-classic-block">
                 <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
-                    <div class="flex justify-between items-center mb-4">
-                        <h3 class="font-black text-blue-400 uppercase text-sm">Groupes d'escalade</h3>
-                        <button onclick="generateTeams()" class="btn-success text-xs uppercase">🔄 Générer Escalade</button>
-                    </div>
-                    <p class="text-xs text-slate-400 mb-4">Glissez les élèves dans les colonnes (A, B, C...). Le numéro à droite indique son rang (ex: B2).</p>
-                    <div class="flex flex-wrap gap-2 mb-4">
-                        <button onclick="exportEscaladeConfig()" class="bg-emerald-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-emerald-400">⬇️ Exporter JSON</button>
-                        <button onclick="document.getElementById('importEscaladeFile').click()" class="bg-slate-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-slate-400">⬆️ Importer JSON</button>
-                        <input type="file" id="importEscaladeFile" class="hidden" onchange="importEscaladeConfig(event)">
-                    </div>
-                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                        <div class="bg-slate-900 p-4 rounded-2xl border-2 border-dashed border-slate-600">
-                            <h4 class="font-bold text-slate-400 uppercase text-xs mb-3">Réserve</h4>
-                            <div class="flex gap-2">
-                                <div class="flex-1">
-                                    <div class="text-xs font-bold text-blue-400 uppercase mb-1">👦 Garçons</div>
-                                    <div id="reserveEscaladeGarcons" class="flex flex-col gap-1 min-h-[100px] border border-blue-800/30 rounded-lg p-1"></div>
-                                </div>
-                                <div class="flex-1">
-                                    <div class="text-xs font-bold text-rose-400 uppercase mb-1">👩 Filles</div>
-                                    <div id="reserveEscaladeFilles" class="flex flex-col gap-1 min-h-[100px] border border-rose-800/30 rounded-lg p-1"></div>
-                                </div>
-                            </div>
+                    <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
+                        <h3 class="font-black text-blue-400 uppercase text-sm">Cordées composées</h3>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button onclick="window.initCordeesEscalade()" class="bg-slate-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-slate-400 active:scale-95">🔄 Actualiser</button>
+                            <button onclick="window.escaladeProfViderCordees()" class="bg-red-700 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-red-400 active:scale-95">🗑️ Tout effacer</button>
                         </div>
-                        <div class="lg:col-span-2">
-                            <h4 class="font-bold text-slate-400 uppercase text-xs mb-3">Groupes</h4>
-                            <div id="postesGridEscalade" class="grid grid-cols-3 md:grid-cols-4 gap-4"></div>
-                        </div>
+                    </div>
+                    <p class="text-xs text-slate-400 mb-4">
+                        Les élèves composent leurs cordées au kiosk : ils saisissent leur code personnel puis celui de 1 à 3 camarades
+                        (<b>2 à 4 grimpeurs</b>). Aucun rôle n'est à gérer : grimpeur, assureur et contre-assureur tournent naturellement.
+                        Ils peuvent modifier leur cordée à tout moment (bouton <b>✏️ Ma cordée</b> sur l'écran de montée).
+                        Tu peux ici corriger une cordée (ajouter/retirer un élève) ou la dissoudre. Les noms affichés ne quittent jamais cet ordinateur.
+                    </p>
+                    <div id="escaladeCordeesProf" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                        <p class="text-slate-500 text-xs">Chargement…</p>
                     </div>
                 </div>
                 </div>
@@ -515,39 +510,10 @@
 
 
 <!-- PARAMÈTRES ACROSPORT -->
-<div id="viewAcrosportSettings" class="hidden space-y-4">
-    <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
-        <div class="flex justify-between items-center mb-4">
-            <h3 class="font-black text-blue-400 uppercase text-sm">Groupes d'acrosport</h3>
-            <button onclick="generateTeams()" class="btn-success text-xs uppercase">🔄 Générer Acrosport</button>
-        </div>
-        <p class="text-xs text-slate-400 mb-4">Glissez les élèves dans les colonnes (A, B, C...). Le numéro à droite indique son rang dans le groupe. Les rôles (Porteur / Voltigeur / Joker) se choisissent ensuite figure par figure.</p>
-        <div class="flex flex-wrap gap-2 mb-4">
-            <button onclick="exportAcrosportConfig()" class="bg-emerald-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-emerald-400">⬇️ Exporter JSON</button>
-            <button onclick="document.getElementById('importAcrosportFile').click()" class="bg-slate-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-slate-400">⬆️ Importer JSON</button>
-            <input type="file" id="importAcrosportFile" class="hidden" onchange="importAcrosportConfig(event)">
-        </div>
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div class="bg-slate-900 p-4 rounded-2xl border-2 border-dashed border-slate-600">
-                <h4 class="font-bold text-slate-400 uppercase text-xs mb-3">Réserve</h4>
-                <div class="flex gap-2">
-                    <div class="flex-1">
-                        <div class="text-xs font-bold text-blue-400 uppercase mb-1">👦 Garçons</div>
-                        <div id="reserveAcrosportGarcons" class="flex flex-col gap-1 min-h-[100px] border border-blue-800/30 rounded-lg p-1"></div>
-                    </div>
-                    <div class="flex-1">
-                        <div class="text-xs font-bold text-rose-400 uppercase mb-1">👩 Filles</div>
-                        <div id="reserveAcrosportFilles" class="flex flex-col gap-1 min-h-[100px] border border-rose-800/30 rounded-lg p-1"></div>
-                    </div>
-                </div>
-            </div>
-            <div class="lg:col-span-2">
-                <h4 class="font-bold text-slate-400 uppercase text-xs mb-3">Groupes</h4>
-                <div id="postesGridAcrosport" class="grid grid-cols-3 md:grid-cols-4 gap-4"></div>
-            </div>
-        </div>
-    </div>
-</div>
+<!-- Les groupes se composent UNIQUEMENT au kiosk par les élèves.
+     acrosport-prof.js injecte ici #acrosport-prof-container
+     (onglets Validation / Groupes / Config). -->
+<div id="viewAcrosportSettings" class="hidden space-y-4"></div>
 
 <!-- ONGLET 3 : LIVE -->
 <div id="viewLive" class="hidden space-y-4">

@@ -247,7 +247,7 @@ export function normaliserEscalade(classe, montees = {}) {
             prof: getProfCode(),
             classe,
             activite: 'escalade',
-            code: m.groupe && m.role ? `${m.groupe}${m.role}` : '',
+            code: m.code ? String(m.code) : (m.groupe && m.role ? `${m.groupe}${m.role}` : ''),
             voie_num: m.voie_num ?? null,
             couleur: m.couleur ?? '',
             cotation: m.cotation ?? '',

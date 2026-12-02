@@ -79,12 +79,14 @@ export function setLocalMapping(classe, mapping) {
 export function getEleveIdFromCode(code, classe) {
     const cls = classe || getCurrentClasse();
     if (!cls) return null;
+    const cible = String(code ?? '').trim();
+    if (!cible) return null;
     const localMap = getLocalMapping(cls);
     // Format 1 : plat (ex: "504_A1")
-    const cleComplete = `${cls}_${code}`;
+    const cleComplete = `${cls}_${cible}`;
     if (localMap[cleComplete]) return localMap[cleComplete];
     // Format 2 : imbriqué (ex: "504_A" -> ["ID1","ID2"])
-    const match = code.match(/^([A-Z]+)(\d+)$/);
+    const match = cible.match(/^([A-Z]+)(\d+)$/);
     if (match) {
         const lettre = match[1];
         const index = parseInt(match[2]) - 1;
@@ -93,7 +95,11 @@ export function getEleveIdFromCode(code, classe) {
             if (localMap[cleImbriquee][index]) return localMap[cleImbriquee][index];
         }
     }
-    return null;
+    // Format 3 : code PERSONNEL (codeAutoEval) — escalade, acrosport, danse…
+    // Le roster local est la seule source ; aucun nom ne circule.
+    const eleves = JSON.parse(localStorage.getItem(`eps_arena_eleves_${cls}`) || '[]');
+    const trouve = eleves.find(e => e && String(e.codeAutoEval ?? '').trim() === cible);
+    return trouve ? trouve.id : null;
 }
 
 export function getNomFromCode(code, classe) {
