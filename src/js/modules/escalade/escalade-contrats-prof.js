@@ -9,7 +9,8 @@ import { getEtab, db, ref, set } from '../../core/firebase-service.js';
 import {
     listenContratsConfig,
     setContratsConfig,
-    listenContratsEvaluations
+    listenContratsEvaluations,
+    getContratsConfigSnapshot
 } from './escalade-contrats-firebase.js';
 import { construireConfigContratsDefaut, EPREUVES_GRIMPEUR, COTATION_CHIFFRES } from './escalade-contrats-config.js';
 import { cibleEpreuve } from './escalade-contrats-core.js';
@@ -19,18 +20,92 @@ const STORAGE_RESULTATS = 'eps_arena_escalade_contrats_resultats';
 
 let currentClasse = '';
 let config = null;
+// Classe à laquelle appartient `config` : empêche de transmettre la config
+// d'une classe vers une autre.
+let classeConfig = '';
 let evaluations = {};
 let resultats = [];
 let configListener = null;
 let evaluationsListener = null;
 let onglet = 'config'; // 'config' | 'seance' | 'sequence'
 
+// Une config est exploitable si elle porte au moins un rôle décrit.
+// `{}` (chemin Firebase vide) et `{ activite: ... }` ne le sont pas.
+function configValide(cfg) {
+    return !!(cfg && Array.isArray(cfg.roles) && cfg.roles.length > 0);
+}
+
+// Migration v2 : le contre-assureur (Orange) devient un RÔLE À PART, en
+// parallèle de l'assureur (Vert → Bleu → Rouge → Noir). Deux maquettes sont
+// concernées :
+//  · la maquette « 4 niveaux » où l'Orange était encore le 1er niveau de
+//    l'assureur ;
+//  · la maquette d'origine (5 niveaux dont Vert, sans aucun titre).
+// Un kiosk resté sur l'une de ces maquettes afficherait un rôle manquant ou un
+// Orange mal placé : on rétablit les deux rôles. Rien n'est écrit sur Firebase
+// tant que le prof ne clique pas « Transmettre ».
+let migrationAssureur = false;
+
+// Exportée pour être vérifiable hors interface (harnais de test) : la
+// migration ne touche que la config en mémoire, elle n'écrit rien.
+export function migrerConfig(cfg) {
+    if (!configValide(cfg)) return cfg;
+
+    const defauts = construireConfigContratsDefaut().roles;
+    const roleDefaut = defauts.find(r => r.id === 'assureur');
+    const contreDefaut = defauts.find(r => r.id === 'contre-assureur');
+
+    const role = cfg.roles.find(r => r && r.id === 'assureur');
+    const dejaSepare = cfg.roles.some(r => r && r.id === 'contre-assureur');
+    const contrats = Array.isArray(role?.contrats) ? role.contrats : null;
+
+    // Orange encore rattaché à l'assureur : c'est l'ancienne maquette.
+    const orangeDansAssureur = !!contrats && contrats.some(c => c && c.id === 'orange');
+    // Maquette d'origine : un Vert, aucun titre de niveau.
+    const ancienneMaquette = !!contrats
+        && contrats.some(c => c && c.id === 'vert')
+        && contrats.every(c => !c.titre);
+
+    if (dejaSepare && !orangeDansAssureur && !ancienneMaquette) return cfg;
+
+    // 1. Le rôle contre-assureur (Orange) est créé une seule fois, juste après
+    //    le grimpeur (l'ordre des rôles est celui du kiosk).
+    if (!dejaSepare) {
+        const idxGrimpeur = cfg.roles.findIndex(r => r && r.id === 'grimpeur');
+        cfg.roles.splice(idxGrimpeur >= 0 ? idxGrimpeur + 1 : 0, 0, {
+            ...contreDefaut,
+            contrats: contreDefaut.contrats
+        });
+    }
+
+    // 2. L'assureur retrouve ses 4 niveaux (Vert, Bleu, Rouge, Noir).
+    if (role) {
+        if (orangeDansAssureur || ancienneMaquette) role.contrats = roleDefaut.contrats;
+        if (!role.label) role.label = roleDefaut.label;
+    }
+
+    migrationAssureur = true;
+    return cfg;
+}
+
 // ============================================================
 // INITIALISATION
 // ============================================================
 export function initContratsProf(classe) {
     if (!classe) return;
+    // Changement de classe : on repart d'une config neuve (sinon la config de
+    // la classe précédente serait transmise / affichée pour la nouvelle).
+    if (classe !== currentClasse) {
+        config = null;
+        evaluations = {};
+        resultats = [];
+    }
     currentClasse = classe;
+
+    // Config par défaut disponible IMMÉDIATEMENT : la transmission ne doit pas
+    // dépendre de l'arrivée du listener Firebase (cause du kiosk vide).
+    if (!configValide(config)) config = construireConfigContratsDefaut();
+    classeConfig = classe;
 
     let container = document.getElementById('contrats-prof-container');
     if (!container) {
@@ -46,7 +121,9 @@ export function initContratsProf(classe) {
     if (evaluationsListener) evaluationsListener();
 
     configListener = listenContratsConfig(classe, (data) => {
-        config = data && data.roles ? data : construireConfigContratsDefaut();
+        // `{}` (config jamais enregistrée) ou config incomplète -> défaut.
+        config = configValide(data) ? migrerConfig(data) : construireConfigContratsDefaut();
+        classeConfig = classe;
         resultats = lireResultatsClasse(classe);
         afficherInterface();
     });
@@ -179,6 +256,15 @@ function renderConfig() {
 
     el.innerHTML = `
         <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-4">
+            ${migrationAssureur ? `
+            <div class="bg-amber-900/40 border border-amber-700 rounded-xl p-3">
+                <p class="text-xs font-black text-amber-300">🔄 Contrats mis à jour : deux rôles séparés</p>
+                <p class="text-[11px] text-amber-200/90">
+                    Le <b>contre-assureur</b> (Orange) devient un rôle à part entière, en parallèle de
+                    l'<b>assureur</b> (Vert → Bleu → Rouge → Noir). Validation « toutes les compétences notées 3 ».
+                    Clique sur <b>📡 Transmettre</b> pour envoyer aux iPads.
+                </p>
+            </div>` : ''}
             <div class="grid grid-cols-2 gap-3">
                 <div>
                     <label class="text-xs font-bold text-slate-400 uppercase">Nb dégaines max (sommet)</label>
@@ -219,6 +305,8 @@ function contratHTML(roleId, c, ci) {
                     <input value="${c.label}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'label', this.value)"
                            class="flex-1 bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm font-black text-white">
                 </div>
+                <input value="${c.titre || ''}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'titre', this.value)"
+                       placeholder="Titre du niveau affiché à l'élève" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-black text-white">
                 <input value="${c.descriptif || ''}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'descriptif', this.value)"
                        placeholder="Descriptif du contrat" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-bold text-white">
                 <div class="space-y-2">${epreuvesHTML}</div>
@@ -234,15 +322,14 @@ function contratHTML(roleId, c, ci) {
                 <input value="${c.label}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'label', this.value)"
                        class="flex-1 bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm font-black text-white">
             </div>
+            <input value="${c.titre || ''}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'titre', this.value)"
+                   placeholder="Titre du niveau affiché à l'élève" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-black text-white">
             <input value="${c.descriptif || ''}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'descriptif', this.value)"
                    placeholder="Descriptif du contrat" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-bold text-white">
-            <div>
-                <label class="text-xs text-slate-400 uppercase">Seuil de validation (somme des notes 1-3)</label>
-                <input type="number" min="0" value="${c.seuil ?? 0}"
-                       onchange="window.contratsSetContrat('${roleId}', ${ci}, 'seuil', parseInt(this.value))"
-                       class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 font-bold text-white">
-            </div>
-            <p class="text-[10px] text-slate-500">${(c.competences || []).length} compétence(s) — ${(c.competences || []).map(x => x.label).join(' · ')}</p>
+            <p class="text-[10px] font-bold text-emerald-400">
+                Validation : ${(c.competences || []).length} compétence(s), toutes notées 3 · Sans hésitation (pas de seuil).
+            </p>
+            <p class="text-[10px] text-slate-500">${(c.competences || []).map(x => x.label).join(' · ')}</p>
         </div>
     `;
 }
@@ -632,21 +719,63 @@ function ficheLigneEvaluation(ev, roles) {
 // ============================================================
 // TRANSMISSION (activité dédiée) + ENREGISTREMENT MODULE
 // ============================================================
-window.contratsTransmettre = async function() {
-    if (!currentClasse) return alert('Sélectionne une classe.');
-    if (!config) return;
+// Transmission vers le kiosk.
+// - `classe` peut venir de l'extérieur (bouton global « Transmettre », qui
+//   appelle `module.transmettre(classe)`), sinon on retombe sur la classe
+//   courante du panneau Contrats.
+// - `options.silencieux` évite les alertes quand la transmission est chaînée
+//   par un autre bouton (le récapitulatif est alors affiché par l'appelant).
+// - Filet de sécurité : si la config n'a pas encore été reçue de Firebase
+//   (ou n'a jamais été enregistrée), on transmet la config PAR DÉFAUT. Sans
+//   cela, la config escalade-contrats n'était pas écrite, le kiosk recevait
+//   `{}` et affichait un module vide.
+window.contratsTransmettre = async function(classe, options = {}) {
+    const silencieux = !!(options && options.silencieux);
+    const cible = classe
+        || currentClasse
+        || document.getElementById('selectClasse')?.value
+        || '';
+
+    if (!cible) {
+        const msg = 'Sélectionne une classe.';
+        if (!silencieux) alert(msg);
+        throw new Error(msg);
+    }
 
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
     const baseProf = `${getEtab()}/profs/${profCode}`;
 
     try {
-        await setContratsConfig(currentClasse, config);
-        await set(ref(db, `${baseProf}/${currentClasse}/config`), { activite: 'escalade-contrats' });
-        await set(ref(db, `${baseProf}/active_classes/${currentClasse}`), true);
-        alert('✅ Contrats transmis aux iPads !');
+        // Config à publier : celle de la classe ciblée. Si le panneau affiche
+        // une autre classe (ou si la config n'est pas encore arrivée), on relit
+        // celle de la cible sur Firebase, sinon la config par défaut.
+        let cfg = config;
+        if (classeConfig !== cible || !configValide(cfg)) {
+            const stockee = await getContratsConfigSnapshot(cible);
+            cfg = configValide(stockee) ? migrerConfig(stockee) : construireConfigContratsDefaut();
+        }
+        if (cible === currentClasse) {
+            config = cfg;
+            classeConfig = cible;
+        }
+
+        // 1. La config du module (lue par le kiosk, le Live et la TV).
+        await setContratsConfig(cible, cfg);
+        // 2. L'activité : c'est elle qui route le kiosk vers les Contrats.
+        await set(ref(db, `${baseProf}/${cible}/config`), { activite: 'escalade-contrats' });
+        // 3. La classe devient visible dans le sélecteur du kiosk.
+        await set(ref(db, `${baseProf}/active_classes/${cible}`), true);
+        // La maquette est désormais publiée : le bandeau de migration n'a plus lieu d'être.
+        if (migrationAssureur) {
+            migrationAssureur = false;
+            afficherInterface();
+        }
+        if (!silencieux) alert('✅ Contrats transmis aux iPads !');
+        return { ok: true, classe: cible };
     } catch (err) {
-        console.error(err);
-        alert(`❌ Erreur transmission : ${err.message}`);
+        console.error('[Contrats] Erreur transmission :', err);
+        if (!silencieux) alert(`❌ Erreur transmission : ${err.message}`);
+        throw err;
     }
 };
 
@@ -657,7 +786,7 @@ export function registerContratsModule() {
         icon: '⛰️',
         initProf: initContratsProf,
         initKiosk: (classe) => import('./escalade-contrats-kiosk.js').then(m => m.initContratsKiosk(classe)),
-        transmettre: (classe) => { currentClasse = classe; return window.contratsTransmettre(); },
+        transmettre: (classe) => window.contratsTransmettre(classe),
         isDefault: false,
         cleanup: cleanupContratsProf
     };

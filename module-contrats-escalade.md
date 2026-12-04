@@ -11,7 +11,9 @@ pédagogique** où chaque élève progresse à travers des **niveaux** (appelés
 « contrats »), inspirés d'une progression par « permis ».
 
 **Principe** : l'élève choisit librement son niveau de départ, mais n'obtient le
-« badge » du niveau qu'après avoir validé **toutes ses épreuves**.
+« badge » du niveau qu'après avoir validé **toutes ses épreuves**. Seul
+l'**assureur** fait exception : ses niveaux se **débloquent dans l'ordre**
+(Vert → Bleu → Rouge → Noir, cf. § 4).
 
 ## 2. La pédagogie : les 5 niveaux du grimpeur
 
@@ -55,35 +57,131 @@ Le niveau est atteint quand le **score parlant ≥ objectif**.
 
 ## 4. Les rôles et les contrats
 
-- **Grimpeur** : contrats « score parlant » (dégaines, erreurs, cotation).
-- **Assureur** : contrats « échelle 1-3 » (compétences : s'équiper, s'encorder,
-  installer le frein, assurer en 5 temps, enrayer une chute…), validés par un
-  **seuil** (somme des notes 1-3).
+- **Grimpeur** : contrats « score parlant » (dégaines, erreurs, cotation),
+  validés quand le score parlant atteint l'objectif du contrat.
+- **Contre-assureur** et **Assureur** : deux rôles **parallèles**, et non deux
+  étapes successives. Un débutant travaille les **deux dès la première
+  séance** : il contre-assure en **Orange** et assure en **Vert**. Chacun a son
+  échelle, ses contrats et sa progression — le kiosk les affiche côte à côte.
+  - **Contre-assureur** — la deuxième paire de mains, celle qui ne touche pas à
+    la corde mais qui rend la chute impossible (un seul niveau : Orange).
+  - **Assureur** — celui qui gère la corde : Vert → Bleu → Rouge → Noir, avec un
+    **déverrouillage séquentiel**. Le **Vert est le niveau d'entrée** ; chaque
+    niveau suivant ne s'ouvre qu'une fois le précédent **validé** (Bleu après
+    Vert, Rouge après Bleu, Noir après Rouge). Le **grimpeur**, lui, garde le
+    choix entièrement libre (plusieurs contrats par couleur, progression non
+    linéaire).
+  Les deux rôles utilisent des contrats « échelle 1-3 » : chaque compétence est
+  notée **1 · Non**, **2 · Hésitation**, **3 · Sans hésitation**.
+  **Règle de validation : TOUTES les compétences du contrat doivent être notées
+  3.** Il n'y a donc **plus de seuil** (ni dans le calcul, ni dans l'interface
+  prof) : un contrat « échelle » n'est pas « presque validé ».
 - **Citoyen** : rôle **optionnel** (désactivé par défaut) sur la sécurité
-  passive / le comportement.
+  passive / le comportement, validé selon la même règle.
 
-Un **contrat** est défini par : couleur, titre, emoji, descriptif, et une liste
-d'**épreuves** (type, type d'erreur, objectif).
+Un **contrat** est défini par : couleur, **titre de niveau** (affiché à
+l'élève : kiosk de saisie et de progression), emoji, descriptif, et une liste
+d'**épreuves** (mode grimpeur) ou de **compétences** (mode échelle).
+
+### Les niveaux du contre-assureur et de l'assureur
+
+| Rôle | Niveau | Titre | Emoji | Compétences |
+|---|---|---|---|---|
+| Contre-assureur | Orange | *Contre-assureur* | 🟠 | `contre-corde-molle`, `contre-noeud` |
+| Assureur | Vert | *Mon matériel est prêt* | 🟢 | `s-equiper`, `s-encorder`, `frein`, `equilibrer`, `verifier` |
+| Assureur | Bleu | *J'assure en moulinette en hauteur* | 🔵 | `communiquer`, `cinq-temps`, `preparer-descente`, `assurer-descente`, `enrayer-chute`, `proche-mur`, `vigilant` |
+| Assureur | Rouge | *J'assure en moulinette haute, confortablement* | 🔴 | `lateral`, `tension-moulinette` |
+| Assureur | Noir | *Assurer et grimper en tête* | ⚫ | `preparer-corde`, `placer-frein`, `parer`, `sortir-couloir`, `tension-tete`, `bloquer-tete`, `vigilant`, `grimpeur-mousquetonner`, `grimpeur-communiquer`, `grimpeur-chuter` |
+
+Les deux compétences du **contre-assureur** décrivent son vrai travail (les
+identifiants n'ont pas changé, aucune migration n'est nécessaire) :
+- `contre-corde-molle` — « Contre-assurer avec une corde **juste molle** et en se
+  déplaçant **selon l'assureur** » (il suit l'assureur ; ni corde tendue, ni
+  accordéon) ;
+- `contre-noeud` — « **Faire et défaire** le nœud de sécurité ».
+
+Le **verrouillage** des niveaux de l'assureur est appliqué côté kiosk
+(`niveauxBloques()`, `escalade-contrats-kiosk.js`) : un niveau non débloqué
+s'affiche **grisé, avec un cadenas 🔒 et la consigne « Valide d'abord <niveau> »**,
+et n'est pas cliquable (`disabled`). Le déblocage est aussi **immédiat après une
+validation**, sans attendre le retour de Firebase : l'enchaînement
+« ➡️ Contrat suivant » reste donc cohérent.
+
+Le partage est **horizontal** : le **Vert** ne parle que du **matériel**
+(s'équiper, s'encorder, installer le frein, équilibrer, vérifier la chaîne) ;
+le **Bleu** ne parle que de l'**action d'assurer** (communiquer, 5 temps,
+descente, chute, placement). Aucune compétence n'est évaluée deux fois.
+
+Points volontairement **distincts** (deux compétences, pas une) :
+- `proche-mur` (placement : rester à distance du mur) ≠ `vigilant`
+  (attention continue pendant toute la montée) ;
+- `tension-moulinette` (gestion de la corde en moulinette) ≠ `tension-tete`
+  (longueur de corde à donner en tête).
+
+**Migration v2** : une config de classe encore sur une ancienne maquette
+(l'Orange encore 1er niveau de l'assureur, ou la maquette d'origine à 5 niveaux
+sans titre) est **migrée automatiquement** à l'ouverture du panneau prof : le
+rôle `contre-assureur` est créé, l'assureur retrouve ses 4 niveaux, un
+**bandeau ambre** l'annonce, et rien n'est écrit sur Firebase avant le clic sur
+« 📡 Transmettre ».
+
 
 ## 5. Le flux
 
 ### Kiosk élève (tablette)
 1. Saisie du **numéro personnel** (code anonyme).
-2. Écran **« Ma progression »** : feedback visuel sur les 5 couleurs (mascottes),
-   avec le **niveau atteint** (✓) et le **prochain objectif** (🎯).
-3. Choix du **rôle** (grimpeur / assureur / citoyen).
-4. Choix de la **couleur** puis du **niveau** (numéro).
-5. **Saisie** : dégaines + score erreur (départ à 9, descend) + cotation (si besoin).
-6. **Calcul** du score parlant + validation → **envoi anonyme** vers Firebase, puis
-   **confirmation** (rappel de la progression mise à jour).
+2. Écran **« Ma progression »** : feedback visuel sur les couleurs (mascottes),
+   avec le **niveau atteint** (✓), son **titre** (« Tu es au niveau **Bleu** ·
+   *J'assure en moulinette en hauteur* ») et le **prochain objectif** (🎯). Le
+   bloc est répété pour **chaque rôle actif** (grimpeur, contre-assureur,
+   assureur, citoyen) ; le grimpeur garde toute la largeur, le
+   **contre-assureur** et l'**assureur** sont **côte à côte** (deux colonnes)
+   puisqu'ils progressent en parallèle. Le bloc détaille le **travail à
+   réaliser** pour le niveau visé. Pour un contrat « échelle », il ne liste que
+   les compétences **encore à maîtriser**, d'après la dernière évaluation de ce
+   contrat (« 2/12 déjà maîtrisée(s) — il en reste 10 à réussir »).
+3. Choix du **rôle** (grimpeur / contre-assureur / assureur / citoyen).
+4. Choix de la **couleur** puis du **niveau** (numéro). Pour l'**assureur**, les
+   niveaux pas encore débloqués apparaissent **grisés, avec un 🔒** et la
+   consigne « Valide d'abord Vert / Bleu / Rouge » : seul le prochain niveau de
+   la chaîne est cliquable.
+5. **Saisie** : pour le grimpeur, dégaines + score erreur (départ à 9, descend)
+   + cotation (si besoin) ; pour un contrat « échelle », une note par compétence,
+   avec **rappel de la règle** et compteur (« 7/12 notée(s) · 5 maîtrisée(s) »).
+6. **Validation** → **envoi anonyme** vers Firebase, puis **confirmation**
+   (rappel de la progression mise à jour). Un contrat « échelle » refusé liste
+   explicitement les **compétences à améliorer** (« À améliorer pour valider »).
+7. **Enchaînement** : après une validation, le bouton « ➡️ Contrat suivant »
+   ouvre directement le niveau suivant ; pour les contrats « échelle », seules
+   les compétences **déjà maîtrisées (note 3)** sont reprises (bandeau ambre,
+   bouton « Tout effacer ») — une note 1 ou 2 doit être rejouée. Un échec propose
+   « 🔁 Réessayer » (saisie conservée).
+
+Le kiosk démarre avec la **config par défaut** et bascule sur la config du prof
+dès sa réception : il ne peut plus rester vide si rien n'a été transmis.
 
 ### Prof (maître)
 - **Config** : paramétrage (nb de dégaines max = sommet, codes erreurs libres,
-  rôles, contrats, couleurs, titres, emojis, images).
+  rôles, contrats, couleurs, **titres de niveau**, descriptifs, emojis, images).
+  Pour un contrat « échelle », l'interface rappelle la règle (« toutes les
+  compétences notées 3 · Sans hésitation ») : **plus de champ seuil**.
 - **Séance** : suivi en direct, avec **validation prof (carré) au-dessus de
   l'auto-éval élève (rond)**.
 - **Séquence** : progression multi-séances.
 - **Fiche élève** : détail complet par rôle et par séance.
+- **Transmettre** : publie `escalade-contrats/config`, l'activité
+  (`config.activite = 'escalade-contrats'`) et `active_classes`. Si aucune config
+  n'a jamais été enregistrée, c'est la **config par défaut** qui est publiée
+  (avant, la transmission ne faisait rien : le kiosk affichait un module vide).
+  Une erreur d'écriture est remontée à l'appelant (bouton global « Transmettre »).
+
+### Live / TV
+- **Mur des badges** (`escalade-contrats-live.js`) : le clic sur un élève ouvre
+  sa fiche avec, **par rôle**, le badge atteint **et la liste des évaluations
+  réussies** (contrat, séance, score parlant ou nombre de compétences pour un
+  contrat « échelle »).
+- Live et TV retombent sur la **config par défaut** si aucune config n'a été
+  transmise, pour rester cohérents avec le kiosk.
 
 ## 6. Architecture technique
 
@@ -93,6 +191,8 @@ Fichiers (dossier `src/js/modules/escalade/`) :
 - `escalade-contrats-firebase.js` — chemins Firebase + relais anonyme.
 - `escalade-contrats-kiosk.js` — interface élève.
 - `escalade-contrats-prof.js` — interface professeur.
+- `escalade-contrats-live.js` — Live « mur des badges » + fiche détaillée.
+- `escalade-contrats-tv.js` — TV « distribution par couleurs ».
 
 **Conventions** : JavaScript vanilla, modules ES, Tailwind via CDN,
 `localStorage` préfixé `eps_arena_*`, pas de framework.

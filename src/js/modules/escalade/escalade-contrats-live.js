@@ -7,8 +7,9 @@
 import { getExistingEleves, getPhotoUrl } from '../../services/admin-service.js';
 import { listenContratsConfig, listenContratsEvaluations } from './escalade-contrats-firebase.js';
 import { contratAtteint } from './escalade-contrats-core.js';
+import { construireConfigContratsDefaut } from './escalade-contrats-config.js';
 
-const EMOJI_ROLE = { grimpeur: '🧗', assureur: '🛡️', citoyen: '🤝' };
+const EMOJI_ROLE = { grimpeur: '🧗', 'contre-assureur': '🛡️', assureur: '🪢', citoyen: '🤝' };
 
 function echapper(txt) {
     return String(txt ?? '')
@@ -32,7 +33,9 @@ export function renderContratsLive(container, classe) {
     }
 
     const unsubConfig = listenContratsConfig(classe, (cfg) => {
-        config = cfg || {};
+        // Config jamais transmise (`{}`) : on retombe sur la config par défaut,
+        // la même que celle utilisée par le kiosk pour évaluer.
+        config = (cfg && Array.isArray(cfg.roles) && cfg.roles.length) ? cfg : construireConfigContratsDefaut();
         loaded++;
         essayerRendu();
     });
@@ -166,18 +169,37 @@ async function ouvrirFiche(eleve, parCode, roles) {
     const blocsRoles = roles.map(r => {
         const duRole = evs.filter(e => e.role === r.id);
         const badge = contratAtteint(duRole, r.contrats);
-        const nbValides = duRole.filter(e => e.valide).length;
+        const reussies = evaluationsReussies(duRole);
         const emoji = EMOJI_ROLE[r.id] || '';
         const badgeHtml = badge
             ? `<span class="px-2 py-0.5 rounded-full text-xs font-black text-white" style="background:${badge.couleur}">${echapper(badge.label)}${echapper(badge.suffixe)}</span>`
             : '<span class="text-xs font-bold text-slate-500">aucun contrat validé</span>';
+
+        // Détail des évaluations réussies : le professeur voit QUOI a été validé
+        // (et avec quel score), pas seulement un compteur.
+        const lignes = reussies.slice(0, 8).map(ev => {
+            const info = infoContrat(r, ev.contrat);
+            const libelle = info ? `${info.label}${info.suffixe}` : String(ev.contrat ?? '—');
+            const score = detailScore(ev, info?.contrat);
+            return `
+                <li class="flex items-center gap-2 text-[11px]">
+                    <span class="inline-block w-2 h-2 rounded-full shrink-0" style="background:${info?.couleur || '#64748b'}"></span>
+                    <span class="font-bold text-white">${echapper(libelle)}</span>
+                    ${ev.seance !== undefined && ev.seance !== null ? `<span class="text-slate-500">S${echapper(ev.seance)}</span>` : ''}
+                    ${score ? `<span class="ml-auto text-emerald-400 font-black">${echapper(score)}</span>` : ''}
+                </li>`;
+        }).join('');
+
+        const reste = reussies.length > 8 ? `<li class="text-[11px] text-slate-500">+ ${reussies.length - 8} autre(s)</li>` : '';
+
         return `
             <div class="bg-slate-900 p-3 rounded-xl border border-slate-700">
                 <div class="flex items-center justify-between gap-2">
                     <span class="text-sm font-bold text-white">${emoji} ${echapper(r.label)}</span>
                     ${badgeHtml}
                 </div>
-                <div class="text-[11px] text-slate-400 mt-1">${nbValides} évaluation(s) réussie(s)</div>
+                <div class="text-[11px] text-slate-400 mt-1">${reussies.length} évaluation(s) réussie(s)</div>
+                ${lignes ? `<ul class="mt-2 space-y-1 border-t border-slate-800 pt-2">${lignes}${reste}</ul>` : ''}
             </div>`;
     }).join('');
 
@@ -197,4 +219,43 @@ async function ouvrirFiche(eleve, parCode, roles) {
             <div class="space-y-2">${blocsRoles}</div>
         </div>`;
     document.body.appendChild(modal);
+}
+
+// Évaluations réussies, la plus récente d'abord.
+function evaluationsReussies(evs) {
+    return (evs || [])
+        .filter(e => e && e.valide)
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+}
+
+// Numéro + suffixe d'un contrat dans son rôle (même logique que le kiosk).
+function infoContrat(role, contratId) {
+    const contrats = role?.contrats || [];
+    const contrat = contrats.find(c => c.id === contratId);
+    if (!contrat) return null;
+    const memeCouleur = contrats.filter(c => c.label === contrat.label);
+    const numero = memeCouleur.findIndex(c => c.id === contrat.id) + 1;
+    return {
+        contrat,
+        numero,
+        suffixe: memeCouleur.length > 1 ? ` N°${numero}` : '',
+        couleur: contrat.couleur || '#64748b',
+        label: contrat.label
+    };
+}
+
+// Score lisible d'une évaluation réussie (score parlant ou nombre de compétences).
+// Un contrat « échelle » n'a plus de seuil : il n'est validé que si TOUTES ses
+// compétences sont notées 3, d'où l'affichage du nombre de compétences.
+function detailScore(ev, contrat) {
+    if (contrat && contrat.mode === 'grimpeur' && ev.score !== undefined && ev.score !== null) {
+        return String(ev.score);
+    }
+    const notes = ev.notes && typeof ev.notes === 'object' ? Object.values(ev.notes) : [];
+    if (notes.length) {
+        if (contrat && contrat.mode === 'echelle') return `${notes.length} comp.`;
+        const somme = notes.reduce((s, n) => s + (parseInt(n, 10) || 0), 0);
+        return String(somme);
+    }
+    return '';
 }

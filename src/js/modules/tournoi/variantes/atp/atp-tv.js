@@ -68,6 +68,12 @@ function getBareme() {
     return BAREME_DEFAUT;
 }
 
+// Nom affiché + numéro de joueur en jaune (comme dans la vue Live).
+function nomAvecCode(eleve, code) {
+    const nom = eleve ? `${eleve.prenom} ${eleve.nom}` : 'Élève inconnu';
+    return `${nom} <span style="color:#facc15;font-weight:900;">#${code}</span>`;
+}
+
 async function render() {
     const container = document.getElementById('tvGlobe');
     if (!container) return;
@@ -96,7 +102,7 @@ async function render() {
                 <div style="font-size:2.6rem;">${medaille}</div>
                 ${photoHtml}
                 <div style="color:white;font-size:1.25rem;font-weight:900;margin-top:8px;text-align:center;">
-                    ${eleve ? eleve.prenom + ' ' + eleve.nom : 'Code ' + item.code}
+                    ${nomAvecCode(eleve, item.code)}
                 </div>
                 <div style="color:#facc15;font-size:2.3rem;font-weight:900;">${item.points} pts</div>
             </div>`;
@@ -125,7 +131,7 @@ async function render() {
                 <div style="min-width:36px;text-align:center;font-size:1.2rem;font-weight:900;color:#94a3b8;">${item.rang}.</div>
                 ${photoHtml}
                 <div style="min-width:220px;color:white;font-weight:700;">
-                    ${eleve ? eleve.prenom + ' ' + eleve.nom : 'Code ' + item.code}
+                    ${nomAvecCode(eleve, item.code)}
                 </div>
                 <div style="flex:1;background:#1e293b;height:22px;border-radius:11px;overflow:hidden;">
                     <div style="background:linear-gradient(90deg,#3b82f6,#22c55e);width:${pct}%;height:100%;"></div>

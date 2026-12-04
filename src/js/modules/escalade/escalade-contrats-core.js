@@ -89,16 +89,39 @@ export function evaluerEpreuve(saisie, epreuve, nbDegainesMax, cumul) {
 
 /**
  * Score total d'une évaluation « échelle » (somme des notes 1-3).
+ * Sert à l'affichage (fiche prof, Live) : depuis la règle « toutes les
+ * compétences à 3 », la validation ne dépend plus de cette somme.
  */
 export function scoreEchelle(notes, contrat) {
     return (contrat.competences || []).reduce((acc, c) => acc + (notes[c.id] || 0), 0);
 }
 
+// Note exigée sur CHAQUE compétence d'un contrat « échelle ».
+// 3 = « Sans hésitation ». Un contrat sans compétence ne peut pas être validé.
+export const NOTE_MAITRISE = 3;
+
+function noteCompetence(notes, id) {
+    return parseInt(notes?.[id], 10) || 0;
+}
+
+/**
+ * Compétences encore à maîtriser (note < 3), dans l'ordre du contrat.
+ * @returns {string[]} libellés des compétences à retravailler
+ */
+export function competencesAValider(notes, contrat) {
+    return (contrat.competences || [])
+        .filter(c => noteCompetence(notes, c.id) < NOTE_MAITRISE)
+        .map(c => c.label);
+}
+
 /**
  * Valide une saisie « échelle » (notes 1-3 par compétence) contre un contrat.
+ * Règle : TOUTES les compétences du contrat doivent être notées 3.
  */
 export function validerContratEchelle(notes, contrat) {
-    return scoreEchelle(notes, contrat) >= (contrat.seuil || 0);
+    const competences = contrat.competences || [];
+    if (!competences.length) return false;
+    return competences.every(c => noteCompetence(notes, c.id) >= NOTE_MAITRISE);
 }
 
 /**
@@ -117,11 +140,14 @@ export function evaluerContrat(saisie, contrat, nbDegainesMax, cumul) {
         };
     }
 
-    const score = scoreEchelle(saisie.notes || {}, contrat);
+    const notes = saisie.notes || {};
     return {
-        valide: validerContratEchelle(saisie.notes || {}, contrat),
-        score,
-        scoreParlant: null
+        valide: validerContratEchelle(notes, contrat),
+        score: scoreEchelle(notes, contrat),
+        scoreParlant: null,
+        // Compétences à retravailler : sert au kiosk pour dire à l'élève quoi
+        // améliorer (et au Live/prof pour expliquer un refus).
+        competencesAValider: competencesAValider(notes, contrat)
     };
 }
 

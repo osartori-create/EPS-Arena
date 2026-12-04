@@ -10,9 +10,6 @@ let eleveAdversaire = null;
 let scoreEleve = null;
 let scoreAdversaire = null;
 
-const COOLDOWN_MS = 3 * 60 * 1000; // 3 minutes
-const COOLDOWN_KEY = 'eps_arena_atp_last_send';
-
 // ============================================================
 // INITIALISATION
 // ============================================================
@@ -124,16 +121,8 @@ window.atpKValider = async function() {
     const scoreV = Math.max(scoreEleve, scoreAdversaire);
     const scoreP = Math.min(scoreEleve, scoreAdversaire);
 
-    // Anti-triche : cooldown local
-    const cooldowns = JSON.parse(localStorage.getItem(COOLDOWN_KEY) || '{}');
+    // Horodatage du match (sert au recalcul chronologique côté prof)
     const now = Date.now();
-    for (const c of [String(eleveCode), String(eleveAdversaire)]) {
-        const last = cooldowns[c] || 0;
-        if (now - last < COOLDOWN_MS) {
-            const restant = Math.ceil((COOLDOWN_MS - (now - last)) / 1000);
-            return renderSaisie(`⏳ Trop rapide (code #${c}). Attends encore ${restant}s.`, 'amber');
-        }
-    }
 
     // ✅ Lecture Firebase — c'est ICI que ref/db/onValue sont utilisés
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
@@ -175,11 +164,6 @@ window.atpKValider = async function() {
 
     try {
         await push(ref(db, `${baseATP}/matchs`), payload);
-
-        // MàJ cooldown
-        cooldowns[String(eleveCode)] = now;
-        cooldowns[String(eleveAdversaire)] = now;
-        localStorage.setItem(COOLDOWN_KEY, JSON.stringify(cooldowns));
 
         renderSaisie(`✅ Match enregistré !<br>#${codeV} bat #${codeP} · ${scoreV}-${scoreP}<br>+${ptsV} pts / ${ptsP} pts`, 'emerald');
 

@@ -6,8 +6,9 @@
 import { getExistingEleves, getPhotoUrl } from '../../services/admin-service.js';
 import { listenContratsConfig, listenContratsEvaluations } from './escalade-contrats-firebase.js';
 import { contratAtteint } from './escalade-contrats-core.js';
+import { construireConfigContratsDefaut } from './escalade-contrats-config.js';
 
-const EMOJI_ROLE = { grimpeur: '🧗', assureur: '🛡️', citoyen: '🤝' };
+const EMOJI_ROLE = { grimpeur: '🧗', 'contre-assureur': '🛡️', assureur: '🪢', citoyen: '🤝' };
 
 function echapper(txt) {
     return String(txt ?? '')
@@ -58,7 +59,8 @@ export function renderContratsTV(container, classe) {
     }
 
     const unsubConfig = listenContratsConfig(classe, (cfg) => {
-        config = cfg || {};
+        // Config jamais transmise (`{}`) : config par défaut, comme au kiosk.
+        config = (cfg && Array.isArray(cfg.roles) && cfg.roles.length) ? cfg : construireConfigContratsDefaut();
         loaded++;
         essayerRendu();
     });
