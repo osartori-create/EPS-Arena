@@ -7,8 +7,10 @@ import {
     recalculerTout, trierClassement, genererSnapshot,
     calculerMatch, BAREME_DEFAUT, POINTS_INITIAUX,
     getMedaille, formatEcart, getPalier,
-    creeMatriceConfrontations, suggererMatchs
+    creeMatriceConfrontations, suggererMatchs,
+    appliquerAjustements, codesInconnus, matchsAvecCodeInconnu
 } from './atp-core.js';
+import { construireFicheJoueur } from './atp-fiche.js';
 import {
     initTournoiCore, cleanupTournoiCore,
     getJoueursPath, getHistoriquePath, getConfigPath,
@@ -20,6 +22,7 @@ let currentEleves = [];      // [{id, nom, prenom, codeAutoEval}]
 let currentMatchs = {};
 let currentConfig = {};
 let currentJoueursMap = {};
+let currentAjustements = {}; // bonus/malus saisis dans la vue Live
 let unsubs = [];
 let absents = new Set();      // ensemble de codes absents
 let notesEleves = {};         // { code: note }
@@ -110,6 +113,13 @@ export function initProf(classe) {
         recalculerEtRendre();
     }));
 
+    // Bonus / malus saisis par le prof dans la vue Live : ils doivent être
+    // visibles ici aussi pour que Prof, Live et TV affichent le même total.
+    unsubs.push(onValue(ref(db, `${baseATP}/ajustements`), snap => {
+        currentAjustements = snap.val() || {};
+        recalculerEtRendre();
+    }));
+
     // Rendu initial
     recalculerEtRendre();
 
@@ -128,6 +138,18 @@ function recalculerEtRendre() {
     currentJoueursMap = recalculerTout(codes, currentMatchs, bareme);
     chargerEtatLocal();
     rendreProf();
+}
+
+// Classement affiché = base recalculée + ajustements manuels du prof.
+// On travaille sur une copie : currentJoueursMap reste « pur » pour les
+// calculs de barème (saisie d'un match, archive, suggestions).
+function classementAvecAjustements(elevesMap) {
+    const copie = {};
+    Object.keys(currentJoueursMap || {}).forEach(code => {
+        copie[code] = { ...currentJoueursMap[code] };
+    });
+    appliquerAjustements(copie, currentAjustements);
+    return trierClassement(copie, elevesMap);
 }
 
 // ============================================================
@@ -158,7 +180,12 @@ async function rendreProf() {
     }
 
     const elevesMap = elevesParCode(currentEleves);
-    const classement = trierClassement(currentJoueursMap, elevesMap);
+    const classement = classementAvecAjustements(elevesMap);
+
+    // Codes saisis au kiosk qui ne correspondent à aucun élève (fautes de frappe).
+    const codesEleves = currentEleves.map(e => String(e.codeAutoEval)).filter(Boolean);
+    const inconnus = codesInconnus(codesEleves, currentMatchs);
+    const matchsInconnus = new Set(matchsAvecCodeInconnu(codesEleves, currentMatchs));
 
     // Header + boutons
     let html = `
@@ -189,7 +216,21 @@ async function rendreProf() {
                 </div>
             </div>
         </div>
+    `;
 
+    // ⚠️ Diagnostic : des matchs référencent des codes absents de la classe.
+    if (inconnus.length > 0) {
+        html += `
+        <div class="bg-amber-900/20 border-2 border-amber-500 p-3 rounded-2xl mb-4">
+            <p class="text-sm font-black text-amber-400">⚠️ ${matchsInconnus.size} match(s) avec un code inconnu : ${inconnus.map(c => '#' + c).join(', ')}</p>
+            <p class="text-xs text-slate-400 mt-1">
+                Ces matchs sont bien comptés (les codes inconnus apparaissent en « Élève inconnu » dans le classement).
+                Corrige la saisie avec ✏️ dans « Derniers matchs ».
+            </p>
+        </div>`;
+    }
+
+    html += `
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
     `;
 
@@ -211,8 +252,8 @@ async function rendreProf() {
                 <div class="text-2xl min-w-[42px] text-center font-black text-slate-300">${getMedaille(item.rang)}</div>
                 <div class="atp-photo w-10 h-10 rounded-full bg-slate-700 flex items-center justify-center text-lg cursor-pointer" data-id="${eleve ? eleve.id : ''}" onclick="window.atpOuvrirProfil('${item.code}')">👤</div>
                 <div class="flex-1 min-w-0">
-                    <div class="font-bold text-white text-sm truncate cursor-pointer hover:underline" onclick="window.atpOuvrirProfil('${item.code}')">${eleve ? eleve.prenom + ' ' + eleve.nom : 'Code ' + item.code}</div>
-                    <div class="text-[10px] text-slate-500">#${item.code} · ${item.victoires}V-${item.defaites}D · diff ${formatEcart(item.diffPoints)}</div>
+                    <div class="font-bold text-white text-sm truncate cursor-pointer hover:underline" onclick="window.atpOuvrirProfil('${item.code}')">${eleve ? eleve.prenom + ' ' + eleve.nom : '<span class="text-amber-400">Élève inconnu</span>'} <span class="text-yellow-400 font-black ml-1">#${item.code}</span></div>
+                    <div class="text-[10px] text-slate-500">${item.victoires}V-${item.defaites}D · diff ${formatEcart(item.diffPoints)}</div>
                     ${item.serieActuelle >= 3 ? `<div class="text-[10px] text-orange-400 font-bold mt-0.5">🔥 Série : ${item.serieActuelle} victoires</div>` : ''}
                     ${absents.has(item.code) ? '<span class="text-[10px] text-red-400 font-bold ml-1">🚫</span>' : ''}
                 </div>
@@ -247,8 +288,8 @@ async function rendreProf() {
         for (const m of matchsArr) {
             const eV = elevesMap[String(m.codeV)];
             const eP = elevesMap[String(m.codeP)];
-            const nomV = eV ? `${eV.prenom} ${eV.nom}` : `Code ${m.codeV}`;
-            const nomP = eP ? `${eP.prenom} ${eP.nom}` : `Code ${m.codeP}`;
+            const nomV = eV ? `${eV.prenom} ${eV.nom}` : `<span class="text-amber-400">Code ${m.codeV} inconnu</span>`;
+            const nomP = eP ? `${eP.prenom} ${eP.nom}` : `<span class="text-amber-400">Code ${m.codeP} inconnu</span>`;
             const date = new Date(m.timestamp || 0).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
             html += `
@@ -269,7 +310,7 @@ async function rendreProf() {
                                 <span class="text-slate-500">/</span>
                                 <span class="text-red-400 font-bold">${formatEcart(m.ptsP)}</span>
                             </div>
-                            <div class="text-[10px] text-slate-500 mt-0.5">${date}</div>
+                            <div class="text-[10px] text-slate-500 mt-0.5">${date}${matchsInconnus.has(m._key) ? ' · <span class="text-amber-400 font-black">⚠️ code inconnu</span>' : ''}</div>
                         </div>
                         <div class="flex gap-1 flex-shrink-0">
                             <button onclick="window.atpModifierMatch('${m._key}')" class="bg-blue-600 hover:bg-blue-500 px-2 py-1 rounded-lg text-xs font-black text-white">✏️</button>
@@ -286,7 +327,7 @@ async function rendreProf() {
     // ============================================================
     // SUGGESTIONS DE MATCHS + MATRICE DE CONFRONTATIONS
     // ============================================================
-    const suggestions = suggererMatchs(currentJoueursMap, currentMatchs, absents);
+    const suggestions = suggererMatchs(currentJoueursMap, currentMatchs, absents, codesEleves);
 
     html += `
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -405,9 +446,10 @@ function rendu() {
 // PROFIL ÉLÈVE (stats détaillées + note enseignant)
 // ============================================================
 window.atpOuvrirProfil = async function(code) {
-    const eleve = currentEleves.find(e => String(e.codeAutoEval) === String(code));
-    const item = currentJoueursMap[String(code)] || {};
-    const nom = eleve ? `${eleve.prenom} ${eleve.nom}` : `Code ${code}`;
+    const codeTxt = String(code);
+    const eleve = currentEleves.find(e => String(e.codeAutoEval) === codeTxt);
+    const item = currentJoueursMap[codeTxt] || {};
+    const nom = eleve ? `${eleve.prenom} ${eleve.nom}` : '<span class="text-amber-400">Élève inconnu</span>';
 
     const n = Number(item.meilleureSerie) || 0;
     const serieAct = Number(item.serieActuelle) || 0;
@@ -415,7 +457,10 @@ window.atpOuvrirProfil = async function(code) {
     const v = Number(item.victoires) || 0;
     const d = Number(item.defaites) || 0;
     const taux = total > 0 ? Math.round((v / total) * 100) : 0;
-    const pts = Number(item.points) || 0;
+
+    // Total affiché = base recalculée + ajustement manuel éventuel (vue Live).
+    const ajust = Number(currentAjustements[codeTxt]) || 0;
+    const pts = (Number(item.points) || 0) + ajust;
 
     let photoUrl = null;
     if (eleve) { try { photoUrl = await getPhotoUrl(eleve.id); } catch (e) {} }
@@ -423,22 +468,40 @@ window.atpOuvrirProfil = async function(code) {
         ? `<img src="${photoUrl}" class="w-16 h-16 rounded-full object-cover border-2 border-slate-500">`
         : `<div class="w-16 h-16 rounded-full bg-slate-700 flex items-center justify-center text-2xl">👤</div>`;
 
+    // Fiche partagée avec la vue Live : évolution du score + rencontres.
+    const elevesMap = elevesParCode(currentEleves);
+    const fiche = construireFicheJoueur({
+        code: codeTxt,
+        codes: currentEleves.map(e => String(e.codeAutoEval)).filter(Boolean),
+        historique: currentMatchs,
+        bareme: getBareme(currentConfig),
+        ajustement: ajust,
+        resolveNom: (c) => {
+            const eMap = elevesMap[String(c)];
+            return eMap ? `${eMap.prenom} ${eMap.nom}` : null;
+        }
+    });
+
     const modal = document.createElement('div');
     modal.id = 'atp-modal-profil';
     modal.className = 'fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4';
     modal.innerHTML = `
-        <div class="bg-slate-900 p-6 rounded-3xl border-2 border-slate-700 w-full max-w-md">
+        <div class="bg-slate-900 p-6 rounded-3xl border-2 border-slate-700 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
             <div class="flex items-center gap-4 mb-4">
                 ${photoHtml}
-                <div>
-                    <h3 class="text-xl font-black text-white">${nom}</h3>
-                    <p class="text-xs text-slate-400">#${code}</p>
+                <div class="min-w-0">
+                    <h3 class="text-xl font-black text-white truncate">${nom}</h3>
+                    <p class="text-xs text-slate-400">#<span class="text-yellow-400 font-black">${codeTxt}</span></p>
                 </div>
                 <button onclick="document.getElementById('atp-modal-profil').remove()" class="ml-auto bg-slate-700 hover:bg-slate-600 px-3 py-1.5 rounded-xl font-black text-xs text-white">✕</button>
             </div>
 
             <div class="grid grid-cols-2 gap-3 mb-4">
-                <div class="bg-slate-800 p-3 rounded-xl text-center"><div class="text-[10px] text-slate-400 uppercase">Points</div><div class="text-xl font-black ${pts >= 100 ? 'text-emerald-400' : 'text-red-400'}">${pts}</div></div>
+                <div class="bg-slate-800 p-3 rounded-xl text-center">
+                    <div class="text-[10px] text-slate-400 uppercase">Points</div>
+                    <div class="text-xl font-black ${pts >= POINTS_INITIAUX ? 'text-emerald-400' : 'text-red-400'}">${pts}</div>
+                    ${ajust !== 0 ? `<div class="text-[9px] text-amber-400">dont ✏️ ${formatEcart(ajust)}</div>` : ''}
+                </div>
                 <div class="bg-slate-800 p-3 rounded-xl text-center"><div class="text-[10px] text-slate-400 uppercase">V/D</div><div class="text-xl font-black text-white">${v}/{d}</div></div>
                 <div class="bg-slate-800 p-3 rounded-xl text-center"><div class="text-[10px] text-slate-400 uppercase">Taux vict.</div><div class="text-xl font-black text-yellow-400">${taux}%</div></div>
                 <div class="bg-slate-800 p-3 rounded-xl text-center"><div class="text-[10px] text-slate-400 uppercase">Meill. série</div><div class="text-xl font-black text-orange-400">${n}</div></div>
@@ -455,6 +518,8 @@ window.atpOuvrirProfil = async function(code) {
                     <span class="text-slate-400">Diff de points</span><span class="font-black text-white">${formatEcart(item.diffPoints || 0)}</span>
                 </div>
             </div>
+
+            <div class="space-y-2 mb-3">${fiche.html}</div>
 
             <div>
                 <label class="text-xs font-bold text-slate-400 uppercase block mb-1">📝 Note enseignant</label>
@@ -641,8 +706,15 @@ window.atpOuvrirBareme = function() {
     modal.className = 'fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4';
     modal.innerHTML = `
         <div class="bg-slate-900 p-6 rounded-3xl border-2 border-slate-700 w-full max-w-2xl">
-            <h3 class="text-xl font-black text-purple-400 uppercase mb-4">⚙️ Barème ATP</h3>
-            <p class="text-xs text-slate-400 mb-4">Écart = points du vainqueur − points du perdant (avant match)</p>
+            <div class="flex items-start justify-between gap-3 mb-4">
+                <div>
+                    <h3 class="text-xl font-black text-purple-400 uppercase">⚙️ Barème ATP</h3>
+                    <p class="text-xs text-slate-400 mt-1">Écart = points du vainqueur − points du perdant (avant match)</p>
+                </div>
+                <button onclick="window.atpImprimerReglement()" class="bg-blue-600 hover:bg-blue-500 px-3 py-2 rounded-xl font-black text-xs text-white active:scale-95 flex-shrink-0">
+                    🖨️ Imprimer le règlement
+                </button>
+            </div>
             <table class="w-full text-sm">
                 <thead>
                     <tr class="text-slate-400 text-xs uppercase border-b border-slate-600">
@@ -663,6 +735,116 @@ window.atpOuvrirBareme = function() {
         </div>`;
     document.body.appendChild(modal);
     modal.addEventListener('click', e => { if (e.target === modal) modal.remove(); });
+};
+
+// ============================================================
+// IMPRESSION DU RÈGLEMENT (principe + logique écart/points + barème)
+// ============================================================
+window.atpImprimerReglement = function() {
+    // On imprime exactement ce qui est affiché : si la modale est ouverte,
+    // on lit les valeurs saisies (même non encore enregistrées), sinon le barème courant.
+    let bareme = [];
+    let i = 0;
+    while (document.getElementById(`atp-b-min-${i}`)) {
+        bareme.push({
+            ecartMin: parseInt(document.getElementById(`atp-b-min-${i}`).value, 10),
+            ecartMax: parseInt(document.getElementById(`atp-b-max-${i}`).value, 10),
+            ptsV: parseInt(document.getElementById(`atp-b-v-${i}`).value, 10),
+            ptsP: parseInt(document.getElementById(`atp-b-p-${i}`).value, 10)
+        });
+        i++;
+    }
+    const incomplet = bareme.length === 0 ||
+        bareme.some(p => [p.ecartMin, p.ecartMax, p.ptsV, p.ptsP].some(v => Number.isNaN(v)));
+    if (incomplet) bareme = getBareme(currentConfig);
+
+    bareme = [...bareme].sort((a, b) => a.ecartMin - b.ecartMin);
+
+    const lignes = bareme.map(p => {
+        const situation = p.ecartMax < 0
+            ? 'Le vainqueur était moins bien classé (outsider)'
+            : p.ecartMin > 0
+                ? 'Le vainqueur était mieux classé (favori)'
+                : 'Joueurs à égalité de points avant le match';
+        const signeV = p.ptsV > 0 ? '+' + p.ptsV : String(p.ptsV);
+        const signeP = p.ptsP > 0 ? '+' + p.ptsP : String(p.ptsP);
+        return `
+                    <tr>
+                        <td class="num">${p.ecartMin}</td>
+                        <td class="num">${p.ecartMax}</td>
+                        <td class="num v">${signeV}</td>
+                        <td class="num p">${signeP}</td>
+                        <td>${situation}</td>
+                    </tr>`;
+    }).join('');
+
+    const win = window.open('', '_blank');
+    if (!win) return alert('Autorise les fenêtres pop-up pour imprimer le règlement.');
+
+    win.document.write(`
+        <html><head><title>Règlement ATP - ${currentClasse}</title>
+        <style>
+            body { font-family: Arial, sans-serif; padding: 24px; color: #111; }
+            h1 { color: #1e40af; font-size: 22px; margin: 0 0 4px; }
+            .sub { color: #555; font-size: 12px; margin: 0 0 18px; }
+            h2 { color: #1e40af; font-size: 14px; text-transform: uppercase; letter-spacing: .5px; margin: 22px 0 8px; }
+            ul { margin: 6px 0 0 18px; padding: 0; font-size: 13px; line-height: 1.55; }
+            li { margin-bottom: 5px; }
+            table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+            th, td { border: 1px solid #bbb; padding: 7px 9px; text-align: left; }
+            th { background: #eef2ff; font-size: 12px; text-transform: uppercase; }
+            td.num { text-align: center; font-weight: bold; }
+            td.v { color: #047857; }
+            td.p { color: #b91c1c; }
+            .note { margin-top: 24px; padding-top: 8px; border-top: 1px solid #ddd; font-size: 11px; color: #666; }
+        </style></head><body>
+            <h1>Règlement du tournoi ATP</h1>
+            <p class="sub">Classe ${currentClasse} · document à afficher / conserver</p>
+
+            <h2>Principe</h2>
+            <ul>
+                <li>Chaque joueur commence le tournoi avec <strong>${POINTS_INITIAUX} points</strong>.</li>
+                <li>Après chaque match, le vainqueur gagne des points et le perdant en perd : les deux sont donnés par le barème ci-dessous.</li>
+                <li>Le classement se fait sur le total de points, du plus haut au plus bas.</li>
+                <li>Un match nul n'est pas possible : il faut toujours un vainqueur.</li>
+            </ul>
+
+            <h2>Comment sont calculés les points</h2>
+            <ul>
+                <li>Avant chaque match, on calcule l'écart : <strong>écart = points du vainqueur − points du perdant</strong>.</li>
+                <li>Les points sont calculés avec les totaux du classement <strong>avant</strong> le match : le résultat d'un match ne modifie pas son propre barème.</li>
+                <li>Si le vainqueur était <strong>moins bien classé</strong> (écart négatif, il est l'outsider), il gagne plus de points : battre un joueur plus fort est mieux payé. Le favori battu perd le même nombre de points.</li>
+                <li>Si le vainqueur était <strong>mieux classé</strong> (écart positif, il est le favori), il gagne moins de points : la victoire était attendue.</li>
+                <li>Plus l'écart est important, plus le gain est petit ; plus l'écart est faible, plus le match est équilibré et les points en jeu sont nombreux.</li>
+            </ul>
+
+            <h2>Barème en vigueur</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="text-align:center;">Écart min</th>
+                        <th style="text-align:center;">Écart max</th>
+                        <th style="text-align:center;">Pts vainqueur</th>
+                        <th style="text-align:center;">Pts perdant</th>
+                        <th>Situation</th>
+                    </tr>
+                </thead>
+                <tbody>${lignes}
+                </tbody>
+            </table>
+
+            <h2>Départage</h2>
+            <ul>
+                <li>À points égaux : plus grand nombre de victoires.</li>
+                <li>Puis meilleure différence entre les points marqués et les points encaissés sur l'ensemble des matchs.</li>
+                <li>Puis ordre alphabétique.</li>
+            </ul>
+
+            <p class="note">Les ajustements manuels décidés par le professeur (bonus / malus) s'ajoutent au total de points.</p>
+        </body></html>
+    `);
+    win.document.close();
+    setTimeout(() => win.print(), 500);
 };
 
 window.atpSauverBareme = async function() {
@@ -713,6 +895,8 @@ window.atpArchiver = async function() {
     // ✅ Recalcul à la volée (ne dépend jamais d'un état d'écran périmé).
     const codes = currentEleves.map(e => String(e.codeAutoEval)).filter(Boolean);
     const joueurs = recalculerTout(codes, currentMatchs, getBareme(currentConfig));
+    // On archive le classement tel qu'il est affiché : ajustements inclus.
+    appliquerAjustements(joueurs, currentAjustements);
     const snapshot = genererSnapshot(joueurs);
     const baseATP = getATPBasePath(currentClasse);
 
@@ -843,6 +1027,7 @@ export function cleanup() {
     currentMatchs = {};
     currentConfig = {};
     currentJoueursMap = {};
+    currentAjustements = {};
 }
 
 // Exposition
