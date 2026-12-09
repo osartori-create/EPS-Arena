@@ -86,7 +86,7 @@ const SPRITE_POS_PAR_LABEL = {
     Noir: '50% 100%'
 };
 
-function contratGrimpeur(id, couleur, label, titre, emoji, descriptif, epreuves, options = {}) {
+function contratGrimpeur(id, couleur, label, titre, emoji, descriptif, consigne, epreuves, options = {}) {
     return {
         id,
         couleur,
@@ -94,6 +94,10 @@ function contratGrimpeur(id, couleur, label, titre, emoji, descriptif, epreuves,
         titre,
         emoji,
         descriptif,
+        // Consigne de travail affichée à l'élève sur l'écran de saisie du
+        // niveau. Une consigne PAR NIVEAU : les quatre Bleu du grimpeur ne
+        // demandent pas la même chose. Éditable dans l'onglet Config.
+        consigne: consigne || '',
         image: SPRITE_GRIMPEUR,
         imagePos: SPRITE_POS_PAR_LABEL[label] || '',
         mode: 'grimpeur',
@@ -112,50 +116,53 @@ function contratsGrimpeurDefaut() {
         // Du plus accessible au plus exigeant (couleurs libres, éditable).
         // Le numéro (1, 2, 3…) est attribué automatiquement selon l'ordre des
         // contrats d'une même couleur. « Je cherche X » = objectif calculé.
-        contratGrimpeur('jaune', '#eab308', 'Jaune', `N'ose pas`, '🐣', 'Ose aller en haut du mur !', [
-            epreuve('degaines')
-        ], { modeActivite: true }),
-        contratGrimpeur('vert-1', '#22c55e', 'Vert', 'Gourmand', '🍽️', 'Atteins le sommet', [
-            epreuve('degaines')
-        ]),
-        contratGrimpeur('vert-2', '#22c55e', 'Vert', 'Gourmand', '🍽️', 'Grimpe régulièrement (moyenne = sommet)', [
-            epreuve('degaines-moyenne')
-        ]),
-        contratGrimpeur('bleu-1', BLEU, 'Bleu', 'Énergivore', '⚡', 'Sommet avec au plus 1 erreur Pieds', [
-            epreuve('degaines-erreurs', { erreurType: 'pieds', erreursMax: 1 })
-        ]),
-        contratGrimpeur('bleu-2', BLEU, 'Bleu', 'Énergivore', '⚡', 'Sommet avec au plus 1 erreur Pieds-pieds-mains-mains', [
-            epreuve('degaines-erreurs', { erreurType: 'ppm', erreursMax: 1 })
-        ]),
-        contratGrimpeur('bleu-3', BLEU, 'Bleu', 'Énergivore', '⚡', 'Sommet avec au plus 1 erreur Équilibre', [
-            epreuve('degaines-erreurs', { erreurType: 'equilibre', erreursMax: 1 })
-        ]),
-        contratGrimpeur('bleu-4', BLEU, 'Bleu', 'Énergivore', '⚡', 'Sommet avec au plus 1 erreur (total)', [
-            epreuve('degaines-erreurs', { erreurType: 'toutes', erreursMax: 1 })
-        ]),
-        contratGrimpeur('rouge', '#ef4444', 'Rouge', 'Économe performant', '🌿', 'Sommet en 5a minimum', [
-            epreuve('degaines-cotation', { cotationChiffre: 5, cotationLettre: 'a' })
-        ]),
-        contratGrimpeur('noir', '#111827', 'Noir', 'En tête performant', '🏆', 'Sommet en 5a, au plus 1 erreur', [
-            epreuve('degaines-cotation-erreurs', { erreurType: 'toutes', erreursMax: 1, cotationChiffre: 5, cotationLettre: 'a' })
-        ])
+        contratGrimpeur('jaune', '#eab308', 'Jaune', `N'ose pas`, '🐣', 'Ose aller en haut du mur !',
+            `Choisis une voie facile. Monte le plus haut possible sans t'arrêter, puis redescends.
+Le but est d'oser aller en haut : tes dégaines atteintes sont enregistrées, rien n'est à valider.`,
+            [epreuve('degaines')], { modeActivite: true }),
+        contratGrimpeur('vert-1', '#22c55e', 'Vert', 'Gourmand', '🍽️', 'Atteins le sommet',
+            `Monte jusqu'au sommet sans t'arrêter. Compte les dégaines atteintes : le sommet vaut le nombre maximum de dégaines du mur.`,
+            [epreuve('degaines')]),
+        contratGrimpeur('vert-2', '#22c55e', 'Vert', 'Gourmand', '🍽️', 'Grimpe régulièrement (moyenne = sommet)',
+            `Enchaîne plusieurs montées dans la séance : c'est la MOYENNE de tes dégaines sur toutes tes ascensions qui doit atteindre le sommet.`,
+            [epreuve('degaines-moyenne')]),
+        contratGrimpeur('bleu-1', BLEU, 'Bleu', 'Énergivore', '⚡', 'Sommet avec au plus 1 erreur Pieds',
+            `Monte au sommet en posant les pieds précisément sur les prises (pas de pied qui ripe, pas de frottement) : au maximum 1 erreur « pieds ».`,
+            [epreuve('degaines-erreurs', { erreurType: 'pieds', erreursMax: 1 })]),
+        contratGrimpeur('bleu-2', BLEU, 'Bleu', 'Énergivore', '⚡', 'Sommet avec au plus 1 erreur Pieds-pieds-mains-mains',
+            `Monte au sommet en respectant l'ordre pieds-pieds-mains-mains : au maximum 1 erreur sur ce critère.`,
+            [epreuve('degaines-erreurs', { erreurType: 'ppm', erreursMax: 1 })]),
+        contratGrimpeur('bleu-3', BLEU, 'Bleu', 'Énergivore', '⚡', 'Sommet avec au plus 1 erreur Équilibre',
+            `Monte au sommet en gardant ton équilibre (bassin proche du mur, appuis stables) : au maximum 1 erreur « équilibre ».`,
+            [epreuve('degaines-erreurs', { erreurType: 'equilibre', erreursMax: 1 })]),
+        contratGrimpeur('bleu-4', BLEU, 'Bleu', 'Énergivore', '⚡', 'Sommet avec au plus 1 erreur (total)',
+            `Monte au sommet avec au maximum 1 erreur, toutes catégories confondues (pieds, pieds-pieds-mains-mains, équilibre).`,
+            [epreuve('degaines-erreurs', { erreurType: 'toutes', erreursMax: 1 })]),
+        contratGrimpeur('rouge', '#ef4444', 'Rouge', 'Économe performant', '🌿', 'Sommet en 5a minimum',
+            `Choisis une voie cotée 5a minimum et atteins le sommet.`,
+            [epreuve('degaines-cotation', { cotationChiffre: 5, cotationLettre: 'a' })]),
+        contratGrimpeur('noir', '#111827', 'Noir', 'En tête performant', '🏆', 'Sommet en 5a, au plus 1 erreur',
+            `Enchaîne une voie cotée 5a minimum jusqu'au sommet avec au maximum 1 erreur, toutes catégories confondues.`,
+            [epreuve('degaines-cotation-erreurs', { erreurType: 'toutes', erreursMax: 1, cotationChiffre: 5, cotationLettre: 'a' })])
     ];
 }
 
 // ============================================================
-// RESSOURCES D'AIDE (kiosk uniquement) — 💡 aide + 🎬 vidéos
+// RESSOURCES D'AIDE — 💡 aide + 🎬 vidéos + 📄 documents
 // ============================================================
 // Chaque compétence « échelle » peut porter :
-//  · `aide`   : un texte court, affiché à l'élève (2 phrases maximum) ;
-//  · `videos` : une liste de liens (PeerTube, YouTube, .mp4…). Un tableau,
-//               et non un seul lien : « vérifier » a besoin de 3 angles.
+//  · `aide`      : un texte court, affiché à l'élève (2 phrases maximum) ;
+//  · `videos`    : une liste de liens (PeerTube, YouTube, .mp4…). Un tableau,
+//                  et non un seul lien : « vérifier » a besoin de 3 angles ;
+//  · `documents` : une liste de `{ titre, url }`. Des LIENS uniquement (le
+//                  module n'héberge aucun fichier) : ils s'ouvrent dans un
+//                  onglet, depuis la modale 💡 et la ressourcethèque.
 //
-// Ces ressources sont définies ICI, dans le catalogue : le kiosk les affiche
-// (bouton 💡 par compétence, panneau automatique après une auto-évaluation
-// hésitante, « ressourcethèque »), mais le professeur ne les édite pas — elles
-// ne dépendent pas de la classe. `contratEchelle()` les recopie dans les
-// contrats (`{...c}`), donc elles suivent la config transmise sur Firebase ;
-// `normaliserConfigContrats()` les rétablit sur une config plus ancienne.
+// Le catalogue ci-dessous fournit le contenu PAR DÉFAUT. `contratEchelle()` le
+// recopie dans les contrats (`{...c}`), donc les ressources suivent la config
+// transmise sur Firebase ; `normaliserConfigContrats()` les rétablit sur une
+// config plus ancienne. Le professeur peut ensuite les adapter à sa classe
+// (onglet Config : texte d'aide, vidéos, documents), et `consigne` par niveau.
 //
 // Les URL sont écrites en « /w/<uuid> » (adresse publique PeerTube) : le core
 // (`analyserRessource()`) les convertit en « /videos/embed/<uuid> » au moment
@@ -314,15 +321,17 @@ const RESSOURCES_COMPETENCES = {
 
 // Copie une liste de compétences en y joignant les ressources d'aide connues.
 // Une compétence sans ressource reste telle quelle (le kiosk n'affiche alors
-// aucun bouton 💡 pour elle).
+// aucun bouton 💡 pour elle). `documents` est toujours présent (tableau vide
+// par défaut) : le professeur peut en ajouter un depuis l'onglet Config.
 function avecRessources(liste) {
     return liste.map(c => {
         const r = RESSOURCES_COMPETENCES[c.id];
-        if (!r) return { ...c };
+        if (!r) return { ...c, documents: [] };
         return {
             ...c,
             aide: r.aide || '',
-            videos: Array.isArray(r.videos) ? r.videos.slice() : []
+            videos: Array.isArray(r.videos) ? r.videos.slice() : [],
+            documents: []
         };
     });
 }
@@ -331,6 +340,94 @@ function avecRessources(liste) {
 // config transmise avant l'ajout des aides doit être complétée à la lecture.
 export function ressourcesCatalogue() {
     return RESSOURCES_COMPETENCES;
+}
+
+// ============================================================
+// CATALOGUE DES COMPÉTENCES D'UN RÔLE « ÉCHELLE »
+// ============================================================
+// Sert au panneau prof (« ＋ Compétence ») : il propose les compétences du
+// vivier du rôle qui ne sont pas encore dans le niveau, avec leur aide et
+// leurs vidéos déjà remplies. Une compétence libre peut aussi être créée.
+function clonerCompetence(c) {
+    return {
+        ...c,
+        videos: Array.isArray(c.videos) ? c.videos.slice() : [],
+        documents: Array.isArray(c.documents) ? c.documents.map(d => ({ ...d })) : []
+    };
+}
+
+export function competencesCatalogue(roleId) {
+    if (roleId === 'assureur') return COMPETENCES_ASSUREUR.map(clonerCompetence);
+    if (roleId === 'contre-assureur') return COMPETENCES_CONTRE_ASSUREUR.map(clonerCompetence);
+    if (roleId === 'citoyen') return COMPETENCES_CITOYEN.map(clonerCompetence);
+    return [];
+}
+
+// Couleurs proposées aux niveaux créés par le professeur (il peut la changer
+// ensuite avec le sélecteur de couleur).
+export const COULEURS_NIVEAU_LIBRES = [
+    '#22c55e', '#3b82f6', '#ef4444', '#111827', '#f97316', '#eab308', '#a855f7', '#0ea5e9'
+];
+
+// Compteurs : les identifiants d'un niveau / d'une compétence créés à la volée
+// doivent être uniques même si deux clics tombent dans la même milliseconde.
+let compteurNouveauNiveau = 0;
+let compteurNouvelleCompetence = 0;
+
+// Nouveau niveau vierge pour un rôle donné :
+//  · grimpeur : un contrat « score parlant » avec une épreuve « dégaines » ;
+//  · rôle « échelle » : un contrat sans compétence, à remplir avec
+//    « ＋ Compétence » (le prof choisit dans le vivier du rôle ou crée libre).
+export function nouveauNiveauDefaut(roleId, index = 0) {
+    compteurNouveauNiveau += 1;
+    const id = `niveau-${Date.now()}-${compteurNouveauNiveau}`;
+    const couleur = COULEURS_NIVEAU_LIBRES[index % COULEURS_NIVEAU_LIBRES.length];
+
+    if (roleId === 'grimpeur') {
+        return {
+            id,
+            couleur,
+            label: 'Nouveau niveau',
+            titre: '',
+            emoji: '🧗',
+            descriptif: '',
+            consigne: '',
+            // Pas de sprite : les mascottes du grimpeur sont calées sur les
+            // cinq couleurs d'origine. Un niveau créé par le prof affiche son
+            // emoji, qu'il peut changer plus tard en éditant la config.
+            image: '',
+            imagePos: '',
+            mode: 'grimpeur',
+            modeActivite: false,
+            epreuves: [epreuve('degaines')]
+        };
+    }
+
+    return {
+        id,
+        couleur,
+        label: 'Nouveau niveau',
+        titre: '',
+        emoji: '',
+        descriptif: '',
+        consigne: '',
+        image: '',
+        imagePos: '',
+        mode: 'echelle',
+        competences: []
+    };
+}
+
+// Compétence libre : à nommer et à documenter par le professeur.
+export function nouvelleCompetenceDefaut() {
+    compteurNouvelleCompetence += 1;
+    return {
+        id: `comp-${Date.now()}-${compteurNouvelleCompetence}`,
+        label: 'Nouvelle compétence',
+        aide: '',
+        videos: [],
+        documents: []
+    };
 }
 
 // ============================================================
@@ -399,7 +496,7 @@ const EMOJI_NIVEAU = { orange: '🟠', vert: '🟢', bleu: '🔵', rouge: '🔴'
 // Compétences du contrat, dans l'ordre explicite de `idsCompetences`
 // (l'ordre de progression pédagogique prime sur l'ordre du catalogue).
 // `catalogue` : le vivier de compétences du rôle (assureur ou contre-assureur).
-function contratEchelle(id, couleur, label, titre, descriptif, idsCompetences, catalogue = COMPETENCES_ASSUREUR) {
+function contratEchelle(id, couleur, label, titre, descriptif, consigne, idsCompetences, catalogue = COMPETENCES_ASSUREUR) {
     const parId = {};
     catalogue.forEach(c => { parId[c.id] = c; });
     const competences = idsCompetences
@@ -415,6 +512,8 @@ function contratEchelle(id, couleur, label, titre, descriptif, idsCompetences, c
         image: '',
         imagePos: '',
         descriptif,
+        // Consigne de travail affichée à l'élève sur l'écran de saisie.
+        consigne: consigne || '',
         mode: 'echelle',
         competences
     };
@@ -426,6 +525,8 @@ function contratsContreAssureurDefaut() {
     return [
         contratEchelle('orange', '#f97316', 'Orange', 'Contre-assureur',
             `Corde juste molle, déplacements calés sur l'assureur, nœud de sécurité fait et défait.`,
+            `Place-toi à côté de l'assureur, suis ses déplacements et garde la corde du côté grimpeur « juste molle ».
+Fais ET défais le nœud de sécurité devant le professeur.`,
             ['contre-corde-molle', 'contre-noeud'], COMPETENCES_CONTRE_ASSUREUR)
     ];
 }
@@ -435,16 +536,21 @@ function contratsAssureurDefaut() {
     return [
         contratEchelle('vert', '#22c55e', 'Vert', 'Mon matériel est prêt',
             `S'équiper, s'encorder et installer le frein : le matériel est prêt et vérifié avant de monter.`,
+            `Installe ton baudrier, fais ton double huit + nœud d'arrêt, installe le frein, puis vérifie toute la chaîne avec ton partenaire avant de monter.`,
             ['s-equiper', 's-encorder', 'frein', 'equilibrer', 'verifier']),
         contratEchelle('bleu', '#3b82f6', 'Bleu', `J'assure en moulinette en hauteur`,
             'Assurer en moulinette en hauteur, du départ à la descente.',
+            `Annonce le dialogue, assure en 5 temps, accompagne la descente et enraye une chute. Reste proche du mur et vigilant du départ à l'arrivée.`,
             ['communiquer', 'cinq-temps', 'preparer-descente', 'assurer-descente',
                 'enrayer-chute', 'proche-mur', 'vigilant']),
         contratEchelle('rouge', '#ef4444', 'Rouge', `J'assure en moulinette haute, confortablement`,
             'Assurer en moulinette haute, confortablement et en sécurité.',
+            `Assure en moulinette haute en te décalant latéralement si besoin, sans quitter le grimpeur des yeux, avec une corde toujours à la bonne tension.`,
             ['lateral', 'tension-moulinette']),
         contratEchelle('noir', '#111827', 'Noir', 'Assurer et grimper en tête',
             'Assurer en tête et grimper en tête, en sécurité.',
+            `Prépare la corde et place-toi pour assurer en tête, pare le premier point, sors du couloir de chute, gère la corde et bloque une chute.
+Côté grimpeur : mousquetonne dans le bon sens, communique et chute correctement.`,
             ['preparer-corde', 'placer-frein', 'parer', 'sortir-couloir', 'tension-tete',
                 'bloquer-tete', 'vigilant', 'grimpeur-mousquetonner', 'grimpeur-communiquer',
                 'grimpeur-chuter'])
@@ -474,7 +580,7 @@ function competencesCitoyen(ids) {
 // notées 3). Le rôle est inactif par défaut ; il n'est donc pas retravaillé ici.
 function contratsCitoyenDefaut() {
     const base7 = ['routines-sae', 'materiel', 'verif-materiel', 'regles-eps', 'tapis', 'calme', 'aide'];
-    const contrat = (id, couleur, label, descriptif, ids) => ({
+    const contrat = (id, couleur, label, descriptif, consigne, ids) => ({
         id,
         couleur,
         label,
@@ -483,14 +589,18 @@ function contratsCitoyenDefaut() {
         image: '',
         imagePos: '',
         descriptif,
+        consigne,
         mode: 'echelle',
         competences: competencesCitoyen(ids)
     });
+    const consigneBase = `Respecte les routines de la SAE, utilise le matériel comme prévu, place les tapis et garde le calme pendant toute la séance.`;
     return [
-        contrat('vert', '#22c55e', 'Vert', 'Sécurité passive plutôt respectée', base7),
-        contrat('bleu', '#3b82f6', 'Bleu', 'Sécurité passive respectée', base7),
-        contrat('rouge', '#ef4444', 'Rouge', 'Sécurité passive respectée', base7),
-        contrat('noir', '#111827', 'Noir', 'Sécurité respectée + initiatives', [...base7, 'epi', 'aider'])
+        contrat('vert', '#22c55e', 'Vert', 'Sécurité passive plutôt respectée', consigneBase, base7),
+        contrat('bleu', '#3b82f6', 'Bleu', 'Sécurité passive respectée', consigneBase, base7),
+        contrat('rouge', '#ef4444', 'Rouge', 'Sécurité passive respectée', consigneBase, base7),
+        contrat('noir', '#111827', 'Noir', 'Sécurité respectée + initiatives',
+            `${consigneBase}\nPrends des initiatives : vérifie ton EPI et aide tes camarades.`,
+            [...base7, 'epi', 'aider'])
     ];
 }
 
@@ -515,18 +625,27 @@ export function normaliserConfigContrats(cfg) {
         if (c && c.id === 'jaune' && c.modeActivite === undefined) c.modeActivite = true;
     });
 
-    // Ressources d'aide du kiosk (💡 aide + 🎬 vidéos) : une config transmise
-    // avant leur ajout ne les porte pas. On les complète depuis le catalogue
-    // local, par identifiant de compétence. Une valeur DÉJÀ enregistrée est
-    // conservée telle quelle (y compris un tableau vide = « pas de vidéo »).
+    // Ressources d'aide du kiosk (💡 aide + 🎬 vidéos + 📄 documents) : une
+    // config transmise avant leur ajout ne les porte pas. On les complète depuis
+    // le catalogue local, par identifiant de compétence. Une valeur DÉJÀ
+    // enregistrée est conservée telle quelle (y compris un tableau vide = « pas
+    // de vidéo » / « pas de document »).
     cfg.roles.forEach(role => {
         (role?.contrats || []).forEach(c => {
-            (c?.competences || []).forEach(comp => {
+            if (!c) return;
+            // Consigne par niveau : les configs antérieures n'en ont pas (le
+            // kiosk n'affiche le bloc que si le texte est non vide).
+            if (typeof c.consigne !== 'string') c.consigne = '';
+
+            (c.competences || []).forEach(comp => {
                 if (!comp || !comp.id) return;
                 const ref = RESSOURCES_COMPETENCES[comp.id];
-                if (!ref) return;
-                if (comp.aide === undefined || comp.aide === null) comp.aide = ref.aide || '';
-                if (!Array.isArray(comp.videos)) comp.videos = Array.isArray(ref.videos) ? ref.videos.slice() : [];
+                if (ref) {
+                    if (comp.aide === undefined || comp.aide === null) comp.aide = ref.aide || '';
+                    if (!Array.isArray(comp.videos)) comp.videos = Array.isArray(ref.videos) ? ref.videos.slice() : [];
+                }
+                // Documents : toujours un tableau de `{ titre, url }`.
+                if (!Array.isArray(comp.documents)) comp.documents = [];
             });
         });
     });

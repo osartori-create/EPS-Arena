@@ -980,6 +980,15 @@ function choisirContrat(contratId, options = {}) {
         }
     }
 
+    // Garde-fou : un contrat « échelle » sans compétence (niveau créé par le
+    // professeur mais pas encore rempli) ne peut pas être validé — mieux vaut
+    // le dire que d'ouvrir une saisie vide.
+    if (currentContrat.mode !== 'grimpeur' && !(currentContrat.competences || []).length) {
+        alert(`⚠️ ${libelleContrat(currentRole, currentContrat)} n'a pas encore de compétence. Préviens ton professeur.`);
+        afficherContrats();
+        return;
+    }
+
     saisieGrimpeur = { degaines: 0, erreurs: 0, cotationChiffre: 4, cotationLettre: 'a' };
     saisieEchelle = {};
     notesReprises = 0;
@@ -1014,11 +1023,19 @@ function afficherSaisie() {
     // hauteur »), la couleur et le descriptif servant de repères secondaires.
     const titreNiveau = c.titre || c.label;
     const reperes = [c.titre ? `Niveau ${c.label}` : '', c.descriptif || ''].filter(Boolean).join(' · ');
+    // Consigne de travail du niveau (éditée par le professeur) : c'est ce que
+    // l'élève doit faire pour réussir CE niveau précis.
+    const consigne = typeof c.consigne === 'string' ? c.consigne.trim() : '';
     const entete = `
         <div class="bg-slate-800 p-5 rounded-2xl border-2" style="border-color:${c.couleur};">
             <h2 class="text-xl font-black text-white mb-1 text-center">${currentRole.label} — ${c.emoji ? c.emoji + ' ' : ''}${titreNiveau}${suffixeContrat(currentRole, c)}</h2>
             <p class="text-xs text-slate-300 mb-1 text-center">${reperes}</p>
             <p class="text-xs text-slate-400 mb-4 text-center">Numéro <span class="text-yellow-400 font-black">${currentCode}</span></p>
+            ${consigne ? `
+                <div class="mb-4 bg-amber-900/30 border border-amber-700 rounded-xl p-3 text-left">
+                    <p class="text-[11px] font-black text-amber-300 uppercase mb-1">📋 Ta consigne</p>
+                    <p class="text-sm font-bold text-amber-100">${texteMultiligne(consigne)}</p>
+                </div>` : ''}
     `;
 
     const corps = (c.mode === 'grimpeur') ? saisieGrimpeurHTML(c, sommet) : saisieEchelleHTML(c);
@@ -1242,6 +1259,12 @@ function echapper(txt) {
         .replace(/"/g, '&quot;');
 }
 
+// Texte libre saisi par le professeur (consigne, aide) : échappé, puis sauts
+// de ligne conservés (le prof écrit au clavier, pas en HTML).
+function texteMultiligne(txt) {
+    return echapper(txt).replace(/\r?\n/g, '<br>');
+}
+
 // Compétence du contrat courant (ou d'un autre contrat du même rôle) par id :
 // la ressourcethèque peut ouvrir l'aide d'une compétence d'un autre niveau.
 function competenceParId(compId) {
@@ -1283,6 +1306,17 @@ function lecteurHTML(lien) {
     `;
 }
 
+// Liens de documents joints à une compétence : ils s'ouvrent dans un onglet
+// (le module n'héberge aucun fichier, seuls des liens sont transmis).
+function documentsHTML(documents, classeLien = '') {
+    if (!Array.isArray(documents) || !documents.length) return '';
+    const classe = classeLien
+        || 'block w-full bg-slate-700 py-3 rounded-xl font-black text-sm text-white text-center active:scale-95';
+    return documents.map(doc => `
+        <a href="${echapper(doc.url)}" target="_blank" rel="noopener" class="${classe}">📄 ${echapper(doc.titre)}</a>
+    `).join('');
+}
+
 // La modale vit dans <body>, hors du conteneur du kiosk : elle survit ainsi au
 // re-rendu des écrans (retour de Firebase, mise à jour de config…).
 function fermerAide() {
@@ -1308,7 +1342,7 @@ function ouvrirAide(compId) {
                 <button onclick="window.contratsKioskFermerAide()"
                         class="shrink-0 bg-slate-700 px-3 py-1 rounded-lg font-black text-white active:scale-95">✕</button>
             </div>
-            ${r.aide ? `<p class="text-sm text-slate-100 mb-3">${echapper(r.aide)}</p>` : ''}
+            ${r.aide ? `<p class="text-sm text-slate-100 mb-3">${texteMultiligne(r.aide)}</p>` : ''}
             <div class="space-y-3">
                 ${r.videos.map(lien => `
                     <div>
@@ -1320,6 +1354,11 @@ function ouvrirAide(compId) {
                     </div>
                 `).join('')}
             </div>
+            ${r.documents.length ? `
+                <div class="mt-3">
+                    <p class="text-[11px] font-black text-slate-400 uppercase mb-1">📄 Documents</p>
+                    <div class="space-y-2">${documentsHTML(r.documents)}</div>
+                </div>` : ''}
             <button onclick="window.contratsKioskFermerAide()"
                     class="mt-4 w-full bg-emerald-600 py-3 rounded-2xl font-black text-white active:scale-95">J'ai compris</button>
         </div>
@@ -1359,11 +1398,15 @@ function afficherRessourcetheque() {
                     ${contrat.emoji ? contrat.emoji + ' ' : ''}${echapper(contrat.label)}${contrat.titre ? ' · ' + echapper(contrat.titre) : ''}
                 </p>
                 <p class="text-sm font-bold text-slate-100 mb-1">${echapper(competence.label)}</p>
-                ${r.aide ? `<p class="text-[11px] text-slate-400 mb-2">${echapper(r.aide)}</p>` : ''}
+                ${r.aide ? `<p class="text-[11px] text-slate-400 mb-2">${texteMultiligne(r.aide)}</p>` : ''}
                 <button onclick="window.contratsKioskAide('${competence.id}')"
                         class="w-full bg-amber-600 py-2 rounded-xl font-black text-xs text-white active:scale-95">
                     ${nb > 0 ? `▶️ Voir ${nb > 1 ? 'les ' + nb + ' vidéos' : 'la vidéo'}` : '💡 Voir l’aide'}
                 </button>
+                ${r.documents.length ? `
+                    <div class="mt-2 space-y-1">
+                        ${documentsHTML(r.documents, 'block bg-slate-700 py-2 rounded-lg font-bold text-[11px] text-white text-center active:scale-95')}
+                    </div>` : ''}
             </div>
         `;
     }).join('');
@@ -1590,12 +1633,17 @@ function afficherConfirmation(resultat) {
                             <p class="text-xs font-bold text-slate-100 mb-1">
                                 <span class="text-amber-400 font-black">${note}/3</span> · ${echapper(competence.label)}
                             </p>
-                            ${ressources.aide ? `<p class="text-[11px] text-slate-300 mb-2">${echapper(ressources.aide)}</p>` : ''}
+                            ${ressources.aide ? `<p class="text-[11px] text-slate-300 mb-2">${texteMultiligne(ressources.aide)}</p>` : ''}
                             ${ressources.videos.length ? `
                                 <button onclick="window.contratsKioskAide('${competence.id}')"
                                         class="w-full bg-amber-600 py-2 rounded-lg font-black text-[11px] text-white active:scale-95">
                                     ▶️ ${ressources.videos.length > 1 ? 'Voir les ' + ressources.videos.length + ' vidéos' : 'Voir la vidéo'}
                                 </button>
+                            ` : ''}
+                            ${ressources.documents.length ? `
+                                <div class="mt-1 space-y-1">
+                                    ${documentsHTML(ressources.documents, 'block bg-slate-700 py-2 rounded-lg font-bold text-[11px] text-white text-center active:scale-95')}
+                                </div>
                             ` : ''}
                         </div>
                     `).join('')}
