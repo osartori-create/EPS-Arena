@@ -143,6 +143,199 @@ function contratsGrimpeurDefaut() {
 }
 
 // ============================================================
+// RESSOURCES D'AIDE (kiosk uniquement) — 💡 aide + 🎬 vidéos
+// ============================================================
+// Chaque compétence « échelle » peut porter :
+//  · `aide`   : un texte court, affiché à l'élève (2 phrases maximum) ;
+//  · `videos` : une liste de liens (PeerTube, YouTube, .mp4…). Un tableau,
+//               et non un seul lien : « vérifier » a besoin de 3 angles.
+//
+// Ces ressources sont définies ICI, dans le catalogue : le kiosk les affiche
+// (bouton 💡 par compétence, panneau automatique après une auto-évaluation
+// hésitante, « ressourcethèque »), mais le professeur ne les édite pas — elles
+// ne dépendent pas de la classe. `contratEchelle()` les recopie dans les
+// contrats (`{...c}`), donc elles suivent la config transmise sur Firebase ;
+// `normaliserConfigContrats()` les rétablit sur une config plus ancienne.
+//
+// Les URL sont écrites en « /w/<uuid> » (adresse publique PeerTube) : le core
+// (`analyserRessource()`) les convertit en « /videos/embed/<uuid> » au moment
+// de l'affichage.
+const PEERTUBE_EPS = 'https://tube-education-physique-et-sportive.apps.education.fr';
+function peertube(uuid) { return `${PEERTUBE_EPS}/w/${uuid}`; }
+
+const RESSOURCES_COMPETENCES = {
+    // — Assureur · Vert : le matériel —
+    's-equiper': {
+        aide: `Baudrier serré au-dessus des hanches, les deux cuisses dans les bonnes boucles et la sangle de réglage bloquée. Fais-le vérifier par un camarade avant de monter.`,
+        videos: [peertube('dBC8RLJhwQmV6zPnRuEZGU')]
+    },
+    's-encorder': {
+        aide: `Double huit dans les deux pontets, puis un nœud d'arrêt au bout du bout. Serre chaque boucle en prenant toute la corde dans la main.`,
+        videos: [peertube('wimHXazqNUWnf5EZCs5QUL')]
+    },
+    frein: {
+        aide: `Installe le frein (huit ou tube) sur le brin du grimpeur, mousqueton à vis fermé et verrouillé, corde qui sort bien vers le bas.`,
+        videos: [peertube('1fkk4Nd8Du7CoTPMi1HEB5')]
+    },
+    equilibrer: {
+        aide: `Avant de monter, assureur et grimpeur se placent pour que la corde reste « en ligne » : ni tendue, ni avec du mou au sol.`,
+        videos: [peertube('9rMy13RfK8skbAwAaBhED6')]
+    },
+    verifier: {
+        aide: `Vérifie la chaîne dans l'ordre : baudrier serré, nœud correct, mousqueton fermé, frein installé, corde dans le bon sens — puis fais vérifier par ton partenaire.`,
+        videos: [
+            peertube('8dBJnDQ9QSqmLAEcizvhmx'),
+            peertube('p5VFqm84udAU1NdnzBqGcm'),
+            peertube('nGifBFzg5cdGzz1UKrsuAh')
+        ]
+    },
+    // — Assureur · Bleu : l'action d'assurer —
+    communiquer: {
+        aide: `Le dialogue est obligatoire : « Prêt à monter ? » — « Monte ! », « Ça vient ! » — « Assure ! », « Descente ! » — « Descends ! ». Tu ne fais rien tant que l'autre n'a pas répondu.`,
+        videos: [peertube('fdGnkGst5xNGcg1v6isVBE')]
+    },
+    'cinq-temps': {
+        aide: `Les 5 temps : corde tendue au-dessus du frein, main forte bloque, main faible glisse dessous, elle attrape le brin, les deux mains reviennent. Une main tient toujours la corde.`,
+        videos: [peertube('bJgzrX7LpK8oEAziCfLi3w')]
+    },
+    'preparer-descente': {
+        aide: `Préviens le grimpeur, tends légèrement la corde et place-toi pour accompagner sa descente du regard jusqu'au sol.`,
+        videos: [peertube('ivqkV1qLXjJBLCDwp5qFeF')]
+    },
+    'assurer-descente': {
+        aide: `Fais descendre lentement, par petits à-coups maîtrisés : la main faible accompagne la corde sans la lâcher, le grimpeur arrive assis dans le baudrier.`,
+        videos: [peertube('ivqkV1qLXjJBLCDwp5qFeF')]
+    },
+    'enrayer-chute': {
+        aide: `Dès que le grimpeur tombe, bloque le brin fort vers le bas et verrouille : la corde ne doit pas filer. Tu ne lâches pas tant qu'il n'est pas stabilisé.`,
+        videos: [peertube('x5zULcLpSW54wq7D6wJs4G')]
+    },
+    'proche-mur': {
+        aide: `Reste à une longueur de bras du mur, sous le premier point : en cas de chute tu es protégé, et tu ne tires pas le grimpeur vers l'intérieur.`,
+        videos: []
+    },
+    vigilant: {
+        aide: `Tu regardes le grimpeur du départ à l'arrivée : pas de téléphone, pas de discussion, pas de corde lâchée. Tu es responsable de sa sécurité pendant toute la montée.`,
+        videos: []
+    },
+    // — Assureur · Rouge : moulinette haute, confortable —
+    lateral: {
+        aide: `Si tu dois te décaler, garde les yeux sur le grimpeur et la corde dans les mains : tu bouges les pieds, jamais ton attention.`,
+        videos: []
+    },
+    'tension-moulinette': {
+        aide: `Donne juste la corde nécessaire : un peu de mou pour ne pas tirer le grimpeur, mais jamais de « poche » de corde qui allongerait la chute.`,
+        videos: []
+    },
+    // — Assureur · Noir : la tête —
+    'preparer-corde': {
+        aide: `En tête, la corde doit être installée dans le bon sens et suffisamment longue au sol : prépare-la avant que le grimpeur quitte le sol.`,
+        videos: []
+    },
+    'placer-frein': {
+        aide: `Place-toi face au mur, un pied devant l'autre, à une longueur de bras du premier point, et vérifie que la corde sort bien du frein vers le haut.`,
+        videos: []
+    },
+    parer: {
+        aide: `Tant que le premier point n'est pas mousquetonné, tu « pares » : mains ouvertes prêtes à amortir une chute au sol, sans retenir le grimpeur par le baudrier.`,
+        videos: []
+    },
+    'sortir-couloir': {
+        aide: `Dès qu'il a clippé, décale-toi hors du couloir de chute : le grimpeur doit pouvoir tomber sans te percuter.`,
+        videos: []
+    },
+    'tension-tete': {
+        aide: `En tête, tu donnes de la corde au fur et à mesure : assez pour qu'il puisse clipper sans traction, assez peu pour que la chute reste courte.`,
+        videos: []
+    },
+    'bloquer-tete': {
+        aide: `En tête la chute est plus dure : tu bloques fermement le brin fort et tu recules d'un pas pour amortir. Tu ne sautes pas, tu ne lâches pas.`,
+        videos: []
+    },
+    'grimpeur-mousquetonner': {
+        aide: `Grimpeur : le mousqueton s'ouvre vers l'arrière, la corde passe du bas vers le haut (jamais en « Z ») et tu refermes la vis.`,
+        videos: []
+    },
+    'grimpeur-communiquer': {
+        aide: `Grimpeur : annonce « Prêt à monter ? », « Ça vient ! » avant de clipper, « Descente ! » avant de te laisser aller. Tu attends la réponse.`,
+        videos: []
+    },
+    'grimpeur-chuter': {
+        aide: `Grimpeur : préviens « Je chute ! », écarte les jambes, garde les mains devant toi et laisse-toi asseoir dans le baudrier sans agripper la corde.`,
+        videos: []
+    },
+    // — Contre-assureur · Orange —
+    'contre-corde-molle': {
+        aide: `Tu suis l'assureur pas à pas : la corde du côté grimpeur reste « juste molle », ni tendue (tu gênerais), ni en accordéon (elle s'emmêlerait).`,
+        videos: []
+    },
+    'contre-noeud': {
+        aide: `Tu sais faire ET défaire le nœud de sécurité : un nœud qui ne se défait pas est un nœud dangereux.`,
+        videos: []
+    },
+    // — Citoyen (rôle optionnel) —
+    'routines-sae': {
+        aide: `Sur la SAE : jamais au-dessus de la hauteur autorisée, jamais les doigts dans les plaquettes, jamais courir sous les voies.`,
+        videos: []
+    },
+    materiel: {
+        aide: `Chaque matériel a un usage précis : baudrier pour grimper, corde pour assurer, tapis pour protéger. On ne bricole pas.`,
+        videos: []
+    },
+    'verif-materiel': {
+        aide: `Je prends mon matériel, je le fais vérifier par un camarade, je le range à sa place en fin de séance.`,
+        videos: []
+    },
+    'regles-eps': {
+        aide: `Tenue et cheveux attachés, bijoux retirés, échauffement fait, à l'heure : ce sont les règles qui rendent l'escalade possible.`,
+        videos: []
+    },
+    tapis: {
+        aide: `Je place les tapis sous les voies où l'on grimpe, sans laisser de trou, et je les remets en place si quelqu'un les a déplacés.`,
+        videos: []
+    },
+    calme: {
+        aide: `Je parle sans crier, je me déplace sans courir, je range sans bousculer : le calme est une règle de sécurité.`,
+        videos: []
+    },
+    aide: {
+        aide: `Si je ne suis pas sûr (nœud, frein, corde), je demande au professeur ou à un camarade formé : on ne reste jamais dans le doute.`,
+        videos: []
+    },
+    epi: {
+        aide: `Je vérifie mon EPI avant de grimper : baudrier sans couture abîmée, mousquetons qui se verrouillent, corde sans coupure.`,
+        videos: []
+    },
+    aider: {
+        aide: `J'aide un camarade à vérifier son matériel, je le rassure, je lui montre — sans faire à sa place.`,
+        videos: []
+    }
+};
+
+// Copie une liste de compétences en y joignant les ressources d'aide connues.
+// Une compétence sans ressource reste telle quelle (le kiosk n'affiche alors
+// aucun bouton 💡 pour elle).
+function avecRessources(liste) {
+    return liste.map(c => {
+        const r = RESSOURCES_COMPETENCES[c.id];
+        if (!r) return { ...c };
+        return {
+            ...c,
+            aide: r.aide || '',
+            videos: Array.isArray(r.videos) ? r.videos.slice() : []
+        };
+    });
+}
+
+// Catalogue des ressources, exposé pour `normaliserConfigContrats()` : une
+// config transmise avant l'ajout des aides doit être complétée à la lecture.
+export function ressourcesCatalogue() {
+    return RESSOURCES_COMPETENCES;
+}
+
+// ============================================================
+
+// ============================================================
 // CONTRE-ASSUREUR & ASSUREUR — contrats « échelle 1-3 »
 // ============================================================
 // Deux rôles PARALLÈLES, et non deux étapes successives :
@@ -164,14 +357,14 @@ function contratsGrimpeurDefaut() {
 // Le contre-assureur ne gère pas la corde : il suit l'assureur dans ses
 // déplacements en gardant la corde « juste molle » (ni tendue, ni en accordéon),
 // et il maîtrise le nœud de sécurité (le faire ET le défaire).
-const COMPETENCES_CONTRE_ASSUREUR = [
+const COMPETENCES_CONTRE_ASSUREUR = avecRessources([
     { id: 'contre-corde-molle', label: `Contre-assurer avec une corde juste molle et en se déplaçant selon l'assureur` },
     { id: 'contre-noeud', label: `Faire et défaire le nœud de sécurité` }
-];
+]);
 
 // Vert = le matériel (s'équiper, s'encorder, installer le frein, vérifier) ;
 // Bleu = l'action d'assurer (communiquer, 5 temps, descente, chute, placement).
-const COMPETENCES_ASSUREUR = [
+const COMPETENCES_ASSUREUR = avecRessources([
     // — Mon matériel est prêt (Vert) —
     { id: 's-equiper', label: `S'équiper du baudrier` },
     { id: 's-encorder', label: `S'encorder (double huit + nœud d'arrêt)` },
@@ -199,7 +392,7 @@ const COMPETENCES_ASSUREUR = [
     { id: 'grimpeur-mousquetonner', label: 'Grimpeur : mousquetonner dans le bon sens' },
     { id: 'grimpeur-communiquer', label: 'Grimpeur : communiquer avec son assureur' },
     { id: 'grimpeur-chuter', label: 'Grimpeur : chuter et se laisser retenir correctement' }
-];
+]);
 
 const EMOJI_NIVEAU = { orange: '🟠', vert: '🟢', bleu: '🔵', rouge: '🔴', noir: '⚫' };
 
@@ -261,7 +454,7 @@ function contratsAssureurDefaut() {
 // ============================================================
 // CITOYEN — contrats « échelle 1-3 » (rôle optionnel, désactivé)
 // ============================================================
-const COMPETENCES_CITOYEN = [
+const COMPETENCES_CITOYEN = avecRessources([
     { id: 'routines-sae', label: 'Respecter les routines sur la SAE (hauteur max, pas de doigts dans les plaquettes)' },
     { id: 'materiel', label: 'Utiliser le matériel comme il est prévu' },
     { id: 'verif-materiel', label: 'Prendre le matériel, se faire vérifier, ranger le matériel' },
@@ -271,7 +464,7 @@ const COMPETENCES_CITOYEN = [
     { id: 'aide', label: `Demander de l'aide en cas d'incertitude ou signaler un problème` },
     { id: 'epi', label: 'Vérifier son matériel (EPI)' },
     { id: 'aider', label: 'Aider ses camarades' }
-];
+]);
 
 function competencesCitoyen(ids) {
     return COMPETENCES_CITOYEN.filter(c => ids.includes(c.id)).map(c => ({ ...c }));
@@ -320,6 +513,22 @@ export function normaliserConfigContrats(cfg) {
     const grimpeur = cfg.roles.find(r => r && r.id === 'grimpeur');
     (grimpeur?.contrats || []).forEach(c => {
         if (c && c.id === 'jaune' && c.modeActivite === undefined) c.modeActivite = true;
+    });
+
+    // Ressources d'aide du kiosk (💡 aide + 🎬 vidéos) : une config transmise
+    // avant leur ajout ne les porte pas. On les complète depuis le catalogue
+    // local, par identifiant de compétence. Une valeur DÉJÀ enregistrée est
+    // conservée telle quelle (y compris un tableau vide = « pas de vidéo »).
+    cfg.roles.forEach(role => {
+        (role?.contrats || []).forEach(c => {
+            (c?.competences || []).forEach(comp => {
+                if (!comp || !comp.id) return;
+                const ref = RESSOURCES_COMPETENCES[comp.id];
+                if (!ref) return;
+                if (comp.aide === undefined || comp.aide === null) comp.aide = ref.aide || '';
+                if (!Array.isArray(comp.videos)) comp.videos = Array.isArray(ref.videos) ? ref.videos.slice() : [];
+            });
+        });
     });
 
     return cfg;

@@ -262,6 +262,151 @@ export function ficheContrat(contrats, contrat) {
     };
 }
 
+// ============================================================
+// RESSOURCES D'AIDE (kiosk) — analyse des liens et ciblage
+// ============================================================
+// Les compétences « échelle » peuvent porter `aide` (texte court) et `videos`
+// (liste de liens). Le kiosk doit savoir afficher chaque lien : une vidéo
+// PeerTube ou YouTube s'intègre en iframe, un fichier .mp4 dans une balise
+// <video>, et tout le reste s'ouvre dans un onglet. Rien n'est chargé ici :
+// ces fonctions sont pures et testables en console.
+
+const ID_PEERTUBE = /^[A-Za-z0-9]{6,}$/;
+const ID_YOUTUBE = /^[A-Za-z0-9_-]{6,}$/;
+
+// Identifiant d'une vidéo PeerTube dans le chemin de l'URL :
+//   /w/<id> (adresse publique), /videos/watch/<id>, /videos/embed/<id>
+function identifiantPeertube(segments) {
+    if (segments.length >= 2 && segments[0] === 'w' && ID_PEERTUBE.test(segments[1])) {
+        return segments[1];
+    }
+    if (segments.length >= 3 && segments[0] === 'videos'
+        && (segments[1] === 'watch' || segments[1] === 'embed')
+        && ID_PEERTUBE.test(segments[2])) {
+        return segments[2];
+    }
+    return '';
+}
+
+// Identifiant d'une vidéo YouTube :
+//   youtu.be/<id>, /watch?v=<id>, /embed/<id>, /shorts/<id>, /live/<id>
+function identifiantYoutube(hote, url, segments) {
+    if (hote === 'youtu.be') {
+        return (segments[0] && ID_YOUTUBE.test(segments[0])) ? segments[0] : '';
+    }
+    if (!/(^|\.)youtube(-nocookie)?\.com$/.test(hote)) return '';
+    const v = url.searchParams.get('v');
+    if (v && ID_YOUTUBE.test(v)) return v;
+    const prefixes = ['embed', 'shorts', 'live', 'v'];
+    if (segments.length >= 2 && prefixes.includes(segments[0]) && ID_YOUTUBE.test(segments[1])) {
+        return segments[1];
+    }
+    return '';
+}
+
+/**
+ * Analyse un lien de ressource.
+ * @param {string} url
+ * @returns {{ url:string, type:'peertube'|'youtube'|'video'|'lien', id:string, embedUrl:string|null }|null}
+ *   `embedUrl` est l'adresse à mettre dans l'iframe / la balise <video>
+ *   (`null` pour un lien à ouvrir dans un onglet). `null` est renvoyé pour une
+ *   URL vide.
+ */
+export function analyserRessource(url) {
+    const brut = String(url ?? '').trim();
+    if (!brut) return null;
+
+    // Un lien saisi sans schéma (« youtu.be/xxx ») est accepté.
+    const absolu = /^[a-z][a-z0-9+.-]*:\/\//i.test(brut) ? brut : `https://${brut}`;
+    let u = null;
+    try { u = new URL(absolu); } catch (e) { u = null; }
+    if (!u) return { url: brut, type: 'lien', id: '', embedUrl: null };
+
+    const hote = u.hostname.replace(/^www\./, '').toLowerCase();
+    const segments = u.pathname.split('/').filter(Boolean);
+
+    const idPeertube = identifiantPeertube(segments);
+    if (idPeertube) {
+        return {
+            url: brut,
+            type: 'peertube',
+            id: idPeertube,
+            embedUrl: `${u.protocol}//${u.host}/videos/embed/${idPeertube}`
+        };
+    }
+
+    const idYoutube = identifiantYoutube(hote, u, segments);
+    if (idYoutube) {
+        return { url: brut, type: 'youtube', id: idYoutube, embedUrl: `https://www.youtube.com/embed/${idYoutube}` };
+    }
+
+    // Fichier vidéo direct : lisible dans une balise <video>.
+    if (/\.(mp4|webm|ogv|ogg|m4v)$/i.test(u.pathname)) {
+        return { url: brut, type: 'video', id: '', embedUrl: u.href };
+    }
+
+    return { url: brut, type: 'lien', id: '', embedUrl: null };
+}
+
+/**
+ * Ressources d'aide d'une compétence : texte nettoyé + vidéos analysées.
+ * Tolère l'ancien champ `video` (une seule URL) et une chaîne isolée dans
+ * `videos`. Les doublons d'URL sont retirés.
+ * @returns {{ aide:string, videos:Array, aRessource:boolean }}
+ */
+export function ressourcesCompetence(competence) {
+    const aide = typeof competence?.aide === 'string' ? competence.aide.trim() : '';
+
+    const bruts = [];
+    if (Array.isArray(competence?.videos)) bruts.push(...competence.videos);
+    else if (typeof competence?.videos === 'string') bruts.push(competence.videos);
+    if (typeof competence?.video === 'string') bruts.push(competence.video);
+
+    const vues = [];
+    const videos = [];
+    bruts.forEach(brut => {
+        const lien = analyserRessource(brut);
+        if (!lien || vues.includes(lien.url)) return;
+        vues.push(lien.url);
+        videos.push(lien);
+    });
+
+    return { aide, videos, aRessource: !!(aide || videos.length) };
+}
+
+/** La compétence a-t-elle quelque chose à montrer (texte ou vidéo) ? */
+export function competenceAvecAide(competence) {
+    return ressourcesCompetence(competence).aRessource;
+}
+
+/** Le contrat porte-t-il au moins une ressource d'aide ? */
+export function aDesRessources(contrat) {
+    return (contrat?.competences || []).some(competenceAvecAide);
+}
+
+/**
+ * Compétences notées 1 ou 2 (« Non » / « Hésitation »), dans l'ordre du
+ * contrat : celles que l'élève doit retravailler. Une compétence NON notée
+ * (0) n'est pas retenue — elle n'a pas encore été jugée.
+ * @returns {Array<{ competence:Object, note:number }>}
+ */
+export function competencesFaibles(notes, contrat) {
+    return (contrat?.competences || [])
+        .map(c => ({ competence: c, note: noteCompetence(notes, c.id) }))
+        .filter(x => x.note >= 1 && x.note < NOTE_MAITRISE);
+}
+
+/**
+ * Compétences faibles qui ont une aide à montrer : c'est la cible du panneau
+ * 💡 affiché automatiquement après une auto-évaluation hésitante.
+ * @returns {Array<{ competence:Object, note:number, ressources:Object }>}
+ */
+export function aidesCiblees(notes, contrat) {
+    return competencesFaibles(notes, contrat)
+        .map(x => ({ ...x, ressources: ressourcesCompetence(x.competence) }))
+        .filter(x => x.ressources.aRessource);
+}
+
 /**
  * Détermine le badge atteint (sous-niveau le plus avancé VALIDÉ) d'un élève
  * pour un rôle, à partir des évaluations déjà filtrées (élève + rôle).

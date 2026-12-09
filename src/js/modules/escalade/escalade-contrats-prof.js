@@ -386,6 +386,13 @@ function contratHTML(roleId, c, ci) {
         `;
     }
 
+    // Ressources d'aide du kiosk (💡 aide + 🎬 vidéos) : elles viennent du
+    // catalogue du module (`escalade-contrats-config.js`), pas de la classe —
+    // le professeur ne les édite donc pas ici, il voit seulement leur présence.
+    const competences = c.competences || [];
+    const avecAide = competences.filter(x => typeof x.aide === 'string' && x.aide.trim()).length;
+    const avecVideo = competences.filter(x => Array.isArray(x.videos) && x.videos.length).length;
+
     return `
         <div class="bg-slate-800 p-3 rounded-xl border border-slate-600 space-y-2">
             <div class="flex items-center gap-2">
@@ -398,9 +405,13 @@ function contratHTML(roleId, c, ci) {
             <input value="${c.descriptif || ''}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'descriptif', this.value)"
                    placeholder="Descriptif du contrat" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-bold text-white">
             <p class="text-[10px] font-bold text-emerald-400">
-                Validation : ${(c.competences || []).length} compétence(s), toutes notées 3 · Sans hésitation (pas de seuil).
+                Validation : ${competences.length} compétence(s), toutes notées 3 · Sans hésitation (pas de seuil).
             </p>
-            <p class="text-[10px] text-slate-500">${(c.competences || []).map(x => x.label).join(' · ')}</p>
+            <p class="text-[10px] text-slate-500">${competences.map(x => x.label + (Array.isArray(x.videos) && x.videos.length ? ' 🎬' : '')).join(' · ')}</p>
+            <p class="text-[10px] text-amber-300/80">
+                💡 Aide kiosk : ${avecAide}/${competences.length} compétence(s) avec un texte · ${avecVideo} avec une vidéo.
+                Textes et liens sont définis dans le module (non modifiables ici) ; l'élève les ouvre par le bouton 💡 ou la ressourcethèque.
+            </p>
         </div>
     `;
 }
