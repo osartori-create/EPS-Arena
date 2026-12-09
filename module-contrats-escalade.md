@@ -118,8 +118,10 @@ choix libre : `ROLES_PROGRESSION_SEQUENTIELLE = ['grimpeur', 'assureur']`.
 
 Une auto-évaluation **réussie compte immédiatement** : il n'y a **pas de mode
 « verrou prof »** (rien n'est bloqué en attente de validation). Le professeur a
-en revanche le **dernier mot**, avec trois actions dans l'onglet **Séance**
-(bloc « 🔎 Évaluations ») et dans la **fiche élève** :
+en revanche le **dernier mot**, avec trois actions disponibles **là où il
+regarde** : onglet **Séance** (bloc « 🔎 Évaluations »), **fiche élève** du
+panneau prof, et **fiche élève du Live « Mur des badges »** — ce dernier permet
+de trancher pendant la séance, sans changer d'écran :
 
 | Action | Effet Firebase | Conséquence |
 |---|---|---|
@@ -134,15 +136,18 @@ evaluationCompte(ev) = ev.valide && ev.valideParProf !== false     // escalade-c
 ```
 
 Elle est utilisée par le **kiosk** (`positionEleve`, verrouillage), le **panneau
-prof** (tableau de séance, séquence, fiche), le **Live** (`evaluationsReussies`)
-et la **TV** — ces deux derniers via `contratAtteint()`, qui l'applique en
+prof** (tableau de séance, séquence, fiche), le **Live** (`contratAtteint` pour
+le badge, `evaluationCompte` pour chaque ligne de la fiche et pour l'alerte du
+mur) et la **TV** — cette dernière via `contratAtteint()`, qui l'applique en
 interne. Une évaluation **non réussie** ne compte jamais ; seule une
 **invalidation explicite** retire une évaluation réussie.
 
 Comme chaque évaluation est un nœud **push** Firebase, le professeur cible
-précisément la saisie concernée : `consoliderEvaluations()` conserve la **clé de
-push** (`cle`) de chaque évaluation dans le cache nominatif local, et les
-décisions sont ensuite re-synchronisées à chaque lecture Firebase.
+précisément la saisie concernée : `consoliderEvaluations()` (panneau prof) et
+`indexerParCode()` (Live) conservent la **clé de push** (`cle`) de chaque
+évaluation — respectivement dans le cache nominatif local et dans l'index
+code -> évaluations — et les décisions sont ensuite re-synchronisées à chaque
+lecture Firebase.
 
 Le partage est **horizontal** : le **Vert** ne parle que du **matériel**
 (s'équiper, s'encorder, installer le frein, équilibrer, vérifier la chaîne) ;
@@ -225,10 +230,20 @@ disparaît de lui-même (aucune action du prof n'est nécessaire).
   Une erreur d'écriture est remontée à l'appelant (bouton global « Transmettre »).
 
 ### Live / TV
-- **Mur des badges** (`escalade-contrats-live.js`) : le clic sur un élève ouvre
-  sa fiche avec, **par rôle**, le badge atteint **et la liste des évaluations
-  réussies** (contrat, séance, score parlant ou nombre de compétences pour un
-  contrat « échelle »).
+- **Mur des badges** (`escalade-contrats-live.js`) : une carte par élève avec,
+  par rôle, le badge du **dernier contrat atteint** (toutes séances). Une
+  évaluation **invalidée** par le professeur ajoute une alerte ambre
+  **« ⚠️ N à revalider »** sur la carte, pour reprendre cet élève en priorité.
+- **Clic sur un élève** : fiche détaillée avec, **par rôle**, le badge atteint
+  et **toutes les évaluations de la séance en cours** — réussies **et** en
+  échec, la plus récente d'abord : couleur, contrat, séance, score parlant (ou
+  nombre de compétences pour un contrat « échelle ») et statut **✅ validé
+  (prof) · ⏳ auto-éval qui compte déjà · ❌ invalidé (à refaire) · ✗ non
+  réussi**. Chaque ligne porte les boutons **✅ / ❌ / 🗑** : le professeur
+  tranche **directement depuis le Live**, sans repasser par le panneau Contrats
+  (mêmes écritures Firebase, mise à jour optimiste de la fiche, puis
+  re-synchronisation par les écouteurs). Un rappel compact des **séances
+  précédentes** (chips colorées avec leur numéro de séance) reste affiché.
 - Live et TV retombent sur la **config par défaut** si aucune config n'a été
   transmise, pour rester cohérents avec le kiosk.
 
@@ -241,7 +256,8 @@ Fichiers (dossier `src/js/modules/escalade/`) :
 - `escalade-contrats-firebase.js` — chemins Firebase + relais anonyme.
 - `escalade-contrats-kiosk.js` — interface élève.
 - `escalade-contrats-prof.js` — interface professeur.
-- `escalade-contrats-live.js` — Live « mur des badges » + fiche détaillée.
+- `escalade-contrats-live.js` — Live « mur des badges », fiche détaillée et
+  décisions du professeur (✅ / ❌ / 🗑) prises directement depuis le Live.
 - `escalade-contrats-tv.js` — TV « distribution par couleurs ».
 
 **Conventions** : JavaScript vanilla, modules ES, Tailwind via CDN,
