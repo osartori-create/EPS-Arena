@@ -5,11 +5,24 @@
 // est faite UNIQUEMENT en local sur l'appareil du professeur.
 
 import { getExistingEleves, getPhotoUrl } from '../../services/admin-service.js';
-import { listenContratsConfig, listenContratsEvaluations } from './escalade-contrats-firebase.js';
+import {
+    listenContratsConfig,
+    listenContratsEvaluations,
+    setDecisionContratsEvaluation,
+    supprimerContratsEvaluation
+} from './escalade-contrats-firebase.js';
 import { contratAtteint, evaluationCompte } from './escalade-contrats-core.js';
 import { construireConfigContratsDefaut } from './escalade-contrats-config.js';
 
 const EMOJI_ROLE = { grimpeur: '🧗', 'contre-assureur': '🛡️', assureur: '🪢', citoyen: '🤝' };
+
+// Contexte du dernier rendu du mur : la fiche élève et les décisions du
+// professeur en ont besoin (classe Firebase, config, évaluations indexées).
+// Le Live tourne sur l'appareil du professeur : il connaît la correspondance
+// code -> nom et peut donc agir sur Firebase, comme le panneau prof.
+let liveContext = null;
+// Élève dont la fiche est ouverte (permet de la re-rendre après une décision).
+let ficheEleveIdLive = null;
 
 function echapper(txt) {
     return String(txt ?? '')
@@ -48,16 +61,24 @@ export function renderContratsLive(container, classe) {
     return () => {
         try { unsubConfig && unsubConfig(); } catch (e) { /* noop */ }
         try { unsubEvals && unsubEvals(); } catch (e) { /* noop */ }
+        // Le mur n'est plus affiché : la fiche ouverte perd son contexte.
+        liveContext = null;
+        ficheEleveIdLive = null;
+        document.getElementById('contrats-live-fiche')?.remove();
     };
 }
 
+// Index code anonyme -> évaluations.
+// `Object.entries` (et non `Object.values`) : la CLÉ DE PUSH Firebase est
+// conservée dans chaque évaluation (`cle`) et sert au professeur à cibler
+// précisément la saisie qu'il valide, invalide ou supprime.
 function indexerParCode(evaluations) {
     const parCode = {};
-    Object.values(evaluations || {}).forEach(ev => {
+    Object.entries(evaluations || {}).forEach(([cle, ev]) => {
         if (!ev || ev.code === undefined || ev.code === null) return;
         const code = String(ev.code);
         if (!parCode[code]) parCode[code] = [];
-        parCode[code].push(ev);
+        parCode[code].push({ cle, ...ev });
     });
     return parCode;
 }
@@ -100,12 +121,21 @@ function renderMur(container, classe, config, evaluations) {
 
     const parCode = indexerParCode(evaluations);
     const roleTri = roles.find(r => r.id === 'grimpeur') || roles[0];
+    const seanceCourante = config?.seance || 1;
+
+    // Contexte partagé avec la fiche élève (décisions ✅ / ❌ / 🗑).
+    liveContext = { classe, config, evaluations, parCode, roles, eleves, seance: seanceCourante };
 
     const lignes = eleves.map(e => {
         const code = (e.codeAutoEval !== undefined && e.codeAutoEval !== null) ? String(e.codeAutoEval) : null;
         const badges = roles.map(r => ({ role: r, badge: badgeRole(parCode, code, r) }));
         const badgeTri = (badges.find(b => b.role.id === roleTri.id) || {}).badge || null;
-        return { eleve: e, code, badges, rang: rangBadge(roleTri, badgeTri) };
+        // Évaluations invalidées par le professeur : signalées sur la carte pour
+        // que l'élève concerné soit repris en priorité.
+        const aRevalider = code != null
+            ? (parCode[code] || []).filter(ev => ev.valide && ev.valideParProf === false).length
+            : 0;
+        return { eleve: e, code, badges, aRevalider, rang: rangBadge(roleTri, badgeTri) };
     });
 
     lignes.sort((a, b) => {
@@ -117,12 +147,15 @@ function renderMur(container, classe, config, evaluations) {
 
     const cartes = lignes.map(l => {
         const pastilles = l.badges.map(b => rendrePastille(b.role, b.badge)).join('');
+        const alerte = l.aRevalider
+            ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black text-amber-300 bg-amber-950 border border-amber-700" title="${l.aRevalider} évaluation(s) invalidée(s) par le professeur — à revalider">⚠️ ${l.aRevalider} à revalider</span>`
+            : '';
         return `
             <div onclick="window.contratsLiveFiche('${echapper(l.eleve.id)}')" class="bg-slate-800 p-3 rounded-xl border border-slate-700 flex items-center gap-3 cursor-pointer hover:border-blue-500 active:scale-[0.99]">
                 <div data-photo="${echapper(l.eleve.id)}" class="w-12 h-12 rounded-full bg-slate-700 flex items-center justify-center text-xl shrink-0">👤</div>
                 <div class="flex-1 min-w-0">
                     <div class="font-bold text-white text-sm truncate">${echapper(l.eleve.prenom)} ${echapper(l.eleve.nom)}</div>
-                    <div class="flex flex-wrap gap-1 mt-1">${pastilles}</div>
+                    <div class="flex flex-wrap gap-1 mt-1">${pastilles}${alerte}</div>
                 </div>
             </div>`;
     }).join('');
@@ -139,7 +172,7 @@ function renderMur(container, classe, config, evaluations) {
     window.contratsLiveFiche = function (eleveId) {
         const eleve = eleves.find(e => e.id === eleveId);
         if (!eleve) return;
-        ouvrirFiche(eleve, parCode, roles);
+        ouvrirFiche(eleve);
     };
 }
 
@@ -156,9 +189,17 @@ async function chargerPhotos(eleves) {
     }
 }
 
-async function ouvrirFiche(eleve, parCode, roles) {
+async function ouvrirFiche(eleve) {
+    const ctx = liveContext;
+    if (!ctx || !eleve) return;
+    ficheEleveIdLive = eleve.id;
+
     const code = (eleve.codeAutoEval !== undefined && eleve.codeAutoEval !== null) ? String(eleve.codeAutoEval) : null;
-    const evs = code != null ? (parCode[code] || []) : [];
+    const evs = code != null ? (ctx.parCode[code] || []) : [];
+    const seance = ctx.seance || 1;
+
+    // Une seule fiche à la fois : celle déjà ouverte est remplacée.
+    document.getElementById('contrats-live-fiche')?.remove();
 
     let photoUrl = null;
     try { photoUrl = await getPhotoUrl(eleve.id); } catch (e) { /* noop */ }
@@ -166,31 +207,40 @@ async function ouvrirFiche(eleve, parCode, roles) {
         ? `<img src="${photoUrl}" class="w-16 h-16 rounded-full object-cover border-4 border-slate-500">`
         : '<div class="w-16 h-16 rounded-full bg-slate-700 flex items-center justify-center text-2xl">👤</div>';
 
-    const blocsRoles = roles.map(r => {
+    const blocsRoles = ctx.roles.map(r => {
         const duRole = evs.filter(e => e.role === r.id);
         const badge = contratAtteint(duRole, r.contrats);
-        const reussies = evaluationsReussies(duRole);
         const emoji = EMOJI_ROLE[r.id] || '';
         const badgeHtml = badge
             ? `<span class="px-2 py-0.5 rounded-full text-xs font-black text-white" style="background:${badge.couleur}">${echapper(badge.label)}${echapper(badge.suffixe)}</span>`
             : '<span class="text-xs font-bold text-slate-500">aucun contrat validé</span>';
 
-        // Détail des évaluations réussies : le professeur voit QUOI a été validé
-        // (et avec quel score), pas seulement un compteur.
-        const lignes = reussies.slice(0, 8).map(ev => {
-            const info = infoContrat(r, ev.contrat);
-            const libelle = info ? `${info.label}${info.suffixe}` : String(ev.contrat ?? '—');
-            const score = detailScore(ev, info?.contrat);
-            return `
-                <li class="flex items-center gap-2 text-[11px]">
-                    <span class="inline-block w-2 h-2 rounded-full shrink-0" style="background:${info?.couleur || '#64748b'}"></span>
-                    <span class="font-bold text-white">${echapper(libelle)}</span>
-                    ${ev.seance !== undefined && ev.seance !== null ? `<span class="text-slate-500">S${echapper(ev.seance)}</span>` : ''}
-                    ${score ? `<span class="ml-auto text-emerald-400 font-black">${echapper(score)}</span>` : ''}
-                </li>`;
-        }).join('');
+        // Évaluations de la séance en cours : réussies ET en échec, la plus
+        // récente d'abord. C'est ici que le professeur tranche (✅ / ❌ / 🗑),
+        // avec la même règle de validité que le kiosk et le panneau prof.
+        const deSeance = duRole
+            .filter(ev => String(ev.seance) === String(seance))
+            .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        const compte = deSeance.filter(evaluationCompte).length;
+        const invalidees = deSeance.filter(ev => ev.valide && ev.valideParProf === false).length;
+        const echecs = deSeance.filter(ev => !ev.valide).length;
+        const resume = deSeance.length
+            ? `Séance ${echapper(seance)} · ✅ ${compte} · ❌ ${invalidees} · ✗ ${echecs}`
+            : `Séance ${echapper(seance)} : aucune évaluation pour l'instant`;
 
-        const reste = reussies.length > 8 ? `<li class="text-[11px] text-slate-500">+ ${reussies.length - 8} autre(s)</li>` : '';
+        const lignes = deSeance.map(ev => ligneEvaluationLive(r, ev)).join('');
+
+        // Historique compact des séances précédentes (référence : les décisions
+        // du professeur portent sur la séance en cours).
+        const historique = duRole
+            .filter(ev => evaluationCompte(ev) && String(ev.seance) !== String(seance))
+            .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+            .slice(0, 6)
+            .map(ev => {
+                const info = infoContrat(r, ev.contrat);
+                const libelle = info ? `${info.label}${info.suffixe}` : String(ev.contrat ?? '—');
+                return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black text-white" style="background:${info?.couleur || '#64748b'}" title="${echapper(r.label)} : validé en séance ${echapper(ev.seance ?? '?')}">${echapper(libelle)}<span class="opacity-75">S${echapper(ev.seance ?? '?')}</span></span>`;
+            }).join('');
 
         return `
             <div class="bg-slate-900 p-3 rounded-xl border border-slate-700">
@@ -198,8 +248,9 @@ async function ouvrirFiche(eleve, parCode, roles) {
                     <span class="text-sm font-bold text-white">${emoji} ${echapper(r.label)}</span>
                     ${badgeHtml}
                 </div>
-                <div class="text-[11px] text-slate-400 mt-1">${reussies.length} évaluation(s) réussie(s)</div>
-                ${lignes ? `<ul class="mt-2 space-y-1 border-t border-slate-800 pt-2">${lignes}${reste}</ul>` : ''}
+                <div class="text-[11px] text-slate-400 mt-1">${resume}</div>
+                ${lignes ? `<ul class="mt-2 space-y-1 border-t border-slate-800 pt-2">${lignes}</ul>` : ''}
+                ${historique ? `<div class="mt-2 flex flex-wrap items-center gap-1"><span class="text-[10px] uppercase font-bold text-slate-500">Séances précédentes</span>${historique}</div>` : ''}
             </div>`;
     }).join('');
 
@@ -217,16 +268,105 @@ async function ouvrirFiche(eleve, parCode, roles) {
                 <button onclick="document.getElementById('contrats-live-fiche').remove()" class="ml-auto bg-slate-700 px-3 py-1.5 rounded-xl font-bold text-white">✕</button>
             </div>
             <div class="space-y-2">${blocsRoles}</div>
+            <p class="mt-4 text-[10px] font-bold text-slate-500 text-center leading-relaxed">
+                ✅ validé par toi · ⏳ auto-éval qui compte déjà · ❌ invalidé (à refaire) · ✗ non réussi<br>
+                Tes décisions s'appliquent immédiatement au kiosk de l'élève.
+            </p>
         </div>`;
     document.body.appendChild(modal);
 }
 
-// Évaluations réussies, la plus récente d'abord.
-// Une évaluation invalidée par le professeur ne compte plus (règle du core).
-function evaluationsReussies(evs) {
-    return (evs || [])
-        .filter(evaluationCompte)
-        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+// Une ligne d'évaluation dans la fiche : contrat, séance, score, statut et les
+// trois décisions du professeur (✅ / ❌ / 🗑), comme dans le panneau prof.
+function ligneEvaluationLive(role, ev) {
+    const info = infoContrat(role, ev.contrat);
+    const libelle = info ? `${info.label}${info.suffixe}` : String(ev.contrat ?? '—');
+    const score = detailScore(ev, info?.contrat);
+    return `
+        <li class="flex items-center gap-2 text-[11px]">
+            <span class="inline-block w-2 h-2 rounded-full shrink-0" style="background:${info?.couleur || '#64748b'}"></span>
+            <span class="font-bold text-white truncate">${echapper(libelle)}</span>
+            ${ev.seance !== undefined && ev.seance !== null ? `<span class="text-slate-500">S${echapper(ev.seance)}</span>` : ''}
+            ${score ? `<span class="text-slate-400 font-black">${echapper(score)}</span>` : ''}
+            ${statutLiveHTML(ev)}
+            ${boutonsDecisionLive(ev)}
+        </li>`;
+}
+
+// Statut d'une évaluation, avec la règle de validité unique du module
+// (`evaluationCompte`) : ✅ confirmé par le prof, ⏳ auto-éval qui compte déjà,
+// ❌ invalidé (à refaire), ✗ non réussi.
+function statutLiveHTML(ev) {
+    if (evaluationCompte(ev)) {
+        return ev.valideParProf === true
+            ? '<span class="text-[10px] font-black text-emerald-400" title="Validé par le professeur">✅</span>'
+            : '<span class="text-[10px] font-black text-emerald-300" title="Auto-évaluation réussie (compte déjà)">⏳</span>';
+    }
+    if (ev.valide && ev.valideParProf === false) {
+        return '<span class="text-[10px] font-black text-amber-400" title="Invalidé : l\'élève doit refaire ce contrat">❌</span>';
+    }
+    return '<span class="text-[10px] font-black text-red-400" title="Contrat non réussi">✗</span>';
+}
+
+function boutonsDecisionLive(ev) {
+    if (!ev.cle) return '<span class="ml-auto text-[10px] text-slate-500">non modifiable</span>';
+    const boutons = [];
+    if (ev.valideParProf !== true) {
+        boutons.push(`<button onclick="window.contratsLiveDecider('${ev.cle}', true)" title="Confirmer la validation"
+            class="bg-emerald-600 px-1.5 py-1 rounded-lg font-black text-[11px] text-white active:scale-95">✅</button>`);
+    }
+    if (ev.valideParProf !== false) {
+        boutons.push(`<button onclick="window.contratsLiveDecider('${ev.cle}', false)" title="Invalider : le niveau ne compte plus, l'élève doit le refaire"
+            class="bg-amber-600 px-1.5 py-1 rounded-lg font-black text-[11px] text-white active:scale-95">❌</button>`);
+    }
+    boutons.push(`<button onclick="window.contratsLiveSupprimer('${ev.cle}')" title="Supprimer cette évaluation"
+        class="bg-red-600 px-1.5 py-1 rounded-lg font-black text-[11px] text-white active:scale-95">🗑</button>`);
+    return `<div class="flex gap-1 shrink-0 ml-auto">${boutons.join('')}</div>`;
+}
+
+// ============================================================
+// DÉCISIONS DU PROFESSEUR DEPUIS LE LIVE (✅ valider / ❌ invalider / 🗑 supprimer)
+// ============================================================
+// Le Live tourne sur l'appareil du professeur : il utilise les MÊMES écritures
+// Firebase que le panneau Contrats, donc aucun changement d'écran pendant la
+// séance. Mise à jour locale optimiste puis re-rendu de la fiche ; les
+// écouteurs Firebase re-synchronisent ensuite le mur (et le panneau prof).
+window.contratsLiveDecider = async function (cle, valide) {
+    const ctx = liveContext;
+    if (!ctx || !cle) return;
+    try {
+        await setDecisionContratsEvaluation(ctx.classe, cle, valide);
+        const ev = (ctx.evaluations || {})[cle];
+        if (ev) ev.valideParProf = valide;
+        ctx.parCode = indexerParCode(ctx.evaluations);
+        rafraichirFicheLive();
+    } catch (err) {
+        console.error('[Contrats/Live] Décision impossible :', err);
+        alert(`❌ Décision non enregistrée : ${err.message}`);
+    }
+};
+
+window.contratsLiveSupprimer = async function (cle) {
+    const ctx = liveContext;
+    if (!ctx || !cle) return;
+    if (!confirm('🗑 Supprimer définitivement cette évaluation ? L\'élève devra la refaire.')) return;
+    try {
+        await supprimerContratsEvaluation(ctx.classe, cle);
+        if (ctx.evaluations) delete ctx.evaluations[cle];
+        ctx.parCode = indexerParCode(ctx.evaluations);
+        rafraichirFicheLive();
+    } catch (err) {
+        console.error('[Contrats/Live] Suppression impossible :', err);
+        alert(`❌ Suppression non effectuée : ${err.message}`);
+    }
+};
+
+// Re-rendu de la fiche déjà ouverte après une décision.
+function rafraichirFicheLive() {
+    const ctx = liveContext;
+    if (!ctx || !ficheEleveIdLive) return;
+    const eleve = (ctx.eleves || []).find(e => e.id === ficheEleveIdLive);
+    if (eleve) ouvrirFiche(eleve);
 }
 
 // Numéro + suffixe d'un contrat dans son rôle (même logique que le kiosk).
