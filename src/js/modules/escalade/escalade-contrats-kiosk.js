@@ -11,7 +11,9 @@ import {
     nbReussites,
     nbPassages,
     meilleureDegaines,
-    seuilContrat
+    seuilContrat,
+    ressourcesCompetence,
+    aidesCiblees
 } from './escalade-contrats-core.js';
 import { COTATION_CHIFFRES, NB_ENTREES_LIBRES, construireConfigContratsDefaut } from './escalade-contrats-config.js';
 import { afficherPaveCode } from '../../ui/eleve/saisie-code-kiosk.js';
@@ -56,6 +58,9 @@ export function initContratsKiosk(classe) {
     notesReprises = 0;
     reussitesSession = {};
     dernierEnvoi = null;
+    // Une modale d'aide restée ouverte ne doit pas survivre au changement
+    // d'élève / à la fermeture du module.
+    fermerAide();
     // Évaluations de la classe précédente : on ne les affiche pas un instant
     // dans la progression de la nouvelle classe.
     mesEvaluations = {};
@@ -74,6 +79,9 @@ export function initContratsKiosk(classe) {
         // on ne rafraîchit que l'écran de saisie déjà ouvert (le pavé lit la
         // liste des codes au moment de la validation, pas au rendu).
         if (ecranCourant === 'saisie' && currentContrat) afficherSaisie();
+        // Les ressources d'aide viennent de la config : la ressourcethèque
+        // ouverte doit suivre un changement de contrat ou de compétence.
+        else if (ecranCourant === 'ressources') afficherRessourcetheque();
     });
 
     if (evaluationsListener) evaluationsListener();
@@ -96,6 +104,7 @@ export function initContratsKiosk(classe) {
 export function cleanupContratsKiosk() {
     if (configListener) { configListener(); configListener = null; }
     if (evaluationsListener) { evaluationsListener(); evaluationsListener = null; }
+    fermerAide();
     currentClasse = '';
     currentCode = '';
     currentRole = null;
@@ -681,6 +690,8 @@ function afficherSaisieNumero() {
     currentCode = '';
     currentRole = null;
     currentContrat = null;
+    // Aucune aide ne doit rester ouverte d'un élève à l'autre.
+    fermerAide();
     // Nouveau numéro = nouvel élève : les compteurs optimistes de la session
     // précédente ne le concernent pas.
     reussitesSession = {};
@@ -868,12 +879,19 @@ function afficherContrats() {
     `;
     }).join('');
 
+    // Ressourcethèque : proposée seulement si le rôle porte au moins une aide
+    // (le grimpeur n'en a pas, ses contrats n'ont pas de compétences).
+    const boutonRessources = competencesAvecRessources(currentRole).length
+        ? `<button onclick="window.contratsKioskRessourcetheque()" class="mt-3 w-full bg-slate-900 border border-amber-700 py-3 rounded-2xl font-black text-sm text-amber-200 active:scale-95">💡 Ressourcethèque — aides et vidéos</button>`
+        : '';
+
     container.innerHTML = `
         <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
             <h2 class="text-xl font-black text-white mb-1 text-center">Choisis ta couleur de contrat</h2>
             <p class="text-xs text-slate-400 mb-4 text-center">${currentRole.label} · Numéro <span class="text-yellow-400 font-black">${currentCode}</span></p>
             ${bandeauInvalidationsHTML(currentRole, false)}
             <div class="space-y-3">${boutons}</div>
+            ${boutonRessources}
             <button onclick="window.contratsKioskRetourRoles()" class="mt-4 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Changer de rôle</button>
         </div>
     `;
@@ -1153,31 +1171,226 @@ function saisieEchelleHTML(c) {
     const notees = competences.filter(comp => saisieEchelle[comp.id] !== undefined).length;
     const maitrisees = competences.filter(comp => (saisieEchelle[comp.id] || 0) >= NOTE_MAITRISE).length;
 
+    // Aide contextuelle : le 💡 n'apparaît que sur les compétences qui ont
+    // quelque chose à montrer (texte ou vidéo).
+    const avecAide = competences.filter(comp => ressourcesCompetence(comp).aRessource).length;
+
     const entete = `
         <div class="mb-3 bg-slate-900 p-3 rounded-xl border border-slate-600">
             <p class="text-[11px] font-bold text-slate-300">
                 Toutes les compétences doivent être notées <b class="text-emerald-400">3 · Sans hésitation</b> pour valider ce contrat.
             </p>
             <p class="text-[11px] text-slate-500 mt-1">${notees}/${competences.length} notée(s) · ${maitrisees} maîtrisée(s)</p>
+            ${avecAide > 0 ? `<p class="text-[11px] text-amber-300 mt-1">💡 Un doute ? Le bouton à côté de la compétence ouvre son aide.</p>` : ''}
         </div>
     `;
 
     const lignes = competences.map((comp, i) => {
         const v = saisieEchelle[comp.id] || 0;
+        const r = ressourcesCompetence(comp);
+        const boutonAide = r.aRessource
+            ? `<button onclick="window.contratsKioskAide('${comp.id}')"
+                       class="shrink-0 bg-slate-800 border border-amber-600 px-3 py-1.5 rounded-xl font-black text-base text-amber-300 active:scale-95"
+                       aria-label="Aide et vidéo">💡</button>`
+            : '';
+        // Après une hésitation (note 1 ou 2), l'aide est proposée tout de suite,
+        // sous les trois boutons de la compétence concernée.
+        const rappelAide = (r.aRessource && v > 0 && v < NOTE_MAITRISE)
+            ? `<button onclick="window.contratsKioskAide('${comp.id}')"
+                       class="mt-2 w-full bg-amber-900/40 border border-amber-700 py-2 rounded-xl font-black text-[11px] text-amber-200 active:scale-95">
+                    💡 Pas sûr ? Aide + ${r.videos.length > 1 ? 'vidéos' : 'vidéo'}
+               </button>`
+            : '';
         return `
             <div class="mb-3 p-3 rounded-xl border ${v >= NOTE_MAITRISE ? 'border-emerald-700' : 'border-slate-700'} bg-slate-900">
-                <p class="text-sm font-bold text-slate-100 mb-2"><span class="text-slate-500">${i + 1}.</span> ${comp.label}</p>
+                <div class="flex items-start gap-2 mb-2">
+                    <p class="flex-1 text-sm font-bold text-slate-100"><span class="text-slate-500">${i + 1}.</span> ${comp.label}</p>
+                    ${boutonAide}
+                </div>
                 <div class="grid grid-cols-3 gap-2">
                     <button onclick="window.contratsKioskNoter('${comp.id}', 1)" class="py-3 rounded-xl font-black text-xs text-white ${v === 1 ? 'bg-red-600' : 'bg-slate-700'}">1 · Non</button>
                     <button onclick="window.contratsKioskNoter('${comp.id}', 2)" class="py-3 rounded-xl font-black text-xs text-white ${v === 2 ? 'bg-amber-500' : 'bg-slate-700'}">2 · Hésitation</button>
                     <button onclick="window.contratsKioskNoter('${comp.id}', 3)" class="py-3 rounded-xl font-black text-xs text-white ${v === 3 ? 'bg-emerald-600' : 'bg-slate-700'}">3 · Sans hésitation</button>
                 </div>
+                ${rappelAide}
             </div>
         `;
     }).join('');
 
     return entete + lignes;
 }
+
+// ============================================================
+// AIDE CONTEXTUELLE (💡) — kiosk uniquement
+// ============================================================
+// Trois entrées, toutes alimentées par le catalogue (`aide` + `videos` de
+// chaque compétence, cf. escalade-contrats-config.js) :
+//  1. le bouton 💡 à côté d'une compétence, pendant la saisie ;
+//  2. le panneau affiché automatiquement après une auto-évaluation hésitante
+//     (note 1 ou 2), sur l'écran de confirmation ;
+//  3. la « ressourcethèque » du rôle, accessible depuis le choix du contrat.
+// Le professeur ne gère pas ces ressources en direct : elles ne dépendent pas
+// de la classe, et le kiosk est le seul écran qui les affiche.
+
+// Échappement minimal : un libellé ou un texte d'aide vient de la config, il
+// ne doit jamais casser une balise ni un attribut.
+function echapper(txt) {
+    return String(txt ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+// Compétence du contrat courant (ou d'un autre contrat du même rôle) par id :
+// la ressourcethèque peut ouvrir l'aide d'une compétence d'un autre niveau.
+function competenceParId(compId) {
+    const listes = [
+        currentContrat?.competences || [],
+        ...(currentRole?.contrats || []).map(c => c.competences || [])
+    ];
+    for (const liste of listes) {
+        const trouvee = liste.find(c => c && c.id === compId);
+        if (trouvee) return trouvee;
+    }
+    return null;
+}
+
+// Lecteur d'une ressource : iframe PeerTube / YouTube, balise <video> pour un
+// fichier, et lien simple pour tout ce qui ne s'intègre pas (une page web
+// reste utile, elle ne doit pas casser l'écran).
+function lecteurHTML(lien) {
+    if (!lien) return '';
+    if (lien.type === 'peertube' || lien.type === 'youtube') {
+        return `
+            <iframe src="${echapper(lien.embedUrl)}" title="Vidéo d'aide" loading="lazy"
+                    class="w-full aspect-video rounded-xl border border-slate-700 bg-black"
+                    allow="fullscreen; encrypted-media; picture-in-picture"
+                    allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+        `;
+    }
+    if (lien.type === 'video') {
+        return `
+            <video controls playsinline preload="metadata" src="${echapper(lien.embedUrl)}"
+                   class="w-full aspect-video rounded-xl border border-slate-700 bg-black"></video>
+        `;
+    }
+    return `
+        <a href="${echapper(lien.url)}" target="_blank" rel="noopener"
+           class="block w-full bg-slate-700 py-3 rounded-xl font-black text-sm text-white text-center active:scale-95">
+            ▶️ Ouvrir la vidéo
+        </a>
+    `;
+}
+
+// La modale vit dans <body>, hors du conteneur du kiosk : elle survit ainsi au
+// re-rendu des écrans (retour de Firebase, mise à jour de config…).
+function fermerAide() {
+    const el = document.getElementById('contrats-aide-modale');
+    if (el) el.remove();
+}
+
+// Modale d'aide : overlay plein écran (fermé par la croix ou « J'ai compris »).
+function ouvrirAide(compId) {
+    const competence = competenceParId(compId);
+    if (!competence) return;
+    const r = ressourcesCompetence(competence);
+    if (!r.aRessource) return;
+
+    fermerAide();
+    const overlay = document.createElement('div');
+    overlay.id = 'contrats-aide-modale';
+    overlay.className = 'fixed inset-0 z-50 bg-black/80 p-3 overflow-y-auto';
+    overlay.innerHTML = `
+        <div class="w-full max-w-2xl mx-auto my-2 bg-slate-800 rounded-2xl border-2 border-amber-600 p-4">
+            <div class="flex items-start gap-2 mb-3">
+                <p class="flex-1 text-base font-black text-amber-300">💡 ${echapper(competence.label)}</p>
+                <button onclick="window.contratsKioskFermerAide()"
+                        class="shrink-0 bg-slate-700 px-3 py-1 rounded-lg font-black text-white active:scale-95">✕</button>
+            </div>
+            ${r.aide ? `<p class="text-sm text-slate-100 mb-3">${echapper(r.aide)}</p>` : ''}
+            <div class="space-y-3">
+                ${r.videos.map(lien => `
+                    <div>
+                        ${lecteurHTML(lien)}
+                        ${(lien.type === 'peertube' || lien.type === 'youtube')
+                            ? `<a href="${echapper(lien.url)}" target="_blank" rel="noopener"
+                                  class="block mt-1 text-[11px] text-slate-400 underline text-center">Ouvrir dans un onglet</a>`
+                            : ''}
+                    </div>
+                `).join('')}
+            </div>
+            <button onclick="window.contratsKioskFermerAide()"
+                    class="mt-4 w-full bg-emerald-600 py-3 rounded-2xl font-black text-white active:scale-95">J'ai compris</button>
+        </div>
+    `;
+    document.body.appendChild(overlay);
+}
+
+// Compétences du rôle qui portent une aide, dans l'ordre des contrats et sans
+// doublon (`vigilant` figure à la fois dans le Bleu et dans le Noir).
+function competencesAvecRessources(role) {
+    const vues = new Set();
+    const entrees = [];
+    (role?.contrats || []).forEach(contrat => {
+        (contrat.competences || []).forEach(competence => {
+            if (!competence || vues.has(competence.id)) return;
+            if (!ressourcesCompetence(competence).aRessource) return;
+            vues.add(competence.id);
+            entrees.push({ contrat, competence });
+        });
+    });
+    return entrees;
+}
+
+// « Ressourcethèque » : toutes les aides et vidéos du rôle, rangées par contrat
+// (couleur + titre), pour réviser avant de saisir.
+function afficherRessourcetheque() {
+    ecranCourant = 'ressources';
+    const container = viderContainer();
+    const entrees = competencesAvecRessources(currentRole);
+
+    const cartes = entrees.map(({ contrat, competence }) => {
+        const r = ressourcesCompetence(competence);
+        const nb = r.videos.length;
+        return `
+            <div class="bg-slate-900 p-3 rounded-xl border border-slate-700">
+                <p class="text-[11px] font-black uppercase mb-1" style="color:${contrat.couleur}">
+                    ${contrat.emoji ? contrat.emoji + ' ' : ''}${echapper(contrat.label)}${contrat.titre ? ' · ' + echapper(contrat.titre) : ''}
+                </p>
+                <p class="text-sm font-bold text-slate-100 mb-1">${echapper(competence.label)}</p>
+                ${r.aide ? `<p class="text-[11px] text-slate-400 mb-2">${echapper(r.aide)}</p>` : ''}
+                <button onclick="window.contratsKioskAide('${competence.id}')"
+                        class="w-full bg-amber-600 py-2 rounded-xl font-black text-xs text-white active:scale-95">
+                    ${nb > 0 ? `▶️ Voir ${nb > 1 ? 'les ' + nb + ' vidéos' : 'la vidéo'}` : '💡 Voir l’aide'}
+                </button>
+            </div>
+        `;
+    }).join('');
+
+    container.innerHTML = `
+        <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+            <h2 class="text-xl font-black text-white mb-1 text-center">💡 Ressourcethèque</h2>
+            <p class="text-xs text-slate-400 mb-4 text-center">${echapper(currentRole?.label || '')} · Numéro <span class="text-yellow-400 font-black">${echapper(currentCode)}</span></p>
+            ${entrees.length
+                ? `<div class="space-y-3">${cartes}</div>`
+                : `<p class="text-slate-400 text-sm text-center">Aucune aide n'est disponible pour ce rôle.</p>`}
+            <button onclick="window.contratsKioskRetourCouleurs()" class="mt-4 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Retour aux contrats</button>
+        </div>
+    `;
+}
+
+window.contratsKioskAide = function(compId) {
+    ouvrirAide(compId);
+};
+
+window.contratsKioskFermerAide = function() {
+    fermerAide();
+};
+
+window.contratsKioskRessourcetheque = function() {
+    afficherRessourcetheque();
+};
 
 window.contratsKioskSetDegaines = function(delta) {
     const max = currentConfig?.nbDegainesMax || 7;
@@ -1362,6 +1575,34 @@ function afficherConfirmation(resultat) {
             </div>
     ` : '';
 
+    // Aide contextuelle : après une auto-évaluation hésitante (note 1 ou 2), on
+    // affiche tout de suite l'aide des compétences à retravailler. Le lecteur
+    // vidéo s'ouvre dans la modale 💡 : l'écran de confirmation reste léger.
+    const cibles = (!valide && currentContrat && currentContrat.mode !== 'grimpeur')
+        ? aidesCiblees(saisieEchelle, currentContrat)
+        : [];
+    const blocAide = cibles.length ? `
+            <div class="bg-amber-900/20 border border-amber-600 rounded-xl p-3 mb-3 text-left">
+                <p class="text-[11px] font-black text-amber-300 uppercase mb-2">💡 Pour t'aider</p>
+                <div class="space-y-2">
+                    ${cibles.map(({ competence, note, ressources }) => `
+                        <div class="bg-slate-900/70 rounded-lg p-2">
+                            <p class="text-xs font-bold text-slate-100 mb-1">
+                                <span class="text-amber-400 font-black">${note}/3</span> · ${echapper(competence.label)}
+                            </p>
+                            ${ressources.aide ? `<p class="text-[11px] text-slate-300 mb-2">${echapper(ressources.aide)}</p>` : ''}
+                            ${ressources.videos.length ? `
+                                <button onclick="window.contratsKioskAide('${competence.id}')"
+                                        class="w-full bg-amber-600 py-2 rounded-lg font-black text-[11px] text-white active:scale-95">
+                                    ▶️ ${ressources.videos.length > 1 ? 'Voir les ' + ressources.videos.length + ' vidéos' : 'Voir la vidéo'}
+                                </button>
+                            ` : ''}
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+    ` : '';
+
     // Enchaînement : après une validation, on propose directement le contrat
     // suivant (l'élève n'a plus à re-choisir couleur puis numéro).
     const boutonSuivant = suivant ? `
@@ -1389,6 +1630,7 @@ function afficherConfirmation(resultat) {
             <p class="text-slate-400 text-sm mb-4">${ligneResultat}</p>
             ${ligneDernier}
             ${blocAValider}
+            ${blocAide}
             ${prog}
             ${boutonSuivant}
             ${boutonReessayer}
