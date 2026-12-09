@@ -4,8 +4,16 @@
 // 100 % anonyme côté Firebase (code uniquement). Aucune donnée nominative.
 
 import { listenContratsConfig, listenContratsEvaluations, addContratsEvaluation } from './escalade-contrats-firebase.js';
-import { evaluerContrat, scoreErreur, NOTE_MAITRISE, evaluationCompte } from './escalade-contrats-core.js';
-import { COTATION_CHIFFRES, construireConfigContratsDefaut } from './escalade-contrats-config.js';
+import {
+    evaluerContrat,
+    scoreErreur,
+    NOTE_MAITRISE,
+    nbReussites,
+    nbPassages,
+    meilleureDegaines,
+    seuilContrat
+} from './escalade-contrats-core.js';
+import { COTATION_CHIFFRES, NB_ENTREES_LIBRES, construireConfigContratsDefaut } from './escalade-contrats-config.js';
 import { afficherPaveCode } from '../../ui/eleve/saisie-code-kiosk.js';
 
 let currentClasse = '';
@@ -26,11 +34,16 @@ let saisieGrimpeur = { degaines: 0, erreurs: 0, cotationChiffre: 4, cotationLett
 let saisieEchelle = {};
 let mesEvaluations = {};
 
-// Dernier niveau validé dans cette session kiosk, pour le numéro courant :
-// { roleId, label }. Évite que le niveau suivant reste affiché verrouillé le
-// temps que la validation revienne de Firebase (l'écouteur est asynchrone).
-// Remis à zéro à chaque changement de numéro et à la fermeture du module.
-let validationSession = null;
+// Réussites envoyées par CE kiosk et pas encore revenues par Firebase :
+// { [contratId]: { base, envoyees } }. `base` = réussites déjà comptées au
+// moment du premier envoi, pour ne pas compter deux fois la même évaluation
+// quand l'écho de l'écouteur arrive. Remis à zéro à chaque changement de
+// numéro (nouvel élève) et à la fermeture du module.
+let reussitesSession = {};
+
+// Dernier envoi du kiosk : sert au message de confirmation (compteur x/3,
+// record de dégaines pour un contrat « activité »).
+let dernierEnvoi = null;
 
 // ============================================================
 // INITIALISATION
@@ -41,7 +54,8 @@ export function initContratsKiosk(classe) {
     currentRole = null;
     currentContrat = null;
     notesReprises = 0;
-    validationSession = null;
+    reussitesSession = {};
+    dernierEnvoi = null;
     // Évaluations de la classe précédente : on ne les affiche pas un instant
     // dans la progression de la nouvelle classe.
     mesEvaluations = {};
@@ -88,7 +102,8 @@ export function cleanupContratsKiosk() {
     currentContrat = null;
     mesEvaluations = {};
     notesReprises = 0;
-    validationSession = null;
+    reussitesSession = {};
+    dernierEnvoi = null;
     ecranCourant = 'numero';
 }
 
@@ -159,57 +174,88 @@ function couleursProgression(role) {
     return couleurs;
 }
 
-// Détermine les couleurs validées par l'élève (code courant).
-// labelSupplementaire : couleur à compter en plus (validation qui vient d'être envoyée).
-function positionEleve(role, labelSupplementaire) {
-    role = role || currentRole;
-    const couleurs = couleursProgression(role);
-    const labelParContrat = {};
-    (role?.contrats || []).forEach(c => { labelParContrat[c.id] = c.label; });
-
-    const labelsValides = new Set();
+// ------------------------------------------------------------
+// COMPTEURS DE RÉUSSITES (sous-niveaux du grimpeur)
+// ------------------------------------------------------------
+// Évaluations du numéro courant pour un rôle (toutes séances confondues).
+function evaluationsDuRole(role) {
+    const out = [];
     Object.values(mesEvaluations || {}).forEach(ev => {
         if (!ev || ev.code !== currentCode) return;
         if (role?.id && ev.role && ev.role !== role.id) return;
-        // Règle unique du module : une évaluation invalidée par le professeur
-        // ne fait plus progresser (le niveau est re-verrouillé côté kiosk).
-        if (!evaluationCompte(ev)) return;
-        const lbl = labelParContrat[ev.contrat];
-        if (lbl) labelsValides.add(lbl);
+        out.push(ev);
     });
-    if (labelSupplementaire) labelsValides.add(labelSupplementaire);
+    return out;
+}
+
+// Réussites déjà envoyées par ce kiosk et pas encore revenues par Firebase.
+function compteSession(contratId) {
+    const s = reussitesSession[contratId];
+    return s ? s.base + s.envoyees : 0;
+}
+
+// Le rôle suit-il une chaîne de SOUS-NIVEAUX (mode grimpeur) ? Le grimpeur
+// progresse de contrat en contrat : Jaune → Vert N°1 → Vert N°2 → Bleu N°1…
+function roleSousNiveaux(role) {
+    return (role?.contrats || []).some(c => c && c.mode === 'grimpeur');
+}
+
+// État de chaque sous-niveau du rôle pour le numéro courant :
+//   { [contratId]: { contrat, activite, seuil, compte, valide, passages, record } }
+// `compte` = réussites cumulées sur toutes les séances (les invalidations du
+// professeur ne comptent pas) ; `passages` / `record` servent aux contrats
+// « activité » (Jaune), qui s'enregistrent sans jamais se valider.
+function etatContrats(role) {
+    role = role || currentRole;
+    const evs = evaluationsDuRole(role);
+    const etat = {};
+    (role?.contrats || []).forEach(c => {
+        const seuil = seuilContrat(c, currentConfig);
+        const activite = c.modeActivite === true || seuil === Infinity;
+        const compte = Math.max(nbReussites(evs, c.id), compteSession(c.id));
+        etat[c.id] = {
+            contrat: c,
+            activite,
+            seuil,
+            compte,
+            valide: !activite && compte >= seuil,
+            passages: nbPassages(evs, c.id),
+            record: meilleureDegaines(evs, c.id)
+        };
+    });
+    return etat;
+}
+
+// Détermine les couleurs validées par l'élève (code courant) — rôles
+// « couleur » (assureur, contre-assureur, citoyen). Le grimpeur, lui, est
+// affiché par sous-niveau (cf. `progressionSousNiveauxHTML`).
+function positionEleve(role) {
+    role = role || currentRole;
+    const couleurs = couleursProgression(role);
+    const etat = etatContrats(role);
+    const labelsValides = new Set();
+    (role?.contrats || []).forEach(c => { if (etat[c.id]?.valide) labelsValides.add(c.label); });
 
     let idxAtteint = -1;
     couleurs.forEach((col, i) => { if (labelsValides.has(col.label)) idxAtteint = i; });
     return { couleurs, idxAtteint, labelsValides };
 }
 
-// Niveaux dont la validation a été invalidée par le professeur, pour une
-// couleur et le numéro courant : l'élève doit les refaire. On ne regarde que la
-// DERNIÈRE évaluation réussie de chaque couleur : une nouvelle validation
-// (après une invalidation) remplace donc automatiquement l'avertissement.
+// Sous-niveaux dont des réussites ont été invalidées par le professeur et qui
+// ne sont plus validés : l'élève doit les refaire. Une nouvelle réussite
+// (après l'invalidation) remplace l'ancienne et efface l'avertissement, sans
+// aucune action du professeur.
 function contratsInvalides(role) {
     role = role || currentRole;
     if (!role) return [];
-    const parId = {};
-    (role.contrats || []).forEach(c => { parId[c.id] = c; });
-
-    const derniereParCouleur = {};
-    Object.values(mesEvaluations || {}).forEach(ev => {
-        if (!ev || ev.code !== currentCode) return;
-        if (ev.role !== role.id) return;
-        if (!ev.valide) return;
-        const contrat = parId[ev.contrat];
-        if (!contrat) return;
-        const prev = derniereParCouleur[contrat.label];
-        if (!prev || (ev.timestamp || 0) >= (prev.ev.timestamp || 0)) {
-            derniereParCouleur[contrat.label] = { ev, contrat };
-        }
+    const evs = evaluationsDuRole(role);
+    const etat = etatContrats(role);
+    return (role.contrats || []).filter(c => {
+        // Un contrat « activité » ne valide rien : il n'a rien à revalider.
+        if (c.modeActivite) return false;
+        if (etat[c.id]?.valide) return false;
+        return evs.some(ev => ev.contrat === c.id && ev.valide && ev.valideParProf === false);
     });
-
-    return Object.values(derniereParCouleur)
-        .filter(x => x.ev.valideParProf === false)
-        .map(x => x.contrat);
 }
 
 // Bandeau ambre : « ton prof a invalidé ce niveau, refais-le ».
@@ -229,11 +275,15 @@ function bandeauInvalidationsHTML(role, avecRole) {
 }
 
 // ------------------------------------------------------------
-// DÉBLOCAGE SÉQUENTIEL DES NIVEAUX
+// DÉBLOCAGE DES NIVEAUX
 // ------------------------------------------------------------
-// Grimpeur et assureur ne choisissent pas librement leur niveau : on entre par
-// la première couleur, puis chaque couleur se débloque **dans l'ordre** en
-// validant la précédente.
+// Deux règles cohabitent :
+//  · GRIMPEUR : chaîne linéaire de sous-niveaux (Jaune → Vert N°1 → Vert N°2 →
+//    Bleu N°1 …). Trois points d'entrée libres — le premier sous-niveau des
+//    trois premières couleurs (Jaune, Vert N°1, Bleu N°1) — et un sous-niveau
+//    s'ouvre dès que le PRÉCÉDENT est validé. Pas de « niveau maximum » : un
+//    élève entré directement en Bleu garde donc Vert N°2 verrouillé.
+//  · ASSUREUR : déblocage par couleur (le Vert est le niveau d'entrée).
 // Les autres rôles gardent le choix libre : le contre-assureur n'a qu'un niveau
 // (Orange) et le citoyen reste libre.
 const ROLES_PROGRESSION_SEQUENTIELLE = ['grimpeur', 'assureur'];
@@ -243,35 +293,84 @@ function roleSequentiel(role) {
     return !!role && ROLES_PROGRESSION_SEQUENTIELLE.includes(role.id);
 }
 
-// Niveaux encore verrouillés du rôle, sous la forme { labelVerrouille: labelAValider }.
-// Une couleur est ouverte si elle est déjà validée, ou s'il s'agit de la
-// suivante à travailler ; le premier niveau est toujours ouvert. Renvoie {} pour
-// un rôle qui garde le choix libre.
+// Nom court d'un sous-niveau : « Vert N°1 ».
+function libelleContrat(role, contrat) {
+    if (!contrat) return '';
+    return `${contrat.label}${suffixeContrat(role, contrat)}`;
+}
+
+// Nom lisible d'un jalon : « Vert N°1 · Gourmand ».
+function nomNiveauContrat(role, contrat) {
+    if (!contrat) return '';
+    return contrat.titre ? `${libelleContrat(role, contrat)} · ${contrat.titre}` : libelleContrat(role, contrat);
+}
+
+// Points d'entrée libres : le premier sous-niveau des trois premières couleurs
+// (Jaune, Vert N°1, Bleu N°1 par défaut). Un élève déjà grimpeur peut donc
+// entrer directement en Vert ou en Bleu, sans refaire les niveaux d'avant.
+function couleursEntreeLibre(role) {
+    const labels = [];
+    (role?.contrats || []).forEach(c => {
+        if (c && c.label && !labels.includes(c.label)) labels.push(c.label);
+    });
+    return labels.slice(0, NB_ENTREES_LIBRES);
+}
+
+function estEntreeLibre(role, contrat) {
+    const contrats = role?.contrats || [];
+    if (!contrat) return false;
+    if (contrats.length && contrats[0].id === contrat.id) return true;
+    if (!couleursEntreeLibre(role).includes(contrat.label)) return false;
+    // Seul le PREMIER sous-niveau d'une couleur d'entrée est libre.
+    return contrats.find(c => c.label === contrat.label)?.id === contrat.id;
+}
+
+// Ce sous-niveau est-il verrouillé ? Renvoie le libellé du niveau à valider
+// d'abord, ou null s'il est ouvert.
+function blocageSousNiveau(role, contrat, etat) {
+    const contrats = role?.contrats || [];
+    const e = etat?.[contrat.id];
+    if (!contrat || !e) return null;
+    if (e.valide || e.activite || estEntreeLibre(role, contrat)) return null;
+    const idx = contrats.findIndex(c => c.id === contrat.id);
+    const precedent = idx > 0 ? contrats[idx - 1] : null;
+    if (!precedent) return null;
+    const p = etat[precedent.id];
+    // Un contrat « activité » (Jaune) ne se valide jamais : il ne bloque pas.
+    if (p && (p.valide || p.activite)) return null;
+    return libelleContrat(role, precedent);
+}
+
+// Niveaux encore verrouillés du rôle : { contratId: libellé du niveau à valider }.
+// Renvoie {} pour un rôle qui garde le choix libre.
 function niveauxBloques(role) {
     role = role || currentRole;
     if (!roleSequentiel(role)) return {};
-
-    // Le dernier niveau validé dans la session kiosk compte tout de suite : le
-    // déblocage ne dépend pas du retour (asynchrone) de Firebase.
-    const supplement = (validationSession && validationSession.roleId === role.id)
-        ? validationSession.label
-        : null;
-    const { couleurs, idxAtteint } = positionEleve(role, supplement);
-
-    // Tout ce qui est au-delà de « niveau atteint + 1 » reste verrouillé. Un
-    // élève qui a déjà validé Bleu garde donc l'accès à Bleu et à Rouge, même
-    // s'il a sauté une couleur plus tôt dans la séquence.
-    const prochain = idxAtteint + 1;
+    const etat = etatContrats(role);
     const bloques = {};
-    couleurs.forEach((col, i) => {
-        if (i <= prochain) return;
-        bloques[col.label] = couleurs[prochain]?.label || couleurs[i - 1].label;
+
+    if (roleSousNiveaux(role)) {
+        (role.contrats || []).forEach(c => {
+            const raison = blocageSousNiveau(role, c, etat);
+            if (raison) bloques[c.id] = raison;
+        });
+        return bloques;
+    }
+
+    // Rôles « couleur » : tout ce qui est au-delà de « niveau atteint + 1 »
+    // reste verrouillé, mais une couleur déjà validée reste accessible.
+    const { couleurs, idxAtteint } = positionEleve(role);
+    const prochain = idxAtteint + 1;
+    (role.contrats || []).forEach(c => {
+        const i = couleurs.findIndex(x => x.label === c.label);
+        if (i > prochain) bloques[c.id] = couleurs[prochain]?.label || couleurs[i - 1].label;
     });
     return bloques;
 }
 
 // Bouton de niveau verrouillé : grisé, non cliquable, avec le niveau à valider.
-function boutonNiveauVerrouilleHTML(c, niveauPrecedent) {
+// `libelle` permet d'afficher « Vert N°2 » plutôt que le seul titre de couleur.
+function boutonNiveauVerrouilleHTML(c, niveauPrecedent, libelle = null) {
     return `
         <button type="button" disabled aria-disabled="true"
                 title="Valide d'abord ${niveauPrecedent} pour débloquer ${c.label}"
@@ -279,7 +378,7 @@ function boutonNiveauVerrouilleHTML(c, niveauPrecedent) {
                 style="background:${c.couleur}; color:${texteLisible(c.couleur)} !important;">
             <div class="flex flex-col items-center gap-2">
                 ${mascotteHTML(c, 56)}
-                <span class="whitespace-normal break-words">🔒 ${c.titre || c.label}</span>
+                <span class="whitespace-normal break-words">🔒 ${libelle || c.titre || c.label}</span>
                 <span class="text-xs font-bold">Valide d'abord ${niveauPrecedent}</span>
             </div>
         </button>
@@ -366,7 +465,8 @@ function nomNiveau(col) {
 }
 
 // Bloc « Je vise … » : le contrat suivant et le travail qu'il reste à réussir.
-function objectifProgressionHTML(role, cible, sommet) {
+// `etatCible` porte le compteur de réussites du sous-niveau visé (x/3).
+function objectifProgressionHTML(role, cible, sommet, etatCible = null) {
     if (!cible) return '';
     let resume = '';
     let liste = [];
@@ -381,9 +481,19 @@ function objectifProgressionHTML(role, cible, sommet) {
         } else {
             resume = `${total} compétence(s) à réussir, toutes notées 3 · Sans hésitation.`;
         }
+    } else if (cible.modeActivite === true) {
+        // Niveau « découverte » (Jaune) : on n'y valide rien, on y enregistre
+        // des passages. Le seul repère est le record de dégaines.
+        liste = travauxGrimpeur(cible, sommet);
+        resume = `Niveau découverte : chaque passage est enregistré (record ${etatCible?.record || 0} dégaine(s)).`;
     } else {
         liste = travauxGrimpeur(cible, sommet);
-        resume = liste.length > 1 ? 'Toutes ces épreuves doivent être réussies.' : '';
+        const seuil = etatCible?.seuil || 1;
+        const compte = Math.min(etatCible?.compte || 0, seuil);
+        const travail = liste.length > 1 ? 'Toutes ces épreuves doivent être réussies. ' : '';
+        resume = seuil > 1
+            ? `${travail}${compte}/${seuil} réussite(s) comptée(s) : le niveau se valide ${seuil} fois.`
+            : travail.trim();
     }
 
     const max = 12;
@@ -405,10 +515,14 @@ function objectifProgressionHTML(role, cible, sommet) {
     `;
 }
 
-// Prochain contrat à réussir pour un rôle : premier contrat (dans l'ordre de
-// difficulté) dont la couleur n'est pas encore validée.
-function prochainContratObjectif(role, labelsValides) {
-    return (role?.contrats || []).find(c => !labelsValides.has(c.label)) || null;
+// Prochain sous-niveau à réussir : le premier ouvert, non validé et hors
+// contrat « activité » (le Jaune s'enregistre mais ne se valide pas).
+function prochainContratObjectif(role, etat) {
+    const bloques = niveauxBloques(role);
+    return (role?.contrats || []).find(c => {
+        const e = etat?.[c.id];
+        return e && !e.valide && !e.activite && !bloques[c.id];
+    }) || null;
 }
 
 function suffixeContrat(role, contrat) {
@@ -420,9 +534,19 @@ function suffixeContrat(role, contrat) {
 
 // Bloc visuel de progression : mascottes alignées + niveau actuel + objectif
 // détaillé (le travail à réaliser pour le prochain niveau).
-function progressionHTML(role, labelSupplementaire) {
+// Le grimpeur est affiché par SOUS-NIVEAU (avec son compteur de réussites) ;
+// les autres rôles gardent l'affichage par COULEUR.
+function progressionHTML(role) {
     role = role || currentRole;
-    const { couleurs, idxAtteint, labelsValides } = positionEleve(role, labelSupplementaire);
+    if (!role) return '';
+    const etat = etatContrats(role);
+    return roleSousNiveaux(role)
+        ? progressionSousNiveauxHTML(role, etat)
+        : progressionCouleursHTML(role, etat);
+}
+
+function progressionCouleursHTML(role, etat) {
+    const { couleurs, idxAtteint, labelsValides } = positionEleve(role);
     if (couleurs.length === 0) return '';
 
     const cellules = couleurs.map((col, i) => {
@@ -462,8 +586,8 @@ function progressionHTML(role, labelSupplementaire) {
 
     // Détail du travail visé : ce que l'élève doit concrètement réussir.
     const sommet = currentConfig?.nbDegainesMax || 7;
-    const cible = prochainContratObjectif(role, labelsValides);
-    const objectifHTML = objectifProgressionHTML(role, cible, sommet);
+    const cible = prochainContratObjectif(role, etat);
+    const objectifHTML = objectifProgressionHTML(role, cible, sommet, cible ? etat[cible.id] : null);
 
     return `
         <div class="bg-slate-900 p-4 rounded-2xl border border-slate-700 mb-4 max-w-2xl mx-auto">
@@ -471,6 +595,79 @@ function progressionHTML(role, labelSupplementaire) {
             <div class="flex items-center justify-center flex-wrap gap-y-2">${items}</div>
             <p class="text-xs text-slate-300 mt-3 text-center">${ligneActuelle}</p>
             <p class="text-xs text-slate-300 text-center mt-0.5">${ligneObjectif}</p>
+            ${objectifHTML}
+        </div>
+    `;
+}
+
+// Mur de progression du grimpeur : un jalon par SOUS-NIVEAU, avec sous chaque
+// jalon le compteur de réussites (x/3), le nombre de passages + le record de
+// dégaines pour le niveau « découverte », et un cadenas 🔒 pour les niveaux
+// pas encore ouverts.
+function progressionSousNiveauxHTML(role, etat) {
+    const contrats = role?.contrats || [];
+    if (!contrats.length) return '';
+
+    const bloques = niveauxBloques(role);
+    const objectif = prochainContratObjectif(role, etat);
+    const valides = contrats.filter(c => etat[c.id]?.valide);
+    const evaluables = contrats.filter(c => !etat[c.id]?.activite);
+
+    const cellules = contrats.map(c => {
+        const e = etat[c.id] || {};
+        const verrouille = !!bloques[c.id];
+        const dim = verrouille ? 'opacity-25 grayscale' : '';
+        let ring = '';
+        if (e.valide) ring = 'ring-4 ring-emerald-400';
+        else if (objectif && objectif.id === c.id) ring = 'ring-4 ring-amber-400 animate-pulse';
+
+        let badge = '<span class="text-sm leading-none opacity-0">·</span>';
+        if (e.valide) {
+            badge = '<span class="text-emerald-400 text-sm leading-none">✓</span>';
+        } else if (e.activite) {
+            badge = `<span class="text-[10px] font-black text-amber-300 leading-none">${e.passages || 0} pass.</span>`;
+        } else if (verrouille) {
+            badge = '<span class="text-slate-400 text-xs leading-none">🔒</span>';
+        } else {
+            badge = `<span class="text-[10px] font-black text-amber-300 leading-none">${Math.min(e.compte || 0, e.seuil || 1)}/${e.seuil || 1}</span>`;
+        }
+
+        const titre = e.activite
+            ? `${nomNiveauContrat(role, c)} — niveau découverte : ${e.passages || 0} passage(s), record ${e.record || 0} dégaine(s)`
+            : `${nomNiveauContrat(role, c)}${verrouille ? ` — valide d'abord ${bloques[c.id]}` : ` · ${Math.min(e.compte || 0, e.seuil || 1)}/${e.seuil || 1} réussite(s)`}`;
+
+        return `
+            <div class="flex flex-col items-center gap-1 ${dim}" title="${titre}">
+                <div class="rounded-xl ${ring}">${progressionMascotte(c, 40)}</div>
+                <div class="text-[10px] font-bold text-slate-300 text-center leading-tight w-16">${libelleContrat(role, c)}</div>
+                <div class="h-4">${badge}</div>
+            </div>
+        `;
+    });
+
+    const items = cellules.join('<div class="text-slate-600 text-lg px-0.5">›</div>');
+    const dernierValide = valides.length ? valides[valides.length - 1] : null;
+    const ligneActuelle = dernierValide
+        ? `Tu es au niveau <b class="text-emerald-400">${nomNiveauContrat(role, dernierValide)}</b>.`
+        : 'Aucun niveau validé pour le moment.';
+    const ligneObjectif = objectif
+        ? `Prochain objectif : <b class="text-amber-400">${nomNiveauContrat(role, objectif)}</b> · ${Math.min(etat[objectif.id].compte, etat[objectif.id].seuil)}/${etat[objectif.id].seuil} réussite(s).`
+        : (valides.length === evaluables.length ? '🏆 Tu as tout validé, bravo !' : 'Continue, tu progresses !');
+
+    // Détail du travail visé + rappel de la règle de validation (x/3).
+    const sommet = currentConfig?.nbDegainesMax || 7;
+    const objectifHTML = objectifProgressionHTML(role, objectif, sommet, objectif ? etat[objectif.id] : null);
+    const contratGrimpeur = contrats.find(c => !etat[c.id]?.activite);
+    const seuil = contratGrimpeur ? seuilContrat(contratGrimpeur, currentConfig) : 1;
+    const regle = (seuil > 1 && seuil !== Infinity) ? `Chaque niveau se valide ${seuil} fois.` : '';
+
+    return `
+        <div class="bg-slate-900 p-4 rounded-2xl border border-slate-700 mb-4 max-w-2xl mx-auto">
+            <p class="text-xs font-black text-slate-400 uppercase mb-3 text-center">Ma progression${role?.label ? ' · ' + role.label : ''}</p>
+            <div class="flex items-center justify-center flex-wrap gap-y-2">${items}</div>
+            <p class="text-xs text-slate-300 mt-3 text-center">${ligneActuelle}</p>
+            <p class="text-xs text-slate-300 text-center mt-0.5">${ligneObjectif}</p>
+            ${regle ? `<p class="text-[10px] text-slate-500 text-center mt-1">${regle}</p>` : ''}
             ${objectifHTML}
         </div>
     `;
@@ -484,8 +681,10 @@ function afficherSaisieNumero() {
     currentCode = '';
     currentRole = null;
     currentContrat = null;
-    // Nouveau numéro = nouvel élève : le déblocage mémorisé ne le concerne pas.
-    validationSession = null;
+    // Nouveau numéro = nouvel élève : les compteurs optimistes de la session
+    // précédente ne le concernent pas.
+    reussitesSession = {};
+    dernierEnvoi = null;
 
     const renderPave = (erreur = '') => {
         afficherPaveCode(getContainer(), {
@@ -521,10 +720,10 @@ function afficherSaisieNumero() {
 function blocsProgression(roles) {
     const grimpeur = roles.find(r => r.id === 'grimpeur');
     const autres = roles.filter(r => r.id !== 'grimpeur');
-    const blocGrimpeur = grimpeur ? progressionHTML(grimpeur, null) : '';
+    const blocGrimpeur = grimpeur ? progressionHTML(grimpeur) : '';
     const blocAutres = autres.length
         ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-6 items-start">${
-            autres.map(r => progressionHTML(r, null)).join('')
+            autres.map(r => progressionHTML(r)).join('')
         }</div>`
         : '';
     return blocGrimpeur + blocAutres;
@@ -620,6 +819,23 @@ function contratsDeCouleur(label) {
     return (currentRole?.contrats || []).filter(c => c.label === label);
 }
 
+// Rappel affiché sous une couleur : « ✓ validé », le compteur du sous-niveau en
+// cours (« 2/3 ») ou le nombre de passages d'un contrat « activité » (Jaune).
+function resumeCouleurHTML(label, etat) {
+    const contrats = contratsDeCouleur(label).filter(c => etat?.[c.id]);
+    if (!contrats.length) return '';
+    const valides = contrats.filter(c => etat[c.id].valide).length;
+    if (valides === contrats.length) return '<span class="text-sm font-black opacity-90">✓ validé</span>';
+    const activite = contrats.find(c => etat[c.id].activite);
+    if (activite) return `<span class="text-xs font-black opacity-90">${etat[activite.id].passages} passage(s)</span>`;
+    const enCours = contrats.find(c => !etat[c.id].valide);
+    if (!enCours) return '';
+    const e = etat[enCours.id];
+    return e.seuil > 1
+        ? `<span class="text-xs font-black opacity-90">${Math.min(e.compte, e.seuil)}/${e.seuil}</span>`
+        : '';
+}
+
 function afficherContrats() {
     ecranCourant = 'contrats';
     const container = viderContainer();
@@ -629,10 +845,16 @@ function afficherContrats() {
     }
 
     const bloques = niveauxBloques(currentRole);
+    const etat = etatContrats(currentRole);
     const boutons = couleursDistinctes().map(c => {
-        // Assureur : Bleu / Rouge / Noir restent verrouillés tant que le niveau
-        // précédent n'est pas validé (Vert est le niveau d'entrée).
-        if (bloques[c.label]) return boutonNiveauVerrouilleHTML(c, bloques[c.label]);
+        // Grimpeur : la couleur reste cliquable tant qu'UN de ses sous-niveaux
+        // est ouvert (Vert N°1 est un point d'entrée libre, Vert N°2 non).
+        // Assureur : la couleur entière se déverrouille avec la précédente.
+        const deLaCouleur = contratsDeCouleur(c.label);
+        const verrouilles = deLaCouleur.filter(x => bloques[x.id]);
+        if (deLaCouleur.length > 0 && verrouilles.length === deLaCouleur.length) {
+            return boutonNiveauVerrouilleHTML(c, bloques[verrouilles[0].id]);
+        }
         return `
         <button onclick="window.contratsKioskChoisirCouleur('${c.label}')"
                 class="w-full py-6 px-4 rounded-2xl font-black text-xl active:scale-95 transition-transform"
@@ -640,6 +862,7 @@ function afficherContrats() {
             <div class="flex flex-col items-center gap-2">
                 ${mascotteHTML(c, 56)}
                 <span class="whitespace-normal break-words">${c.titre || c.label}</span>
+                ${resumeCouleurHTML(c.label, etat)}
             </div>
         </button>
     `;
@@ -670,12 +893,20 @@ function afficherNumeros(label) {
     const container = viderContainer();
     const contrats = contratsDeCouleur(label);
     const bloques = niveauxBloques(currentRole);
-    const niveauPrecedent = bloques[label];
+    const etat = etatContrats(currentRole);
 
-    const boutons = contrats.map((c, idx) => {
-        // Rôle séquentiel : tous les contrats de la couleur sont verrouillés
-        // ensemble tant que le niveau précédent n'est pas validé.
-        if (niveauPrecedent) return boutonNiveauVerrouilleHTML(c, niveauPrecedent);
+    const boutons = contrats.map(c => {
+        // Verrouillage PAR SOUS-NIVEAU : pour le grimpeur, Vert N°1 (entrée
+        // libre) et Vert N°2 n'ont pas le même état.
+        if (bloques[c.id]) return boutonNiveauVerrouilleHTML(c, bloques[c.id], libelleContrat(currentRole, c));
+        const e = etat[c.id] || {};
+        const compteur = e.valide
+            ? '<span class="text-xs font-black">✓ validé</span>'
+            : (e.activite
+                ? `<span class="text-xs font-black">${e.passages || 0} passage(s) · record ${e.record || 0}</span>`
+                : (e.seuil > 1
+                    ? `<span class="text-xs font-black">${Math.min(e.compte || 0, e.seuil)}/${e.seuil} réussite(s)</span>`
+                    : ''));
         return `
         <button onclick="window.contratsKioskChoisirContrat('${c.id}')"
                 class="w-full py-4 px-3 rounded-2xl font-black active:scale-95 transition-transform text-left"
@@ -683,8 +914,9 @@ function afficherNumeros(label) {
             <div class="flex items-center gap-3">
                 ${mascotteHTML(c, 48)}
                 <div>
-                    <div class="text-xl whitespace-normal break-words">${c.titre || c.label} ${idx + 1}</div>
+                    <div class="text-xl whitespace-normal break-words">${libelleContrat(currentRole, c)}${c.titre ? ' · ' + c.titre : ''}</div>
                     <div class="text-sm font-normal opacity-90 mt-1 whitespace-normal break-words">${c.descriptif || ''}</div>
+                    ${compteur ? `<div class="mt-1">${compteur}</div>` : ''}
                 </div>
             </div>
         </button>
@@ -722,9 +954,9 @@ function choisirContrat(contratId, options = {}) {
     // `forcer` est réservé à l'enchaînement « ➡️ Contrat suivant », proposé
     // juste après la validation du niveau précédent.
     if (!options.forcer) {
-        const niveauPrecedent = niveauxBloques(currentRole)[currentContrat.label];
+        const niveauPrecedent = niveauxBloques(currentRole)[currentContrat.id];
         if (niveauPrecedent) {
-            alert(`🔒 Valide d'abord ${niveauPrecedent} pour débloquer ${currentContrat.label}.`);
+            alert(`🔒 Valide d'abord ${niveauPrecedent} pour débloquer ${libelleContrat(currentRole, currentContrat)}.`);
             afficherContrats();
             return;
         }
@@ -773,6 +1005,9 @@ function afficherSaisie() {
 
     const corps = (c.mode === 'grimpeur') ? saisieGrimpeurHTML(c, sommet) : saisieEchelleHTML(c);
 
+    // Compteur de réussites (x/3) ou rappel du mode « découverte » (Jaune).
+    const compteurHTML = blocCompteurSaisieHTML(c, etatContrats(currentRole)[c.id] || null);
+
     // Note de transparence quand des notes du contrat précédent sont reprises.
     const repriseHTML = (notesReprises > 0)
         ? `<div class="mb-3 bg-amber-900/40 border border-amber-700 rounded-xl p-2 text-center">
@@ -781,9 +1016,38 @@ function afficherSaisie() {
            </div>`
         : '';
 
-    container.innerHTML = entete + repriseHTML + corps + `
+    container.innerHTML = entete + compteurHTML + repriseHTML + corps + `
             <button onclick="window.contratsKioskEnvoyer()" class="w-full bg-emerald-600 py-5 rounded-3xl text-xl font-black uppercase text-white active:scale-95">📤 Valider</button>
             <button onclick="window.contratsKioskRetourContrats()" class="mt-3 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Changer de contrat</button>
+        </div>
+    `;
+}
+
+// Rappel affiché au-dessus de la saisie :
+//  · contrat « activité » (Jaune) : mode découverte, passages et record ;
+//  · contrat grimpeur : compteur de réussites « 2/3 — encore 1 » ;
+//  · contrat « échelle » : rien ici (la règle « toutes les compétences à 3 »
+//    est rappelée dans le corps de la saisie).
+function blocCompteurSaisieHTML(contrat, etat) {
+    if (!contrat || !etat) return '';
+    if (etat.activite) {
+        return `
+            <div class="mb-4 bg-slate-900 p-3 rounded-xl border border-amber-700 text-center">
+                <p class="text-xs font-black text-amber-300 uppercase">🔎 Niveau découverte</p>
+                <p class="text-[11px] text-slate-300 mt-1">Chaque passage est enregistré : aucun seuil à atteindre.</p>
+                <p class="text-[11px] text-slate-400 mt-1">Record : <b class="text-amber-300">${etat.record || 0} dégaine(s)</b> · ${etat.passages || 0} passage(s)</p>
+            </div>
+        `;
+    }
+    if (contrat.mode !== 'grimpeur' || !(etat.seuil > 1) || etat.seuil === Infinity) return '';
+    const compte = Math.min(etat.compte || 0, etat.seuil);
+    const reste = Math.max(0, etat.seuil - compte);
+    return `
+        <div class="mb-4 bg-slate-900 p-3 rounded-xl border border-slate-600 text-center">
+            <p class="text-2xl font-black ${etat.valide ? 'text-emerald-400' : 'text-amber-400'}">${compte}/${etat.seuil}</p>
+            <p class="text-[11px] text-slate-400">${etat.valide
+                ? "Niveau déjà validé — tu peux le refaire pour t'entraîner."
+                : `réussite(s) comptée(s) — encore ${reste} pour valider`}</p>
         </div>
     `;
 }
@@ -968,6 +1232,10 @@ window.contratsKioskEnvoyer = function() {
     const cumul = currentContrat.mode === 'grimpeur' ? cumulVert() : null;
     const resultat = evaluerContrat(saisie, currentContrat, nbDegainesMax, cumul);
 
+    // État AVANT l'envoi : sert au message de confirmation (compteur x/3,
+    // record de dégaines pour un contrat « activité »).
+    const etatAvant = etatContrats(currentRole)[currentContrat.id] || null;
+
     const data = {
         code: currentCode,
         role: currentRole.id,
@@ -986,12 +1254,50 @@ window.contratsKioskEnvoyer = function() {
     };
 
     addContratsEvaluation(currentClasse, data)
-        .then(() => afficherConfirmation(resultat))
+        .then(() => {
+            memoriserEnvoi(etatAvant, resultat, saisie);
+            afficherConfirmation(resultat);
+        })
         .catch(err => {
             console.error(err);
             alert(`❌ Erreur lors de l'envoi. Réessaye.`);
         });
 };
+
+// Mémorise l'envoi pour l'affichage immédiat : progression optimiste du
+// compteur de réussites (le retour de Firebase est asynchrone) et, pour un
+// contrat « activité », passages et record de dégaines.
+function memoriserEnvoi(etatAvant, resultat, saisie) {
+    const contrat = currentContrat;
+    if (!contrat) return;
+    const e = etatAvant || {
+        compte: 0,
+        seuil: seuilContrat(contrat, currentConfig),
+        passages: 0,
+        record: 0
+    };
+    const activite = contrat.modeActivite === true || e.seuil === Infinity;
+    const degaines = parseInt(saisie?.degaines, 10) || 0;
+
+    dernierEnvoi = {
+        contratId: contrat.id,
+        activite,
+        reussie: !!resultat?.valide,
+        compte: e.compte + (resultat?.valide ? 1 : 0),
+        seuil: e.seuil,
+        degaines,
+        passages: (e.passages || 0) + 1,
+        recordAvant: e.record || 0
+    };
+
+    // Une réussite est comptée tout de suite : `base` fige les réussites déjà
+    // connues, si bien que l'écho Firebase ne double pas le compteur.
+    if (resultat?.valide) {
+        if (!reussitesSession[contrat.id]) reussitesSession[contrat.id] = { base: e.compte, envoyees: 0 };
+        reussitesSession[contrat.id].envoyees++;
+        dernierEnvoi.compte = Math.max(dernierEnvoi.compte, compteSession(contrat.id));
+    }
+}
 
 // Contrat suivant dans l'ordre de difficulté du rôle (null si dernier).
 function contratSuivant(role, contrat) {
@@ -1005,22 +1311,43 @@ function afficherConfirmation(resultat) {
     ecranCourant = 'confirmation';
     const container = viderContainer();
     const valide = !!(resultat && resultat.valide);
+    const envoi = dernierEnvoi;
+    const activite = !!(envoi && envoi.activite);
 
-    // Le niveau qui vient d'être validé débloque tout de suite le suivant :
-    // on ne dépend pas du retour (asynchrone) de l'écouteur Firebase.
-    if (valide && currentContrat && currentRole) {
-        validationSession = { roleId: currentRole.id, label: currentContrat.label };
-    }
-
-    const prog = progressionHTML(currentRole, valide ? currentContrat?.label : null);
-    const suivant = valide ? contratSuivant(currentRole, currentContrat) : null;
-    const dernierNiveau = !!(valide && !suivant);
+    // Le compteur optimiste (`reussitesSession`, alimenté par `memoriserEnvoi`)
+    // débloque le sous-niveau suivant sans attendre le retour de Firebase.
+    const prog = progressionHTML(currentRole);
+    // Après un contrat « activité » (Jaune), le passage est enregistré : on
+    // propose tout de suite le niveau suivant (Vert N°1 est une entrée libre).
+    const suivant = (valide || activite) ? contratSuivant(currentRole, currentContrat) : null;
+    const dernierNiveau = !!(valide || activite) && !suivant;
 
     const suffixe = suffixeContrat(currentRole, currentContrat);
     const titreNiveau = currentContrat?.titre || currentContrat?.label || '';
-    const ligneResultat = valide
-        ? `Bravo, tu valides <b class="text-white">${currentContrat.label}${suffixe}</b> · ${titreNiveau}.`
-        : 'Continue, tu vas y arriver.';
+    const libelle = `${currentContrat?.label || ''}${suffixe}`;
+
+    let titre = 'Presque !';
+    let emoji = '💪';
+    let ligneResultat = 'Continue, tu vas y arriver.';
+
+    if (activite && envoi) {
+        const record = Math.max(envoi.recordAvant, envoi.degaines);
+        const progres = envoi.degaines > envoi.recordAvant;
+        titre = 'Passage enregistré !';
+        emoji = '🧗';
+        ligneResultat = `Tu as atteint <b class="text-white">${envoi.degaines} dégaine(s)</b> sur « ${libelle} ».`
+            + (progres && envoi.recordAvant > 0 ? ' 🎉 <b class="text-emerald-400">Nouveau record !</b>' : '')
+            + `<br>Record : <b class="text-amber-300">${record}</b> · ${envoi.passages} passage(s) enregistré(s).`;
+    } else if (valide) {
+        titre = 'Contrat validé !';
+        emoji = '🎉';
+        ligneResultat = `Bravo, tu valides <b class="text-white">${libelle}</b> · ${titreNiveau}.`
+            + (envoi && envoi.seuil > 1 ? ` <b class="text-emerald-400">${envoi.seuil}/${envoi.seuil} réussites.</b>` : '');
+    } else if (envoi && envoi.seuil > 1 && envoi.seuil !== Infinity) {
+        const compte = Math.min(envoi.compte, envoi.seuil);
+        const reste = Math.max(0, envoi.seuil - compte);
+        ligneResultat = `<b class="text-amber-300">${compte}/${envoi.seuil}</b> réussite(s) comptée(s) sur « ${libelle} » — encore ${reste} pour valider.`;
+    }
 
     // Contrat « échelle » refusé : on dit précisément ce qu'il reste à améliorer
     // (toutes les compétences doivent être notées 3).
@@ -1040,25 +1367,25 @@ function afficherConfirmation(resultat) {
     const boutonSuivant = suivant ? `
             <button onclick="window.contratsKioskContratSuivant('${suivant.id}')"
                     class="w-full bg-emerald-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">
-                ➡️ Contrat suivant : ${suivant.label}${suffixeContrat(currentRole, suivant)}${suivant.titre ? ' · ' + suivant.titre : ''}
+                ➡️ Contrat suivant : ${libelleContrat(currentRole, suivant)}${suivant.titre ? ' · ' + suivant.titre : ''}
             </button>
     ` : '';
 
-    const boutonReessayer = !valide ? `
+    const boutonReessayer = (!valide || activite) ? `
             <button onclick="window.contratsKioskReessayer()"
                     class="w-full bg-amber-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">
-                🔁 Réessayer ce contrat
+                ${activite ? '🔁 Enregistrer un autre passage' : '🔁 Réessayer ce contrat'}
             </button>
     ` : '';
 
     const ligneDernier = dernierNiveau
-        ? '<p class="text-emerald-400 text-sm font-black mb-3">🏆 Tu as validé le dernier contrat de ce rôle, bravo !</p>'
+        ? `<p class="text-emerald-400 text-sm font-black mb-3">🏆 Tu as atteint le dernier niveau de ce rôle, bravo !</p>`
         : '';
 
     container.innerHTML = `
         <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 text-center">
-            <div class="text-6xl mb-4">${valide ? '🎉' : '💪'}</div>
-            <h2 class="text-2xl font-black text-white mb-2">${valide ? 'Contrat validé !' : 'Presque !'}</h2>
+            <div class="text-6xl mb-4">${emoji}</div>
+            <h2 class="text-2xl font-black text-white mb-2">${titre}</h2>
             <p class="text-slate-400 text-sm mb-4">${ligneResultat}</p>
             ${ligneDernier}
             ${blocAValider}

@@ -3,9 +3,10 @@
 // - Score parlant : nombre composé de chiffres juxtaposés
 //   (ex. 59 = 5 dégaines + 0 erreur ; 551 = 5 dégaines + cotation 5a).
 // - Validation d'un contrat à partir de la saisie.
+// - Compteur de réussites d'un sous-niveau (3 par défaut, grimpeur).
 // Aucun accès Firebase : testable directement en console.
 
-import { COTATION_LETTRES } from './escalade-contrats-config.js';
+import { COTATION_LETTRES, NB_REUSSITES_DEFAUT } from './escalade-contrats-config.js';
 
 export function valeurLettre(lettre) {
     return COTATION_LETTRES[lettre] || 0;
@@ -126,14 +127,31 @@ export function validerContratEchelle(notes, contrat) {
 
 /**
  * Valide un contrat quel que soit son mode.
- * @returns {{ valide: boolean, score: number, scoreParlant: number|null }}
+ * @returns {{ valide: boolean, activite?: boolean, score: number, scoreParlant: number|null }}
  */
 export function evaluerContrat(saisie, contrat, nbDegainesMax, cumul) {
     if (contrat.mode === 'grimpeur') {
         const epreuves = (contrat.epreuves || []).map(ep => evaluerEpreuve(saisie, ep, nbDegainesMax, cumul));
         const scoreParlant = epreuves.length ? epreuves[0].scoreParlant : null;
+        const reussie = epreuves.length > 0 && epreuves.every(e => e.valide);
+
+        // Contrat « activité » (Jaune) : le passage est enregistré (dégaines
+        // atteintes) mais il ne valide JAMAIS rien — c'est un niveau de
+        // découverte, sans seuil ni compteur de réussites. `reussie` sert au
+        // kiosk à encourager l'élève (il a atteint son objectif du jour).
+        if (contrat.modeActivite === true) {
+            return {
+                valide: false,
+                activite: true,
+                reussie,
+                score: scoreParlant,
+                scoreParlant,
+                epreuves
+            };
+        }
+
         return {
-            valide: epreuves.length > 0 && epreuves.every(e => e.valide),
+            valide: reussie,
             score: scoreParlant,
             scoreParlant,
             epreuves
@@ -168,21 +186,101 @@ export function evaluationCompte(evaluation) {
 }
 
 /**
- * Détermine le badge atteint (dernier contrat validé) d'un élève pour un rôle,
- * à partir des évaluations déjà filtrées (élève + rôle).
+ * Nombre de réussites comptabilisées sur un contrat (sous-niveau) :
+ * toutes séances confondues, évaluations invalidées par le professeur exclues.
+ * @param {Array} evaluations - [{ contrat, valide, valideParProf }]
+ * @param {string} contratId
+ * @returns {number}
+ */
+export function nbReussites(evaluations, contratId) {
+    return (evaluations || []).filter(ev => ev && ev.contrat === contratId && evaluationCompte(ev)).length;
+}
+
+// Seuil « sûr » : un entier >= 1 (3 par défaut).
+function seuilReussites(seuil) {
+    const n = parseInt(seuil, 10);
+    return n >= 1 ? n : NB_REUSSITES_DEFAUT;
+}
+
+/**
+ * Le contrat est-il validé (assez de réussites cumulées) ?
+ * @param {Array} evaluations
+ * @param {string} contratId
+ * @param {number} [seuil] - 3 par défaut (`NB_REUSSITES_DEFAUT`)
+ */
+export function contratValide(evaluations, contratId, seuil = NB_REUSSITES_DEFAUT) {
+    return nbReussites(evaluations, contratId) >= seuilReussites(seuil);
+}
+
+/**
+ * Seuil de réussites d'un contrat :
+ *  - contrat « activité » (ex. Jaune) : jamais validé (`Infinity`) ;
+ *  - contrat « grimpeur » : `config.nbReussitesRequises` (3 par défaut) ;
+ *  - contrat « échelle » : 1 (une auto-évaluation réussie suffit).
+ * @param {Object} contrat
+ * @param {Object} [config] - config du module (porte `nbReussitesRequises`)
+ * @returns {number} seuil, ou `Infinity` pour un contrat « activité »
+ */
+export function seuilContrat(contrat, config = null) {
+    if (!contrat) return 1;
+    if (contrat.modeActivite === true) return Infinity;
+    if (contrat.mode !== 'grimpeur') return 1;
+    return seuilReussites(config?.nbReussitesRequises);
+}
+
+/**
+ * Nombre de passages enregistrés sur un contrat « activité » : toutes les
+ * saisies comptent (réussies ou non), c'est un journal, pas une validation.
+ */
+export function nbPassages(evaluations, contratId) {
+    return (evaluations || []).filter(ev => ev && ev.contrat === contratId).length;
+}
+
+/** Meilleure hauteur (dégaines atteintes) enregistrée sur un contrat « activité ». */
+export function meilleureDegaines(evaluations, contratId) {
+    return (evaluations || []).reduce((max, ev) => {
+        if (!ev || ev.contrat !== contratId) return max;
+        return Math.max(max, parseInt(ev.degaines, 10) || 0);
+    }, 0);
+}
+
+/**
+ * Fiche d'affichage d'un contrat : couleur, numéro dans sa couleur et suffixe
+ * (« Vert N°2 »). Source unique pour le kiosk, le Live, le prof et la TV.
+ * @returns {{ contrat:Object, numero:number, suffixe:string, couleur:string, label:string }}
+ */
+export function ficheContrat(contrats, contrat) {
+    const liste = contrats || [];
+    const memeCouleur = liste.filter(c => c && contrat && c.label === contrat.label);
+    const numero = memeCouleur.findIndex(c => c.id === contrat.id) + 1;
+    return {
+        contrat,
+        numero,
+        suffixe: memeCouleur.length > 1 ? ` N°${numero}` : '',
+        couleur: contrat?.couleur || '#64748b',
+        label: contrat?.label || ''
+    };
+}
+
+/**
+ * Détermine le badge atteint (sous-niveau le plus avancé VALIDÉ) d'un élève
+ * pour un rôle, à partir des évaluations déjà filtrées (élève + rôle).
+ * Un sous-niveau n'est validé qu'après `seuil` réussites cumulées (3 par défaut
+ * pour le grimpeur, 1 pour les contrats « échelle »).
  * @param {Array} evaluations - [{ contrat, valide, valideParProf, timestamp }]
  * @param {Array} contrats - contrats du rôle (ordre croissant de difficulté)
+ * @param {Object} [config] - config du module (`nbReussitesRequises`)
  * @returns {{ contrat:Object, numero:number, suffixe:string, couleur:string, label:string }|null}
  */
-export function contratAtteint(evaluations, contrats) {
-    const valides = (evaluations || []).filter(evaluationCompte);
-    if (!valides.length) return null;
-    const dernier = valides.reduce((a, b) => (((b.timestamp || 0) > (a.timestamp || 0)) ? b : a));
-    const contrat = (contrats || []).find(c => c.id === dernier.contrat);
-    if (!contrat) return null;
-    const memeCouleur = (contrats || []).filter(c => c.label === contrat.label);
-    const numero = memeCouleur.findIndex(c => c.id === contrat.id) + 1;
-    const suffixe = memeCouleur.length > 1 ? ` N°${numero}` : '';
-    return { contrat, numero, suffixe, couleur: contrat.couleur || '#64748b', label: contrat.label };
+export function contratAtteint(evaluations, contrats, config = null) {
+    const liste = (contrats || []).filter(Boolean);
+    const atteints = liste.filter(c => {
+        const seuil = seuilContrat(c, config);
+        return seuil !== Infinity && nbReussites(evaluations, c.id) >= seuil;
+    });
+    if (!atteints.length) return null;
+    // Le plus avancé de la chaîne : un élève entré directement en Bleu affiche
+    // son Bleu, et non le Vert qu'il n'a jamais travaillé.
+    return ficheContrat(liste, atteints[atteints.length - 1]);
 }
 
