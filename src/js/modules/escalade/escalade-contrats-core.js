@@ -349,10 +349,11 @@ export function analyserRessource(url) {
 }
 
 /**
- * Ressources d'aide d'une compétence : texte nettoyé + vidéos analysées.
+ * Ressources d'aide d'une compétence : texte nettoyé, vidéos analysées et
+ * documents (liens).
  * Tolère l'ancien champ `video` (une seule URL) et une chaîne isolée dans
  * `videos`. Les doublons d'URL sont retirés.
- * @returns {{ aide:string, videos:Array, aRessource:boolean }}
+ * @returns {{ aide:string, videos:Array, documents:Array<{titre:string,url:string}>, aRessource:boolean }}
  */
 export function ressourcesCompetence(competence) {
     const aide = typeof competence?.aide === 'string' ? competence.aide.trim() : '';
@@ -371,7 +372,24 @@ export function ressourcesCompetence(competence) {
         videos.push(lien);
     });
 
-    return { aide, videos, aRessource: !!(aide || videos.length) };
+    // Documents : `{ titre, url }`. Un lien s'ouvre dans un onglet (le module
+    // n'héberge aucun fichier). Un titre vide retombe sur l'URL.
+    const urlsVues = [];
+    const documents = [];
+    (Array.isArray(competence?.documents) ? competence.documents : []).forEach(doc => {
+        const lien = analyserRessource(doc?.url);
+        if (!lien || urlsVues.includes(lien.url)) return;
+        urlsVues.push(lien.url);
+        const titre = (typeof doc?.titre === 'string' && doc.titre.trim()) ? doc.titre.trim() : lien.url;
+        documents.push({ titre, url: lien.url });
+    });
+
+    return {
+        aide,
+        videos,
+        documents,
+        aRessource: !!(aide || videos.length || documents.length)
+    };
 }
 
 /** La compétence a-t-elle quelque chose à montrer (texte ou vidéo) ? */

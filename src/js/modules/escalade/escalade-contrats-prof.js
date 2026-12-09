@@ -14,7 +14,14 @@ import {
     setDecisionContratsEvaluation,
     supprimerContratsEvaluation
 } from './escalade-contrats-firebase.js';
-import { construireConfigContratsDefaut, EPREUVES_GRIMPEUR, COTATION_CHIFFRES } from './escalade-contrats-config.js';
+import {
+    construireConfigContratsDefaut,
+    EPREUVES_GRIMPEUR,
+    COTATION_CHIFFRES,
+    competencesCatalogue,
+    nouveauNiveauDefaut,
+    nouvelleCompetenceDefaut
+} from './escalade-contrats-config.js';
 import {
     cibleEpreuve,
     evaluationCompte,
@@ -47,6 +54,22 @@ let ficheEleveId = null;
 function configValide(cfg) {
     return !!(cfg && Array.isArray(cfg.roles) && cfg.roles.length > 0);
 }
+
+// Échappement minimal des champs libres (consigne, texte d'aide, titre de
+// document, URL) : une valeur saisie ne doit jamais casser une balise ni un
+// attribut de l'interface professeur.
+function echapperHTML(txt) {
+    return String(txt ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+// Blocs (niveaux, compétences) dépliés dans l'onglet Config. Chaque ajout de
+// vidéo / document re-rend l'onglet : on rouvre donc ce que le prof avait
+// ouvert, sinon chaque clic refermerait le niveau en cours d'édition.
+let blocsOuverts = new Set();
 
 // Migration v2 : le contre-assureur (Orange) devient un RÔLE À PART, en
 // parallèle de l'assureur (Vert → Bleu → Rouge → Noir). Deux maquettes sont
@@ -112,6 +135,8 @@ export function initContratsProf(classe) {
         config = null;
         evaluations = {};
         resultats = [];
+        // Les blocs dépliés de l'onglet Config valent pour la classe précédente.
+        blocsOuverts.clear();
     }
     currentClasse = classe;
 
@@ -300,6 +325,8 @@ function renderConfig() {
                            class="flex-1 bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-sm font-black text-white">
                 </div>
                 <div class="space-y-2">${contratsHTML}</div>
+                <button onclick="window.contratsAjouterNiveau('${r.id}')"
+                        class="mt-2 w-full bg-slate-700 py-2 rounded-xl font-black text-xs text-white active:scale-95">＋ Ajouter un niveau</button>
             </div>
         `;
     }).join('');
@@ -356,20 +383,84 @@ function renderConfig() {
     `;
 }
 
+// ------------------------------------------------------------
+// ÉDITEUR D'UN NIVEAU
+// ------------------------------------------------------------
+// Un niveau est replié par défaut (`<details>`), comme ses compétences : la
+// config d'un rôle peut compter beaucoup de niveaux. L'état d'ouverture est
+// mémorisé dans `blocsOuverts` pour survivre au re-rendu de l'onglet (chaque
+// ajout de vidéo / document re-rend l'onglet, sinon on refermerait le niveau
+// en cours d'édition).
+function attributsBloc(cle) {
+    const ouvert = blocsOuverts.has(cle) ? ' open' : '';
+    return `${ouvert} ontoggle="window.contratsToggleBloc('${cle}', this.open)"`;
+}
+
+// Choix proposés par « ＋ Compétence » : le vivier du rôle (moins les
+// compétences déjà présentes dans ce niveau), et une compétence libre.
+function optionsCatalogueHTML(roleId, contrat) {
+    const dejaLa = new Set((contrat.competences || []).map(x => x.id));
+    const options = competencesCatalogue(roleId)
+        .filter(x => !dejaLa.has(x.id))
+        .map(x => `<option value="${echapperHTML(x.id)}">${echapperHTML(x.label)}</option>`)
+        .join('');
+    return `<option value="__libre__">➕ Nouvelle compétence (libre)</option>${options}`;
+}
+
 function contratHTML(roleId, c, ci) {
-    if (c.mode === 'grimpeur') {
-        const epreuvesHTML = (c.epreuves || []).map((ep, ei) => epreuveHTML(roleId, ci, ei, ep)).join('');
-        return `
-            <div class="bg-slate-800 p-3 rounded-xl border border-slate-600 space-y-2">
-                <div class="flex items-center gap-2">
-                    <input type="color" value="${c.couleur}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'couleur', this.value)" class="w-8 h-8 rounded cursor-pointer bg-slate-700 border-0">
-                    <input value="${c.label}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'label', this.value)"
-                           class="flex-1 bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm font-black text-white">
-                </div>
-                <input value="${c.titre || ''}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'titre', this.value)"
-                       placeholder="Titre du niveau affiché à l'élève" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-black text-white">
-                <input value="${c.descriptif || ''}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'descriptif', this.value)"
-                       placeholder="Descriptif du contrat" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-bold text-white">
+    return c.mode === 'grimpeur'
+        ? contratGrimpeurHTML(roleId, c, ci)
+        : contratEchelleHTML(roleId, c, ci);
+}
+
+// Champs communs aux deux modes : couleur, nom, titre, descriptif et consigne
+// de travail (celle que l'élève lit au-dessus de la saisie kiosk).
+function champsNiveauHTML(roleId, c, ci) {
+    return `
+        <div class="flex items-center gap-2">
+            <input type="color" value="${c.couleur}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'couleur', this.value)" class="w-8 h-8 rounded cursor-pointer bg-slate-700 border-0">
+            <input value="${echapperHTML(c.label)}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'label', this.value)"
+                   placeholder="Nom du niveau (couleur…)" class="flex-1 min-w-0 bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm font-black text-white">
+            <button onclick="window.contratsSupprimerNiveau('${roleId}', ${ci})" title="Supprimer ce niveau"
+                    class="shrink-0 bg-red-600 px-2 py-2 rounded-lg font-black text-xs text-white active:scale-95">✕</button>
+        </div>
+        <input value="${echapperHTML(c.titre || '')}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'titre', this.value)"
+               placeholder="Titre du niveau affiché à l'élève" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-black text-white">
+        <input value="${echapperHTML(c.descriptif || '')}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'descriptif', this.value)"
+               placeholder="Descriptif du contrat" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-bold text-white">
+        <div>
+            <label class="text-[10px] font-bold text-slate-400 uppercase">📋 Consigne affichée à l'élève</label>
+            <textarea onchange="window.contratsSetContrat('${roleId}', ${ci}, 'consigne', this.value)"
+                      placeholder="Ce que l'élève doit faire sur CE niveau (affiché au-dessus de la saisie kiosk)."
+                      class="w-full h-20 bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-bold text-white">${echapperHTML(c.consigne || '')}</textarea>
+        </div>
+    `;
+}
+
+// En-tête replié : couleur, nom, titre et un résumé de ce que contient le
+// niveau (nombre d'épreuves ou de compétences). Un niveau « échelle » sans
+// compétence est signalé : le kiosk refusera de l'ouvrir.
+function resumeNiveauHTML(c) {
+    const nb = (c.competences || []).length;
+    const detail = c.mode === 'grimpeur'
+        ? `${(c.epreuves || []).length} épreuve(s)${c.modeActivite === true ? ' · découverte' : ''}`
+        : (nb ? `${nb} compétence(s)` : '⚠️ à remplir');
+    return `
+        <summary class="cursor-pointer flex items-center gap-2 flex-wrap px-1 py-1">
+            <span class="inline-block w-3 h-3 rounded-full shrink-0" style="background:${c.couleur}"></span>
+            <span class="flex-1 min-w-0 text-xs font-black text-white truncate">${echapperHTML(c.label)}${c.titre ? ' · ' + echapperHTML(c.titre) : ''}</span>
+            <span class="text-[10px] font-bold ${c.mode !== 'grimpeur' && !nb ? 'text-amber-400' : 'text-slate-400'} shrink-0">${detail}</span>
+        </summary>`;
+}
+// Contrat « grimpeur » : épreuves « score parlant » (dégaines, erreurs,
+// cotation) — même éditeur qu'avant, replié, avec la consigne du niveau.
+function contratGrimpeurHTML(roleId, c, ci) {
+    const epreuvesHTML = (c.epreuves || []).map((ep, ei) => epreuveHTML(roleId, ci, ei, ep)).join('');
+    return `
+        <details class="bg-slate-800 p-2 rounded-xl border border-slate-600"${attributsBloc(`${roleId}:${ci}`)}>
+            ${resumeNiveauHTML(c)}
+            <div class="space-y-2 mt-2">
+                ${champsNiveauHTML(roleId, c, ci)}
                 <label class="flex items-center gap-2 text-xs font-bold text-slate-300">
                     <input type="checkbox" ${c.modeActivite === true ? 'checked' : ''}
                            onchange="window.contratsSetContrat('${roleId}', ${ci}, 'modeActivite', this.checked)">
@@ -383,41 +474,126 @@ function contratHTML(roleId, c, ci) {
                 <div class="space-y-2">${epreuvesHTML}</div>
                 <button onclick="window.contratsAjouterEpreuve('${roleId}', ${ci})" class="w-full bg-slate-700 py-2 rounded-xl font-black text-xs text-white active:scale-95">+ Ajouter une épreuve</button>
             </div>
-        `;
-    }
-
-    // Ressources d'aide du kiosk (💡 aide + 🎬 vidéos) : elles viennent du
-    // catalogue du module (`escalade-contrats-config.js`), pas de la classe —
-    // le professeur ne les édite donc pas ici, il voit seulement leur présence.
+        </details>
+    `;
+}
+// Contrat « échelle » : compétences (libellé, 💡 texte d'aide, 🎬 vidéos,
+// 📄 documents) et consigne du niveau, tous éditables ici. Le vivier du rôle
+// reste proposé par « ＋ Compétence » (les aides et vidéos du catalogue
+// arrivent pré-remplies), mais rien n'est imposé.
+function contratEchelleHTML(roleId, c, ci) {
     const competences = c.competences || [];
     const avecAide = competences.filter(x => typeof x.aide === 'string' && x.aide.trim()).length;
     const avecVideo = competences.filter(x => Array.isArray(x.videos) && x.videos.length).length;
+    const avecDoc = competences.filter(x => Array.isArray(x.documents) && x.documents.length).length;
+    const competencesHTML = competences.map((comp, k) => competenceHTML(roleId, ci, comp, k)).join('');
 
     return `
-        <div class="bg-slate-800 p-3 rounded-xl border border-slate-600 space-y-2">
-            <div class="flex items-center gap-2">
-                <input type="color" value="${c.couleur}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'couleur', this.value)" class="w-8 h-8 rounded cursor-pointer bg-slate-700 border-0">
-                <input value="${c.label}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'label', this.value)"
-                       class="flex-1 bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm font-black text-white">
+        <details class="bg-slate-800 p-2 rounded-xl border border-slate-600"${attributsBloc(`${roleId}:${ci}`)}>
+            ${resumeNiveauHTML(c)}
+            <div class="space-y-2 mt-2">
+                ${champsNiveauHTML(roleId, c, ci)}
+                <p class="text-[10px] font-bold text-emerald-400">
+                    Validation : ${competences.length} compétence(s), toutes notées 3 · Sans hésitation (pas de seuil).
+                </p>
+                <p class="text-[10px] text-amber-300/80">
+                    💡 Aide kiosk : ${avecAide}/${competences.length} texte(s) · ${avecVideo} vidéo(s) · ${avecDoc} document(s).
+                </p>
+                <div class="space-y-2">
+                    ${competencesHTML || '<p class="text-[11px] text-slate-500">Aucune compétence : ajoute-s-en une ci-dessous.</p>'}
+                </div>
+                <div class="flex items-center gap-1">
+                    <select class="flex-1 min-w-0 bg-slate-900 border border-slate-600 rounded-lg px-2 py-2 text-[11px] font-bold text-white">
+                        ${optionsCatalogueHTML(roleId, c)}
+                    </select>
+                    <button onclick="window.contratsAjouterCompetence('${roleId}', ${ci}, this)"
+                            class="shrink-0 bg-slate-700 px-3 py-2 rounded-lg font-black text-[11px] text-white active:scale-95">＋ Compétence</button>
+                </div>
             </div>
-            <input value="${c.titre || ''}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'titre', this.value)"
-                   placeholder="Titre du niveau affiché à l'élève" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-black text-white">
-            <input value="${c.descriptif || ''}" onchange="window.contratsSetContrat('${roleId}', ${ci}, 'descriptif', this.value)"
-                   placeholder="Descriptif du contrat" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-bold text-white">
-            <p class="text-[10px] font-bold text-emerald-400">
-                Validation : ${competences.length} compétence(s), toutes notées 3 · Sans hésitation (pas de seuil).
-            </p>
-            <p class="text-[10px] text-slate-500">${competences.map(x => x.label + (Array.isArray(x.videos) && x.videos.length ? ' 🎬' : '')).join(' · ')}</p>
-            <p class="text-[10px] text-amber-300/80">
-                💡 Aide kiosk : ${avecAide}/${competences.length} compétence(s) avec un texte · ${avecVideo} avec une vidéo.
-                Textes et liens sont définis dans le module (non modifiables ici) ; l'élève les ouvre par le bouton 💡 ou la ressourcethèque.
-            </p>
+        </details>
+    `;
+}
+
+// Éditeur d'une compétence : libellé, 💡 texte d'aide, 🎬 vidéos et
+// 📄 documents (liens). Vidéos et documents sont listés avec un ✕ et un
+// champ « ＋ » pour en ajouter un — des tableaux, pas une URL unique.
+function competenceHTML(roleId, ci, comp, k) {
+    const cle = `${roleId}:${ci}:${comp.id}`;
+    const videos = Array.isArray(comp.videos) ? comp.videos : [];
+    const documents = Array.isArray(comp.documents) ? comp.documents : [];
+
+    const lignesVideos = videos.map((url, vi) => `
+        <div class="flex items-center gap-1">
+            <span class="flex-1 min-w-0 text-[10px] text-slate-400 truncate">${echapperHTML(url)}</span>
+            <button onclick="window.contratsSupprimerVideo('${roleId}', ${ci}, '${comp.id}', ${vi})"
+                    class="shrink-0 bg-red-600 px-2 py-1 rounded-lg font-black text-[10px] text-white active:scale-95">✕</button>
         </div>
+    `).join('');
+
+    const lignesDocuments = documents.map((doc, di) => `
+        <div class="bg-slate-800 rounded-lg p-2 space-y-1">
+            <div class="flex items-center gap-1">
+                <input value="${echapperHTML(doc.titre || '')}" placeholder="Titre du document"
+                       onchange="window.contratsSetDocument('${roleId}', ${ci}, '${comp.id}', ${di}, 'titre', this.value)"
+                       class="flex-1 min-w-0 bg-slate-900 border border-slate-600 rounded-lg px-2 py-1 text-[11px] font-bold text-white">
+                <button onclick="window.contratsSupprimerDocument('${roleId}', ${ci}, '${comp.id}', ${di})"
+                        class="shrink-0 bg-red-600 px-2 py-1 rounded-lg font-black text-[10px] text-white active:scale-95">✕</button>
+            </div>
+            <input value="${echapperHTML(doc.url || '')}" placeholder="https://…"
+                   onchange="window.contratsSetDocument('${roleId}', ${ci}, '${comp.id}', ${di}, 'url', this.value)"
+                   class="w-full bg-slate-900 border border-slate-600 rounded-lg px-2 py-1 text-[10px] text-slate-300">
+        </div>
+    `).join('');
+
+    return `
+        <details class="bg-slate-900 border border-slate-700 rounded-lg"${attributsBloc(cle)}>
+            <summary class="cursor-pointer flex items-center gap-2 px-2 py-2">
+                <span class="flex-1 min-w-0 text-[11px] font-bold text-slate-200 truncate">${k + 1}. ${echapperHTML(comp.label)}</span>
+                <span class="text-[10px] text-slate-500 shrink-0">${videos.length ? `🎬 ${videos.length}` : ''}${documents.length ? ` 📄 ${documents.length}` : ''}</span>
+            </summary>
+            <div class="px-2 pb-2 space-y-2">
+                <div class="flex items-center gap-1">
+                    <input value="${echapperHTML(comp.label)}"
+                           onchange="window.contratsSetCompetence('${roleId}', ${ci}, '${comp.id}', 'label', this.value)"
+                           class="flex-1 min-w-0 bg-slate-800 border border-slate-600 rounded-lg px-2 py-2 text-xs font-bold text-white">
+                    <button onclick="window.contratsSupprimerCompetence('${roleId}', ${ci}, '${comp.id}')" title="Retirer cette compétence du niveau"
+                            class="shrink-0 bg-red-600 px-2 py-2 rounded-lg font-black text-[10px] text-white active:scale-95">✕</button>
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold text-slate-400 uppercase">💡 Texte d'aide (kiosk)</label>
+                    <textarea onchange="window.contratsSetCompetence('${roleId}', ${ci}, '${comp.id}', 'aide', this.value)"
+                              placeholder="Deux phrases maximum, affichées à l'élève par le bouton 💡."
+                              class="w-full h-16 bg-slate-800 border border-slate-600 rounded-lg px-2 py-2 text-[11px] font-bold text-white">${echapperHTML(comp.aide || '')}</textarea>
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold text-slate-400 uppercase">🎬 Vidéos</label>
+                    <div class="space-y-1">${lignesVideos || '<p class="text-[10px] text-slate-500">Aucune vidéo.</p>'}</div>
+                    <div class="flex items-center gap-1 mt-1">
+                        <input placeholder="https://… (PeerTube, YouTube, .mp4)"
+                               class="flex-1 min-w-0 bg-slate-800 border border-slate-600 rounded-lg px-2 py-1 text-[10px] text-white">
+                        <button onclick="window.contratsAjouterVideo('${roleId}', ${ci}, '${comp.id}', this)" title="Ajouter cette vidéo"
+                                class="shrink-0 bg-slate-700 px-2 py-1 rounded-lg font-black text-[10px] text-white active:scale-95">＋</button>
+                    </div>
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold text-slate-400 uppercase">📄 Documents (liens)</label>
+                    <div class="space-y-1">${lignesDocuments || '<p class="text-[10px] text-slate-500">Aucun document.</p>'}</div>
+                    <div class="js-doc-ajout bg-slate-800 rounded-lg p-2 space-y-1 mt-1">
+                        <input class="js-doc-titre w-full bg-slate-900 border border-slate-600 rounded-lg px-2 py-1 text-[10px] text-white" placeholder="Titre du document">
+                        <div class="flex items-center gap-1">
+                            <input class="js-doc-url flex-1 min-w-0 bg-slate-900 border border-slate-600 rounded-lg px-2 py-1 text-[10px] text-white" placeholder="https://…">
+                            <button onclick="window.contratsAjouterDocument('${roleId}', ${ci}, '${comp.id}', this.closest('.js-doc-ajout'))" title="Ajouter ce document"
+                                    class="shrink-0 bg-slate-700 px-2 py-1 rounded-lg font-black text-[10px] text-white active:scale-95">＋</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </details>
     `;
 }
 
 function erreurTypeOptions(selected) {
-    const types = (config.erreurs || []).map(e => `<option value="${e.id}" ${selected === e.id ? 'selected' : ''}>${e.label}</option>`).join('');
+    const types = (config?.erreurs || []).map(e => `<option value="${e.id}" ${selected === e.id ? 'selected' : ''}>${e.label}</option>`).join('');
     return `<option value="toutes" ${selected === 'toutes' ? 'selected' : ''}>Toutes erreurs</option>${types}`;
 }
 
@@ -549,6 +725,134 @@ window.contratsAjouterErreur = function() {
 
 window.contratsSupprimerErreur = function(index) {
     config.erreurs.splice(index, 1);
+    renderConfig();
+};
+
+// ============================================================
+// NIVEAUX ET COMPÉTENCES — contenu pédagogique éditable
+// ============================================================
+// Consigne de niveau, texte d'aide, vidéos et documents sont modifiés EN
+// MÉMOIRE : rien ne part sur Firebase avant « 💾 Enregistrer la config » (ou
+// « 📡 Transmettre »). « ＋ Ajouter un niveau » / « ✕ » permettent d'adapter
+// le nombre de niveaux au projet de la classe, quel que soit le rôle.
+
+// Un <details> qui s'ouvre ou se ferme mémorise son état : chaque ajout de
+// vidéo ou de document re-rend l'onglet, et le niveau en cours d'édition doit
+// rester ouvert.
+window.contratsToggleBloc = function(cle, ouvert) {
+    if (ouvert) blocsOuverts.add(cle);
+    else blocsOuverts.delete(cle);
+};
+
+function contratEdite(roleId, ci) {
+    const role = (config?.roles || []).find(r => r.id === roleId);
+    return role?.contrats?.[ci] || null;
+}
+
+function competenceEditee(roleId, ci, compId) {
+    return (contratEdite(roleId, ci)?.competences || []).find(x => x.id === compId) || null;
+}
+
+window.contratsAjouterNiveau = function(roleId) {
+    const role = (config?.roles || []).find(r => r.id === roleId);
+    if (!role) return;
+    if (!Array.isArray(role.contrats)) role.contrats = [];
+    role.contrats.push(nouveauNiveauDefaut(roleId, role.contrats.length));
+    // Le nouveau niveau s'ouvre directement : c'est là qu'on saisit sa
+    // consigne et ses compétences.
+    blocsOuverts.add(`${roleId}:${role.contrats.length - 1}`);
+    renderConfig();
+};
+
+window.contratsSupprimerNiveau = function(roleId, ci) {
+    const role = (config?.roles || []).find(r => r.id === roleId);
+    const contrat = role?.contrats?.[ci];
+    if (!contrat) return;
+    if (role.contrats.length <= 1) {
+        alert('Un rôle doit garder au moins un niveau.');
+        return;
+    }
+    const nom = `${contrat.label}${contrat.titre ? ' · ' + contrat.titre : ''}`;
+    if (!confirm(`Supprimer le niveau « ${nom} » ?\n\nLes évaluations déjà saisies pour ce niveau ne compteront plus dans la progression.`)) return;
+    role.contrats.splice(ci, 1);
+    renderConfig();
+};
+
+window.contratsSetCompetence = function(roleId, ci, compId, field, value) {
+    const comp = competenceEditee(roleId, ci, compId);
+    if (comp) comp[field] = value;
+};
+
+window.contratsSupprimerCompetence = function(roleId, ci, compId) {
+    const contrat = contratEdite(roleId, ci);
+    if (!contrat || !Array.isArray(contrat.competences)) return;
+    const comp = contrat.competences.find(x => x.id === compId);
+    if (!comp) return;
+    if (!confirm(`Retirer « ${comp.label} » de ce niveau ?\n\nL'aide, les vidéos et les documents saisis pour cette compétence seront perdus.`)) return;
+    contrat.competences.splice(contrat.competences.indexOf(comp), 1);
+    renderConfig();
+};
+
+// Ajoute une compétence choisie dans le vivier du rôle, ou une compétence
+// libre (à nommer et à documenter).
+window.contratsAjouterCompetence = function(roleId, ci, el) {
+    const contrat = contratEdite(roleId, ci);
+    if (!contrat) return;
+    const choix = el?.previousElementSibling?.value || '__libre__';
+    if (!Array.isArray(contrat.competences)) contrat.competences = [];
+
+    if (choix === '__libre__') {
+        contrat.competences.push(nouvelleCompetenceDefaut());
+    } else {
+        const modele = competencesCatalogue(roleId).find(x => x.id === choix);
+        if (!modele) return;
+        contrat.competences.push(modele);
+    }
+    // La compétence ajoutée s'ouvre : on va la documenter tout de suite.
+    const ajoutee = contrat.competences[contrat.competences.length - 1];
+    blocsOuverts.add(`${roleId}:${ci}:${ajoutee.id}`);
+    renderConfig();
+};
+
+// --- Vidéos : un tableau, chaque ligne porte son ✕ ---
+window.contratsAjouterVideo = function(roleId, ci, compId, el) {
+    const comp = competenceEditee(roleId, ci, compId);
+    const url = String(el?.previousElementSibling?.value || '').trim();
+    if (!comp || !url) return;
+    if (!Array.isArray(comp.videos)) comp.videos = [];
+    if (!comp.videos.some(v => String(v).trim() === url)) comp.videos.push(url);
+    renderConfig();
+};
+
+window.contratsSupprimerVideo = function(roleId, ci, compId, vi) {
+    const comp = competenceEditee(roleId, ci, compId);
+    if (!comp || !Array.isArray(comp.videos) || !comp.videos[vi]) return;
+    comp.videos.splice(vi, 1);
+    renderConfig();
+};
+
+// --- Documents : { titre, url } — des LIENS, ouverts dans un onglet ---
+window.contratsAjouterDocument = function(roleId, ci, compId, box) {
+    const comp = competenceEditee(roleId, ci, compId);
+    if (!comp || !box) return;
+    const titre = String(box.querySelector('.js-doc-titre')?.value || '').trim();
+    const url = String(box.querySelector('.js-doc-url')?.value || '').trim();
+    if (!url) return;
+    if (!Array.isArray(comp.documents)) comp.documents = [];
+    comp.documents.push({ titre: titre || url, url });
+    renderConfig();
+};
+
+window.contratsSetDocument = function(roleId, ci, compId, di, field, value) {
+    const comp = competenceEditee(roleId, ci, compId);
+    const doc = comp?.documents?.[di];
+    if (doc) doc[field] = value;
+};
+
+window.contratsSupprimerDocument = function(roleId, ci, compId, di) {
+    const comp = competenceEditee(roleId, ci, compId);
+    if (!comp || !Array.isArray(comp.documents) || !comp.documents[di]) return;
+    comp.documents.splice(di, 1);
     renderConfig();
 };
 

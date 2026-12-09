@@ -232,25 +232,40 @@ validations déjà enregistrées continuent de compter comme réussites, mais un
 sous-niveau n'affiche son badge qu'une fois **3 réussites cumulées** atteintes —
 le compteur (« 1/3 », « 2/3 ») montre le chemin restant.
 
-### L'aide contextuelle (💡) — kiosk uniquement
+### Consigne et aide contextuelle (💡)
 
-Chaque compétence « échelle » peut porter deux ressources, définies **dans le
-catalogue** (`escalade-contrats-config.js`, table `RESSOURCES_COMPETENCES`) :
+**La consigne de niveau** (`consigne`) est le texte que l'élève lit **en haut de
+l'écran de saisie**, sous le titre du niveau (« 📋 Ta consigne »). Elle est
+**propre à chaque niveau** : les quatre Bleu du grimpeur ne demandent pas la
+même chose, et le bloc n'apparaît pas quand la consigne est vide. Elle s'édite
+dans l'onglet **Config** du professeur, comme les ressources ci-dessous.
+
+Chaque compétence « échelle » peut porter trois ressources, fournies **par
+défaut** par le catalogue (`escalade-contrats-config.js`, table
+`RESSOURCES_COMPETENCES`) :
 
 | Champ | Contenu |
 |---|---|
 | `aide` | Un texte court (2 phrases max), affiché tel quel à l'élève |
 | `videos` | Un **tableau** d'URL : PeerTube, YouTube, fichier `.mp4`/`.webm`, ou tout autre lien |
+| `documents` | Un **tableau** de `{ titre, url }` — des **liens** uniquement (aucun fichier hébergé), ouverts dans un onglet |
 
 C'est un **tableau** et non une URL unique parce que « vérifier la chaîne » a
-besoin de **trois angles** différents. `contratEchelle()` recopie la compétence
-(`{...c}`), donc les ressources suivent la config transmise sur Firebase ; une
-config plus ancienne est **complétée à la lecture** par
-`normaliserConfigContrats()` (les valeurs déjà enregistrées, elle, ne sont jamais
-écrasées).
+besoin de **trois angles** différents, et qu'une fiche peut compléter la vidéo.
+`contratEchelle()` recopie la compétence (`{...c}`), donc les ressources suivent
+la config transmise sur Firebase ; une config plus ancienne est **complétée à la
+lecture** par `normaliserConfigContrats()` (consigne vide, `documents` vide, aide
+et vidéos du catalogue — les valeurs déjà enregistrées ne sont jamais écrasées).
 
-Trois points d'entrée, **tous côté kiosk** (le professeur ne gère pas les vidéos
-en direct : elles ne dépendent pas de la classe) :
+**Le professeur adapte ensuite ces contenus à sa classe** (onglet Config,
+section « ＋ Compétence » et champs de chaque compétence) : texte d'aide, ajout
+et retrait de vidéos, ajout et retrait de documents (titre + URL). Modifier une
+compétence **ne touche pas** le catalogue du module : ce sont les contrats de la
+classe qui portent les valeurs, et elles partent sur Firebase avec la config.
+
+
+Trois points d'entrée, **tous côté kiosk** (le professeur les alimente depuis sa
+config, il n'a rien à faire pendant la séance) :
 
 1. **Bouton 💡 par compétence** pendant la saisie — il n'apparaît que sur les
    compétences qui ont quelque chose à montrer. Une fois la compétence notée
@@ -262,9 +277,16 @@ en direct : elles ne dépendent pas de la classe) :
    texte d'aide et un bouton vers la vidéo (`aidesCiblees()`, core). Un contrat
    validé, un contrat « grimpeur » ou une compétence notée 3 n'affichent rien.
 3. **Ressourcethèque** (`💡 Ressourcethèque — aides et vidéos`), bouton de
-   l'écran « Choisis ta couleur de contrat » : toutes les aides et vidéos du rôle,
-   rangées par contrat, pour réviser avant de saisir. Le bouton n'apparaît pas
-   pour le grimpeur (ses contrats n'ont pas de compétences).
+   l'écran « Choisis ta couleur de contrat » : toutes les aides, vidéos et
+   documents du rôle, rangés par contrat, pour réviser avant de saisir. Le
+   bouton n'apparaît pas pour le grimpeur (ses contrats n'ont pas de
+   compétences).
+
+La modale 💡 affiche le texte d'aide, les vidéos (iframe PeerTube / YouTube,
+balise `<video>` ou bouton « Ouvrir la vidéo ») puis une section
+**« 📄 Documents »** : chaque document s'ouvre dans un onglet. Les documents
+sont aussi rappelés sous la carte de la ressourcethèque et dans le panneau
+automatique « 💡 Pour t'aider ».
 
 Le lecteur est choisi par `analyserRessource()` (core, pur et testable) :
 
@@ -292,10 +314,23 @@ actuelle — les autres compétences n'ont qu'un texte :
 | `preparer-descente` · `assurer-descente` | 1 (la même, partagée) |
 | `enrayer-chute` | 1 |
 
-Côté professeur, l'onglet **Config** rappelle la règle et affiche, sous chaque
-contrat « échelle », le nombre de compétences avec texte / avec vidéo (les
-libellés concernés portent un 🎬) : les ressources sont **informatives**, elles
-s'éditent dans le module, pas dans l'interface.
+Côté professeur, l'onglet **Config** affiche, pour chaque niveau « échelle »,
+le nombre de compétences avec texte / avec vidéo / avec document, et permet de
+**tout éditer** : consigne du niveau, libellé et texte d'aide de chaque
+compétence, ajout et retrait de vidéos, ajout et retrait de documents
+(`{ titre, url }`). Le menu **« ＋ Compétence »** propose le vivier du rôle
+(compétences non encore présentes, avec l'aide et les vidéos du catalogue
+pré-remplies) ou une **compétence libre** à nommer. Rien ne part sur Firebase
+avant **💾 Enregistrer la config** (ou **📡 Transmettre**).
+
+Les niveaux eux-mêmes se créent et se suppriment : **« ＋ Ajouter un niveau »**
+sous chaque rôle, **✕** dans l'en-tête d'un niveau (confirmation, et un rôle
+garde toujours au moins un niveau). Un niveau créé naît **vide** pour un rôle
+« échelle » (à remplir avec « ＋ Compétence ») et avec **une épreuve « dégaines »**
+pour le grimpeur. La progression du kiosk (points d'entrée, verrouillage,
+numérotation N°1, N°2…) est recalculée à partir de l'ordre des contrats : elle
+s'adapte seule au nombre de niveaux.
+
 
 
 ## 5. Le flux
@@ -323,15 +358,18 @@ s'éditent dans le module, pas dans l'interface.
    🔒** et la consigne « Valide d'abord … ». Pour l'**assureur**, la couleur
    entière se déverrouille avec la précédente. Chaque bouton porte son compteur
    (« 2/3 », « ✓ validé », « 3 passage(s) · record 6 »). Un rôle « échelle »
-   affiche aussi le bouton **💡 Ressourcethèque** (toutes ses aides et vidéos).
-5. **Saisie** : pour le grimpeur, dégaines + score erreur (départ à 9, descend)
-   + cotation (si besoin), avec le **compteur de réussites** rappelé au-dessus
-   (« 2/3 — encore 1 pour valider »). Sur le **Jaune** (niveau découverte), la
-   saisie se limite au **nombre de dégaines atteint** et annonce « aucun seuil à
-   atteindre ». Pour un contrat « échelle », une note par compétence, avec
-   **rappel de la règle** et compteur (« 7/12 notée(s) · 5 maîtrisée(s) ») ; chaque
-   compétence qui a une ressource porte un **bouton 💡**, et une note **1** ou
-   **2** fait apparaître sous les boutons un rappel « 💡 Pas sûr ? Aide + vidéo ».
+   affiche aussi le bouton **💡 Ressourcethèque** (toutes ses aides, vidéos et
+   documents).
+5. **Saisie** : le niveau s'ouvre sur sa **consigne** (« 📋 Ta consigne », texte
+   du prof propre à ce niveau ; rien s'il n'y en a pas). Pour le grimpeur,
+   dégaines + score erreur (départ à 9, descend) + cotation (si besoin), avec le
+   **compteur de réussites** rappelé au-dessus (« 2/3 — encore 1 pour valider »).
+   Sur le **Jaune** (niveau découverte), la saisie se limite au **nombre de
+   dégaines atteint** et annonce « aucun seuil à atteindre ». Pour un contrat
+   « échelle », une note par compétence, avec **rappel de la règle** et compteur
+   (« 7/12 notée(s) · 5 maîtrisée(s) ») ; chaque compétence qui a une ressource
+   porte un **bouton 💡**, et une note **1** ou **2** fait apparaître sous les
+   boutons un rappel « 💡 Pas sûr ? Aide + vidéo ».
 6. **Validation** → **envoi anonyme** vers Firebase, puis **confirmation**
    (rappel de la progression mise à jour). Un contrat grimpeur déjà réussi
    affiche **« 2/3 réussite(s) comptée(s) — encore 1 pour valider »**, et le
@@ -362,9 +400,14 @@ nouvelle réussite **remplace** l'ancienne et le bandeau disparaît de lui-même
   libres, rôles, contrats, couleurs, **titres de niveau**, descriptifs, emojis,
   images, case **« Niveau découverte »** sur un contrat grimpeur). Pour un contrat
   « échelle », l'interface rappelle la règle (« toutes les compétences notées 3 ·
-  Sans hésitation ») : **plus de champ seuil**. Elle indique aussi combien de
-  compétences ont une **aide** et une **vidéo** (les libellés concernés portent un
-  🎬) : ces ressources viennent du module, elles ne s'éditent pas ici.
+  Sans hésitation ») : **plus de champ seuil**. Chaque niveau se replie en
+  `<details>` et porte sa **consigne** (« 📋 Consigne affichée à l'élève », propre
+  au niveau) ; chaque compétence se replie aussi et porte son **texte d'aide**,
+  ses **vidéos** et ses **documents** (ajout / retrait, ✕ par ligne). Un compteur
+  rappelle combien de compétences ont un texte / une vidéo / un document.
+  **« ＋ Ajouter un niveau »** et **✕** adaptent le nombre de niveaux de chaque
+  rôle ; **« ＋ Compétence »** pioche dans le vivier du rôle ou crée une
+  compétence libre.
 - **Séance** : suivi en direct, avec **validation prof (carré) au-dessus de
   l'auto-éval élève (rond)** dans chaque cellule : carré **vert** = ✅ validé,
   carré **ambre** = ❌ invalidé, carré **vide** = pas encore regardé. Chaque
@@ -411,19 +454,24 @@ nouvelle réussite **remplace** l'ancienne et le bandeau disparaît de lui-même
 
 Fichiers (dossier `src/js/modules/escalade/`) :
 - `escalade-contrats-config.js` — constantes (`NB_DEGAINES_DEFAUT`,
-  `NB_REUSSITES_DEFAUT`, `NB_ENTREES_LIBRES`), config par défaut, catalogue des
-  **ressources d'aide** (`RESSOURCES_COMPETENCES` : `aide` + `videos` par
-  compétence, exposé par `ressourcesCatalogue()`) et
+  `NB_REUSSITES_DEFAUT`, `NB_ENTREES_LIBRES`), config par défaut (**consigne par
+  niveau**, `videos`, `documents`), catalogue des **ressources d'aide**
+  (`RESSOURCES_COMPETENCES` : `aide` + `videos` par compétence, exposé par
+  `ressourcesCatalogue()`), catalogue des compétences d'un rôle
+  (`competencesCatalogue()`) et fabriques utilisées par le panneau prof
+  (`nouveauNiveauDefaut()`, `nouvelleCompetenceDefaut()`), plus
   `normaliserConfigContrats()` (complète une config ancienne : seuil de
-  réussites, contrat « découverte », aides et vidéos).
+  réussites, contrat « découverte », consigne, aides, vidéos et documents).
 - `escalade-contrats-core.js` — logique pure (score parlant, validation,
   compteur de réussites `nbReussites()` / `contratValide()` / `seuilContrat()`,
   badge `contratAtteint()`, `evaluationCompte()` = règle de validité unique,
-  ressources : `analyserRessource()` / `ressourcesCompetence()` /
-  `competencesFaibles()` / `aidesCiblees()`), testable en console.
+  ressources : `analyserRessource()` / `ressourcesCompetence()` (aide, vidéos et
+  documents) / `competencesFaibles()` / `aidesCiblees()`), testable en console.
 - `escalade-contrats-firebase.js` — chemins Firebase + relais anonyme.
-- `escalade-contrats-kiosk.js` — interface élève.
-- `escalade-contrats-prof.js` — interface professeur.
+- `escalade-contrats-kiosk.js` — interface élève (consigne du niveau, 💡,
+  ressourcethèque).
+- `escalade-contrats-prof.js` — interface professeur (éditeur de niveaux et de
+  compétences : consigne, aide, vidéos, documents).
 - `escalade-contrats-live.js` — Live « mur des badges », fiche détaillée et
   décisions du professeur (✅ / ❌ / 🗑) prises directement depuis le Live.
 - `escalade-contrats-tv.js` — TV « distribution par couleurs ».
