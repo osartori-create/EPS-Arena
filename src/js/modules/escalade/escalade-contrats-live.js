@@ -6,7 +6,7 @@
 
 import { getExistingEleves, getPhotoUrl } from '../../services/admin-service.js';
 import { listenContratsConfig, listenContratsEvaluations } from './escalade-contrats-firebase.js';
-import { contratAtteint } from './escalade-contrats-core.js';
+import { contratAtteint, evaluationCompte } from './escalade-contrats-core.js';
 import { construireConfigContratsDefaut } from './escalade-contrats-config.js';
 
 const EMOJI_ROLE = { grimpeur: '🧗', 'contre-assureur': '🛡️', assureur: '🪢', citoyen: '🤝' };
@@ -222,9 +222,10 @@ async function ouvrirFiche(eleve, parCode, roles) {
 }
 
 // Évaluations réussies, la plus récente d'abord.
+// Une évaluation invalidée par le professeur ne compte plus (règle du core).
 function evaluationsReussies(evs) {
     return (evs || [])
-        .filter(e => e && e.valide)
+        .filter(evaluationCompte)
         .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
 }
 

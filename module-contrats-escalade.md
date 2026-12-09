@@ -100,12 +100,49 @@ identifiants n'ont pas changé, aucune migration n'est nécessaire) :
   accordéon) ;
 - `contre-noeud` — « **Faire et défaire** le nœud de sécurité ».
 
-Le **verrouillage** des niveaux de l'assureur est appliqué côté kiosk
-(`niveauxBloques()`, `escalade-contrats-kiosk.js`) : un niveau non débloqué
+Le **verrouillage séquentiel** des niveaux est appliqué côté kiosk
+(`niveauxBloques()`, `escalade-contrats-kiosk.js`) pour le **grimpeur** et
+l'**assureur** : on entre par la première couleur, puis chaque couleur se
+débloque **dans l'ordre** en validant la précédente. Un niveau non débloqué
 s'affiche **grisé, avec un cadenas 🔒 et la consigne « Valide d'abord <niveau> »**,
-et n'est pas cliquable (`disabled`). Le déblocage est aussi **immédiat après une
-validation**, sans attendre le retour de Firebase : l'enchaînement
-« ➡️ Contrat suivant » reste donc cohérent.
+et n'est pas cliquable (`disabled`). La règle est « niveau atteint + 1 » : une
+couleur **déjà validée reste toujours accessible**, donc un élève qui a validé
+Bleu sans passer par Vert ne se retrouve jamais bloqué. Le déblocage est aussi
+**immédiat après une validation**, sans attendre le retour de Firebase :
+l'enchaînement « ➡️ Contrat suivant » reste donc cohérent.
+
+Le **contre-assureur** (un seul niveau, Orange) et le **citoyen** gardent le
+choix libre : `ROLES_PROGRESSION_SEQUENTIELLE = ['grimpeur', 'assureur']`.
+
+### La validation du professeur
+
+Une auto-évaluation **réussie compte immédiatement** : il n'y a **pas de mode
+« verrou prof »** (rien n'est bloqué en attente de validation). Le professeur a
+en revanche le **dernier mot**, avec trois actions dans l'onglet **Séance**
+(bloc « 🔎 Évaluations ») et dans la **fiche élève** :
+
+| Action | Effet Firebase | Conséquence |
+|---|---|---|
+| ✅ **Valider** | `valideParProf: true` | Confirme l'auto-évaluation (aucun changement de progression : elle comptait déjà) |
+| ❌ **Invalider** | `valideParProf: false` | Le niveau **ne compte plus** : l'élève est **re-verrouillé** au kiosk et doit refaire le contrat |
+| 🗑 **Supprimer** | nœud retiré | La saisie disparaît (mauvais contrat, mauvais numéro…) |
+
+La règle de validité est **unique** et partagée par tous les écrans :
+
+```
+evaluationCompte(ev) = ev.valide && ev.valideParProf !== false     // escalade-contrats-core.js
+```
+
+Elle est utilisée par le **kiosk** (`positionEleve`, verrouillage), le **panneau
+prof** (tableau de séance, séquence, fiche), le **Live** (`evaluationsReussies`)
+et la **TV** — ces deux derniers via `contratAtteint()`, qui l'applique en
+interne. Une évaluation **non réussie** ne compte jamais ; seule une
+**invalidation explicite** retire une évaluation réussie.
+
+Comme chaque évaluation est un nœud **push** Firebase, le professeur cible
+précisément la saisie concernée : `consoliderEvaluations()` conserve la **clé de
+push** (`cle`) de chaque évaluation dans le cache nominatif local, et les
+décisions sont ensuite re-synchronisées à chaque lecture Firebase.
 
 Le partage est **horizontal** : le **Vert** ne parle que du **matériel**
 (s'équiper, s'encorder, installer le frein, équilibrer, vérifier la chaîne) ;
@@ -141,10 +178,10 @@ rôle `contre-assureur` est créé, l'assureur retrouve ses 4 niveaux, un
    les compétences **encore à maîtriser**, d'après la dernière évaluation de ce
    contrat (« 2/12 déjà maîtrisée(s) — il en reste 10 à réussir »).
 3. Choix du **rôle** (grimpeur / contre-assureur / assureur / citoyen).
-4. Choix de la **couleur** puis du **niveau** (numéro). Pour l'**assureur**, les
-   niveaux pas encore débloqués apparaissent **grisés, avec un 🔒** et la
-   consigne « Valide d'abord Vert / Bleu / Rouge » : seul le prochain niveau de
-   la chaîne est cliquable.
+4. Choix de la **couleur** puis du **niveau** (numéro). Pour le **grimpeur** et
+   l'**assureur**, les niveaux pas encore débloqués apparaissent **grisés, avec
+   un 🔒** et la consigne « Valide d'abord … » : seul le prochain niveau de la
+   chaîne est cliquable (les couleurs déjà validées restent ouvertes).
 5. **Saisie** : pour le grimpeur, dégaines + score erreur (départ à 9, descend)
    + cotation (si besoin) ; pour un contrat « échelle », une note par compétence,
    avec **rappel de la règle** et compteur (« 7/12 notée(s) · 5 maîtrisée(s) »).
@@ -160,13 +197,25 @@ rôle `contre-assureur` est créé, l'assureur retrouve ses 4 niveaux, un
 Le kiosk démarre avec la **config par défaut** et bascule sur la config du prof
 dès sa réception : il ne peut plus rester vide si rien n'a été transmis.
 
+Si le professeur **invalide** un niveau, le kiosk le **re-verrouille**
+immédiatement et affiche un **bandeau ambre** « ⚠️ Niveau à revalider » (écrans
+« Ma progression » et « Choisis ta couleur »). L'élève refait le contrat ; la
+nouvelle validation, plus récente, **remplace** l'ancienne et le bandeau
+disparaît de lui-même (aucune action du prof n'est nécessaire).
+
 ### Prof (maître)
 - **Config** : paramétrage (nb de dégaines max = sommet, codes erreurs libres,
   rôles, contrats, couleurs, **titres de niveau**, descriptifs, emojis, images).
   Pour un contrat « échelle », l'interface rappelle la règle (« toutes les
   compétences notées 3 · Sans hésitation ») : **plus de champ seuil**.
 - **Séance** : suivi en direct, avec **validation prof (carré) au-dessus de
-  l'auto-éval élève (rond)**.
+  l'auto-éval élève (rond)** dans chaque cellule : carré **vert** = ✅ validé,
+  carré **ambre** = ❌ invalidé, carré **vide** = pas encore regardé.
+  Un bloc **« 🔎 Évaluations — séance N »** liste toutes les saisies de la
+  séance (nom résolu en local, rôle, contrat, statut) avec les boutons
+  **✅ / ❌ / 🗑** ; le compteur indique combien restent « ⏳ à confirmer » et
+  combien sont « ❌ invalidées ». Les mêmes boutons sont disponibles dans la
+  **fiche élève**, évaluation par évaluation.
 - **Séquence** : progression multi-séances.
 - **Fiche élève** : détail complet par rôle et par séance.
 - **Transmettre** : publie `escalade-contrats/config`, l'activité
@@ -187,7 +236,8 @@ dès sa réception : il ne peut plus rester vide si rien n'a été transmis.
 
 Fichiers (dossier `src/js/modules/escalade/`) :
 - `escalade-contrats-config.js` — constantes + config par défaut.
-- `escalade-contrats-core.js` — logique pure (score parlant, validation), testable.
+- `escalade-contrats-core.js` — logique pure (score parlant, validation,
+  `evaluationCompte()` = règle de validité unique), testable en console.
 - `escalade-contrats-firebase.js` — chemins Firebase + relais anonyme.
 - `escalade-contrats-kiosk.js` — interface élève.
 - `escalade-contrats-prof.js` — interface professeur.

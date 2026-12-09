@@ -9,7 +9,7 @@
 //   - La configuration (rôles, contrats, dégaines, erreurs) est NON personnelle.
 
 import { getEtab } from '../../core/firebase-service.js';
-import { db, ref, onValue, push, set } from '../../core/firebase-service.js';
+import { db, ref, onValue, push, set, update, remove } from '../../core/firebase-service.js';
 
 function getBasePath(classe) {
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
@@ -49,10 +49,31 @@ export function listenContratsEvaluations(classe, callback) {
 }
 
 export function addContratsEvaluation(classe, data) {
-    const clesAutorisees = ['code', 'role', 'contrat', 'notes', 'degaines', 'erreurs', 'cotationChiffre', 'cotationLettre', 'score', 'scoreParlant', 'epreuves', 'valide', 'seance', 'timestamp'];
+    const clesAutorisees = ['code', 'role', 'contrat', 'notes', 'degaines', 'erreurs', 'cotationChiffre', 'cotationLettre', 'score', 'scoreParlant', 'epreuves', 'valide', 'valideParProf', 'seance', 'timestamp'];
     const sanitized = {};
     clesAutorisees.forEach(k => {
         if (data[k] !== undefined) sanitized[k] = data[k];
     });
     return push(ref(db, getEvaluationsPath(classe)), sanitized);
+}
+
+// ============================================================
+// DÉCISION DU PROFESSEUR SUR UNE ÉVALUATION
+// ============================================================
+// Le professeur a le dernier mot sur chaque évaluation reçue du kiosk :
+//   - ✅ Valider   -> `valideParProf: true`  (confirme l'auto-évaluation) ;
+//   - ❌ Invalider -> `valideParProf: false` (le niveau ne compte plus, l'élève
+//                     doit refaire le contrat) ;
+//   - 🗑 Supprimer -> le nœud est retiré (saisie erronée : mauvais contrat,
+//                     mauvais numéro…).
+// Une évaluation réussie compte immédiatement (`valideParProf` absent) : seule
+// une invalidation explicite la retire de la progression.
+export function setDecisionContratsEvaluation(classe, cle, valideParProf) {
+    if (!cle) return Promise.resolve();
+    return update(ref(db, `${getEvaluationsPath(classe)}/${cle}`), { valideParProf });
+}
+
+export function supprimerContratsEvaluation(classe, cle) {
+    if (!cle) return Promise.resolve();
+    return remove(ref(db, `${getEvaluationsPath(classe)}/${cle}`));
 }
