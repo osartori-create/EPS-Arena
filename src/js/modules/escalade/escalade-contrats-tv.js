@@ -152,7 +152,9 @@ async function renderHistogramme(container, classe, config, evaluations) {
         const code = (e.codeAutoEval !== undefined && e.codeAutoEval !== null) ? String(e.codeAutoEval) : null;
         const evs = code != null ? (parCode[code] || []) : [];
         roles.forEach(role => {
-            const badge = contratAtteint(evs.filter(x => x.role === role.id), role.contrats);
+            // Seuil du core : 3 réussites par sous-niveau pour le grimpeur,
+            // 1 pour les contrats « échelle » (la config le paramètre).
+            const badge = contratAtteint(evs.filter(x => x.role === role.id), role.contrats, config);
             const cible = repartition[role.id];
             if (badge && cible[badge.label] !== undefined) cible[badge.label].push(e);
             else cible.__aucun__.push(e);

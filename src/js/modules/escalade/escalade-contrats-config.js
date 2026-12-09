@@ -5,6 +5,17 @@
 
 export const NB_DEGAINES_DEFAUT = 7;
 
+// Réussites exigées sur un SOUS-NIVEAU du grimpeur (3 par défaut,
+// paramétrable côté prof). Les réussites se cumulent sur toutes les séances :
+// l'élève doit réussir le même contrat 3 fois pour le valider. Les contrats
+// « échelle » (assureur, contre-assureur, citoyen) restent à 1 réussite.
+export const NB_REUSSITES_DEFAUT = 3;
+
+// Points d'entrée libres du grimpeur : le premier sous-niveau des trois
+// premières couleurs (Jaune, Vert N°1, Bleu N°1). Un élève déjà à l'aise peut
+// donc entrer directement en Vert ou en Bleu ; un débutant part du Jaune.
+export const NB_ENTREES_LIBRES = 3;
+
 // Cotation : lettre -> valeur numérique (a=1, b=2, c=3).
 export const COTATION_LETTRES = { a: 1, b: 2, c: 3 };
 export const COTATION_CHIFFRES = [3, 4, 5, 6, 7];
@@ -34,6 +45,8 @@ export function construireConfigContratsDefaut() {
         seance: 1,
         sequence: 'Séquence 1',
         nbDegainesMax: NB_DEGAINES_DEFAUT,
+        // Grimpeur uniquement : nombre de réussites exigées par sous-niveau.
+        nbReussitesRequises: NB_REUSSITES_DEFAUT,
         erreurs: ERREURS_DEFAUT.map(e => ({ ...e })),
         roles: [
             { id: 'grimpeur', label: 'Grimpeur', actif: true, contrats: contratsGrimpeurDefaut() },
@@ -73,7 +86,7 @@ const SPRITE_POS_PAR_LABEL = {
     Noir: '50% 100%'
 };
 
-function contratGrimpeur(id, couleur, label, titre, emoji, descriptif, epreuves) {
+function contratGrimpeur(id, couleur, label, titre, emoji, descriptif, epreuves, options = {}) {
     return {
         id,
         couleur,
@@ -84,6 +97,11 @@ function contratGrimpeur(id, couleur, label, titre, emoji, descriptif, epreuves)
         image: SPRITE_GRIMPEUR,
         imagePos: SPRITE_POS_PAR_LABEL[label] || '',
         mode: 'grimpeur',
+        // Contrat « activité » (Jaune) : chaque passage est enregistré (dégaines
+        // atteintes), mais rien n'est jamais validé — et le compteur de
+        // réussites ne s'y applique donc pas. Il ne bloque pas la suite de la
+        // chaîne : le Vert N°1 est un point d'entrée libre.
+        modeActivite: options.modeActivite === true,
         epreuves
     };
 }
@@ -96,7 +114,7 @@ function contratsGrimpeurDefaut() {
         // contrats d'une même couleur. « Je cherche X » = objectif calculé.
         contratGrimpeur('jaune', '#eab308', 'Jaune', `N'ose pas`, '🐣', 'Ose aller en haut du mur !', [
             epreuve('degaines')
-        ]),
+        ], { modeActivite: true }),
         contratGrimpeur('vert-1', '#22c55e', 'Vert', 'Gourmand', '🍽️', 'Atteins le sommet', [
             epreuve('degaines')
         ]),
@@ -281,5 +299,29 @@ function contratsCitoyenDefaut() {
         contrat('rouge', '#ef4444', 'Rouge', 'Sécurité passive respectée', base7),
         contrat('noir', '#111827', 'Noir', 'Sécurité respectée + initiatives', [...base7, 'epi', 'aider'])
     ];
+}
+
+// ============================================================
+// NORMALISATION D'UNE CONFIG REÇUE (Firebase)
+// ============================================================
+// Les champs ajoutés après coup (seuil de réussites du grimpeur, contrat
+// « activité ») sont complétés à la lecture : une config enregistrée par une
+// version antérieure reste exploitable, sans migration manuelle.
+// Appliquée par `listenContratsConfig()` / `getContratsConfigSnapshot()`, donc
+// identique pour le kiosk, le panneau prof, le Live et la TV.
+export function normaliserConfigContrats(cfg) {
+    if (!cfg || !Array.isArray(cfg.roles)) return cfg;
+
+    if (!(parseInt(cfg.nbReussitesRequises, 10) >= 1)) cfg.nbReussitesRequises = NB_REUSSITES_DEFAUT;
+
+    // Le Jaune est le niveau « découverte » : on y enregistre des passages
+    // (dégaines atteintes), on n'y valide rien. Les configs antérieures ne
+    // portent pas encore le drapeau.
+    const grimpeur = cfg.roles.find(r => r && r.id === 'grimpeur');
+    (grimpeur?.contrats || []).forEach(c => {
+        if (c && c.id === 'jaune' && c.modeActivite === undefined) c.modeActivite = true;
+    });
+
+    return cfg;
 }
 

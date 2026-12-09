@@ -10,6 +10,7 @@
 
 import { getEtab } from '../../core/firebase-service.js';
 import { db, ref, onValue, push, set, update, remove } from '../../core/firebase-service.js';
+import { normaliserConfigContrats } from './escalade-contrats-config.js';
 
 function getBasePath(classe) {
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
@@ -27,13 +28,19 @@ export function getEvaluationsPath(classe) {
 // ============================================================
 // CONFIGURATION (non personnelle)
 // ============================================================
+// La config lue est NORMALISÉE (seuil de réussites, contrat « activité ») :
+// kiosk, panneau prof, Live et TV voient donc exactement la même maquette,
+// même si la classe a été configurée avec une version antérieure du module.
 export function listenContratsConfig(classe, callback) {
-    return onValue(ref(db, getConfigPath(classe)), (snap) => callback(snap.val() || {}));
+    return onValue(ref(db, getConfigPath(classe)), (snap) => callback(normaliserConfigContrats(snap.val() || {})));
 }
 
 export function getContratsConfigSnapshot(classe) {
     return new Promise((resolve) => {
-        onValue(ref(db, getConfigPath(classe)), (snap) => resolve(snap.val() || null), { onlyOnce: true });
+        onValue(ref(db, getConfigPath(classe)), (snap) => {
+            const data = snap.val() || null;
+            resolve(data ? normaliserConfigContrats(data) : null);
+        }, { onlyOnce: true });
     });
 }
 

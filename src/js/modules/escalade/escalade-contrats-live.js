@@ -11,7 +11,7 @@ import {
     setDecisionContratsEvaluation,
     supprimerContratsEvaluation
 } from './escalade-contrats-firebase.js';
-import { contratAtteint, evaluationCompte } from './escalade-contrats-core.js';
+import { contratAtteint, evaluationCompte, nbReussites, nbPassages, meilleureDegaines, seuilContrat } from './escalade-contrats-core.js';
 import { construireConfigContratsDefaut } from './escalade-contrats-config.js';
 
 const EMOJI_ROLE = { grimpeur: '🧗', 'contre-assureur': '🛡️', assureur: '🪢', citoyen: '🤝' };
@@ -87,9 +87,36 @@ function rolesActifs(config) {
     return (config.roles || []).filter(r => r && r.actif && Array.isArray(r.contrats) && r.contrats.length);
 }
 
-function badgeRole(parCode, code, role) {
+function badgeRole(parCode, code, role, config) {
     const evs = code != null ? (parCode[code] || []) : [];
-    return contratAtteint(evs.filter(e => e.role === role.id), role.contrats);
+    return contratAtteint(evs.filter(e => e.role === role.id), role.contrats, config);
+}
+
+// Compteurs par sous-niveau du grimpeur : « Vert N°1 ✓ 3/3 », « Vert N°2 2/3 »,
+// et pour le contrat « découverte » (Jaune) le nombre de passages et le record.
+// C'est ici que le professeur voit qu'un élève est à 2/3 avant de décider.
+function resumeSousNiveauxHTML(role, evs, config) {
+    if (!(role?.contrats || []).some(c => c && c.mode === 'grimpeur')) return '';
+    const puces = role.contrats.map(c => {
+        const seuil = seuilContrat(c, config);
+        const suffixe = infoContrat(role, c.id)?.suffixe || '';
+        const libelle = `${c.label}${suffixe}`;
+        const couleur = c.couleur || '#64748b';
+
+        if (seuil === Infinity) {
+            const passages = nbPassages(evs, c.id);
+            if (!passages) return '';
+            return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black text-white" style="background:${couleur}" title="Niveau découverte : passages enregistrés, record de dégaines">${echapper(libelle)}<span class="opacity-80">${passages} pass. · record ${meilleureDegaines(evs, c.id)}</span></span>`;
+        }
+
+        const compte = nbReussites(evs, c.id);
+        // Un niveau tenté (même sans réussite) mérite son compteur : le
+        // professeur voit « 0/3 » sur un niveau en échec.
+        if (!nbPassages(evs, c.id)) return '';
+        const valide = compte >= seuil;
+        return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-black text-white" style="background:${couleur}" title="Réussites cumulées, toutes séances confondues">${echapper(libelle)}<span class="opacity-80">${valide ? `✓ ${seuil}/${seuil}` : `${compte}/${seuil}`}</span></span>`;
+    }).filter(Boolean).join('');
+    return puces ? `<div class="mt-2 flex flex-wrap gap-1">${puces}</div>` : '';
 }
 
 function rendrePastille(role, badge) {
@@ -128,7 +155,7 @@ function renderMur(container, classe, config, evaluations) {
 
     const lignes = eleves.map(e => {
         const code = (e.codeAutoEval !== undefined && e.codeAutoEval !== null) ? String(e.codeAutoEval) : null;
-        const badges = roles.map(r => ({ role: r, badge: badgeRole(parCode, code, r) }));
+        const badges = roles.map(r => ({ role: r, badge: badgeRole(parCode, code, r, config) }));
         const badgeTri = (badges.find(b => b.role.id === roleTri.id) || {}).badge || null;
         // Évaluations invalidées par le professeur : signalées sur la carte pour
         // que l'élève concerné soit repris en priorité.
@@ -209,11 +236,13 @@ async function ouvrirFiche(eleve) {
 
     const blocsRoles = ctx.roles.map(r => {
         const duRole = evs.filter(e => e.role === r.id);
-        const badge = contratAtteint(duRole, r.contrats);
+        const badge = contratAtteint(duRole, r.contrats, ctx.config);
         const emoji = EMOJI_ROLE[r.id] || '';
         const badgeHtml = badge
             ? `<span class="px-2 py-0.5 rounded-full text-xs font-black text-white" style="background:${badge.couleur}">${echapper(badge.label)}${echapper(badge.suffixe)}</span>`
             : '<span class="text-xs font-bold text-slate-500">aucun contrat validé</span>';
+        // Compteurs par sous-niveau (x/3) et passages du niveau « découverte ».
+        const compteurs = resumeSousNiveauxHTML(r, duRole, ctx.config);
 
         // Évaluations de la séance en cours : réussies ET en échec, la plus
         // récente d'abord. C'est ici que le professeur tranche (✅ / ❌ / 🗑),
@@ -221,9 +250,12 @@ async function ouvrirFiche(eleve) {
         const deSeance = duRole
             .filter(ev => String(ev.seance) === String(seance))
             .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+        // Les passages d'un contrat « découverte » (Jaune) ne sont ni des
+        // réussites ni des échecs : ils ne comptent dans aucun compteur.
+        const activiteIds = new Set((r.contrats || []).filter(c => c.modeActivite === true).map(c => c.id));
         const compte = deSeance.filter(evaluationCompte).length;
         const invalidees = deSeance.filter(ev => ev.valide && ev.valideParProf === false).length;
-        const echecs = deSeance.filter(ev => !ev.valide).length;
+        const echecs = deSeance.filter(ev => !ev.valide && !activiteIds.has(ev.contrat)).length;
         const resume = deSeance.length
             ? `Séance ${echapper(seance)} · ✅ ${compte} · ❌ ${invalidees} · ✗ ${echecs}`
             : `Séance ${echapper(seance)} : aucune évaluation pour l'instant`;
@@ -249,6 +281,7 @@ async function ouvrirFiche(eleve) {
                     ${badgeHtml}
                 </div>
                 <div class="text-[11px] text-slate-400 mt-1">${resume}</div>
+                ${compteurs}
                 ${lignes ? `<ul class="mt-2 space-y-1 border-t border-slate-800 pt-2">${lignes}</ul>` : ''}
                 ${historique ? `<div class="mt-2 flex flex-wrap items-center gap-1"><span class="text-[10px] uppercase font-bold text-slate-500">Séances précédentes</span>${historique}</div>` : ''}
             </div>`;
@@ -269,7 +302,7 @@ async function ouvrirFiche(eleve) {
             </div>
             <div class="space-y-2">${blocsRoles}</div>
             <p class="mt-4 text-[10px] font-bold text-slate-500 text-center leading-relaxed">
-                ✅ validé par toi · ⏳ auto-éval qui compte déjà · ❌ invalidé (à refaire) · ✗ non réussi<br>
+                ✅ validé par toi · ⏳ auto-éval qui compte déjà · ❌ invalidé (à refaire) · ✗ non réussi · 🧗 passage (niveau découverte)<br>
                 Tes décisions s'appliquent immédiatement au kiosk de l'élève.
             </p>
         </div>`;
@@ -288,15 +321,19 @@ function ligneEvaluationLive(role, ev) {
             <span class="font-bold text-white truncate">${echapper(libelle)}</span>
             ${ev.seance !== undefined && ev.seance !== null ? `<span class="text-slate-500">S${echapper(ev.seance)}</span>` : ''}
             ${score ? `<span class="text-slate-400 font-black">${echapper(score)}</span>` : ''}
-            ${statutLiveHTML(ev)}
+            ${statutLiveHTML(ev, info?.contrat)}
             ${boutonsDecisionLive(ev)}
         </li>`;
 }
 
 // Statut d'une évaluation, avec la règle de validité unique du module
 // (`evaluationCompte`) : ✅ confirmé par le prof, ⏳ auto-éval qui compte déjà,
-// ❌ invalidé (à refaire), ✗ non réussi.
-function statutLiveHTML(ev) {
+// ❌ invalidé (à refaire), ✗ non réussi — et 🧗 pour un passage enregistré sur
+// un contrat « découverte » (Jaune), qui ne valide rien par construction.
+function statutLiveHTML(ev, contrat = null) {
+    if (contrat && contrat.modeActivite === true) {
+        return `<span class="text-[10px] font-black text-amber-300" title="Niveau découverte : passage de ${ev.degaines ?? 0} dégaine(s)">🧗</span>`;
+    }
     if (evaluationCompte(ev)) {
         return ev.valideParProf === true
             ? '<span class="text-[10px] font-black text-emerald-400" title="Validé par le professeur">✅</span>'
