@@ -152,14 +152,30 @@ export function evaluerContrat(saisie, contrat, nbDegainesMax, cumul) {
 }
 
 /**
+ * Une évaluation compte-t-elle pour la progression ?
+ * Règle unique du module (kiosk, prof, Live, TV) :
+ *  - une auto-évaluation RÉUSSIE compte immédiatement (le prof n'a rien à
+ *    faire : `valideParProf` absent) ;
+ *  - seule une invalidation explicite du professeur la retire
+ *    (`valideParProf: false`) : le niveau ne compte plus, l'élève doit le
+ *    refaire ;
+ *  - une évaluation non réussie ne compte jamais.
+ * @param {Object} evaluation
+ * @returns {boolean}
+ */
+export function evaluationCompte(evaluation) {
+    return !!evaluation && !!evaluation.valide && evaluation.valideParProf !== false;
+}
+
+/**
  * Détermine le badge atteint (dernier contrat validé) d'un élève pour un rôle,
  * à partir des évaluations déjà filtrées (élève + rôle).
- * @param {Array} evaluations - [{ contrat, valide, timestamp }]
+ * @param {Array} evaluations - [{ contrat, valide, valideParProf, timestamp }]
  * @param {Array} contrats - contrats du rôle (ordre croissant de difficulté)
  * @returns {{ contrat:Object, numero:number, suffixe:string, couleur:string, label:string }|null}
  */
 export function contratAtteint(evaluations, contrats) {
-    const valides = (evaluations || []).filter(e => e && e.valide);
+    const valides = (evaluations || []).filter(evaluationCompte);
     if (!valides.length) return null;
     const dernier = valides.reduce((a, b) => (((b.timestamp || 0) > (a.timestamp || 0)) ? b : a));
     const contrat = (contrats || []).find(c => c.id === dernier.contrat);

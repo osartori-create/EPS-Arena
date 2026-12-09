@@ -10,10 +10,12 @@ import {
     listenContratsConfig,
     setContratsConfig,
     listenContratsEvaluations,
-    getContratsConfigSnapshot
+    getContratsConfigSnapshot,
+    setDecisionContratsEvaluation,
+    supprimerContratsEvaluation
 } from './escalade-contrats-firebase.js';
 import { construireConfigContratsDefaut, EPREUVES_GRIMPEUR, COTATION_CHIFFRES } from './escalade-contrats-config.js';
-import { cibleEpreuve } from './escalade-contrats-core.js';
+import { cibleEpreuve, evaluationCompte } from './escalade-contrats-core.js';
 import { getExistingEleves, getPhotoUrl } from '../../services/admin-service.js';
 
 const STORAGE_RESULTATS = 'eps_arena_escalade_contrats_resultats';
@@ -28,6 +30,9 @@ let resultats = [];
 let configListener = null;
 let evaluationsListener = null;
 let onglet = 'config'; // 'config' | 'seance' | 'sequence'
+// Fiche élève actuellement ouverte (modale) : permet de la rafraîchir après
+// une décision du professeur (✅ / ❌ / 🗑).
+let ficheEleveId = null;
 
 // Une config est exploitable si elle porte au moins un rôle décrit.
 // `{}` (chemin Firebase vide) et `{ activite: ... }` ne le sont pas.
@@ -138,6 +143,7 @@ export function initContratsProf(classe) {
 export function cleanupContratsProf() {
     if (configListener) { configListener(); configListener = null; }
     if (evaluationsListener) { evaluationsListener(); evaluationsListener = null; }
+    ficheEleveId = null;
 }
 
 // ============================================================
@@ -154,7 +160,16 @@ function ecrireResultatsClasse(classe, liste) {
     localStorage.setItem(STORAGE_RESULTATS, JSON.stringify(all));
 }
 
+// Clé « logique » d'une évaluation : elle identifie une saisie dans le cache
+// nominatif local, indépendamment de la clé de push Firebase.
+function cleLocale(ev) {
+    return `${ev.code}_${ev.timestamp}_${ev.role}`;
+}
+
 // Consolide le relais anonyme (code) en résultats nominatifs locaux.
+// Chaque entrée conserve `cle` — la clé de push du nœud Firebase — car c'est
+// elle qui permet au professeur de cibler exactement l'évaluation à valider
+// (✅), invalider (❌) ou supprimer (🗑).
 function consoliderEvaluations() {
     const eleves = getExistingEleves(currentClasse);
     const codeToId = {};
@@ -165,17 +180,44 @@ function consoliderEvaluations() {
     });
 
     const liste = lireResultatsClasse(currentClasse);
-    const deja = new Set(liste.map(r => `${r.code}_${r.timestamp}_${r.role}`));
+    const parCleLocale = new Map(liste.map(r => [cleLocale(r), r]));
+    const presents = new Set();
     let changed = false;
 
-    Object.values(evaluations).forEach(ev => {
+    Object.entries(evaluations || {}).forEach(([cle, ev]) => {
         if (!ev || ev.code === undefined || ev.code === null) return;
-        const cle = `${ev.code}_${ev.timestamp}_${ev.role}`;
-        if (deja.has(cle)) return;
-        liste.push({ eleveId: codeToId[String(ev.code)] || null, ...ev });
-        deja.add(cle);
+        const id = cleLocale(ev);
+        presents.add(id);
+
+        const existant = parCleLocale.get(id);
+        if (existant) {
+            // Le professeur a pu valider / invalider entre deux lectures :
+            // la décision Firebase est la référence.
+            if (ev.valideParProf !== undefined && existant.valideParProf !== ev.valideParProf) {
+                existant.valideParProf = ev.valideParProf;
+                changed = true;
+            }
+            if (existant.cle !== cle) {
+                existant.cle = cle;
+                changed = true;
+            }
+            return;
+        }
+
+        const record = { eleveId: codeToId[String(ev.code)] || null, cle, ...ev };
+        liste.push(record);
+        parCleLocale.set(id, record);
         changed = true;
     });
+
+    // Une évaluation supprimée sur Firebase (par le professeur) disparaît aussi
+    // du cache nominatif local.
+    const gardees = liste.filter(r => presents.has(cleLocale(r)));
+    if (gardees.length !== liste.length) {
+        liste.length = 0;
+        gardees.forEach(r => liste.push(r));
+        changed = true;
+    }
 
     if (changed) ecrireResultatsClasse(currentClasse, liste);
     return liste;
@@ -480,6 +522,93 @@ window.contratsEnregistrer = async function() {
 };
 
 // ============================================================
+// VALIDATION PROFESSEUR DES ÉVALUATIONS (✅ / ❌ / 🗑)
+// ============================================================
+// Le professeur a le dernier mot sur chaque évaluation reçue du kiosk :
+//   ✅ Valider   -> confirme la validité (l'auto-éval comptait déjà) ;
+//   ❌ Invalider -> le niveau ne compte plus, l'élève doit refaire le contrat ;
+//   🗑 Supprimer -> retire la saisie (mauvais contrat, mauvais numéro…).
+// Une évaluation réussie compte immédiatement : rien n'est « bloqué » en
+// attendant le professeur (pas de mode verrou).
+function evaluationsSeanceTriees() {
+    const seance = config?.seance || 1;
+    return resultats
+        .filter(r => String(r.seance) === String(seance))
+        .slice()
+        .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+}
+
+function boutonsDecisionHTML(ev) {
+    if (!ev.cle) return '<span class="text-[10px] text-slate-500">non modifiable</span>';
+    const boutons = [];
+    if (ev.valideParProf !== true) {
+        boutons.push(`<button onclick="window.contratsDecider('${ev.cle}', true)" title="Confirmer la validation"
+            class="bg-emerald-600 px-2 py-1 rounded-lg font-black text-[11px] text-white active:scale-95">✅</button>`);
+    }
+    if (ev.valideParProf !== false) {
+        boutons.push(`<button onclick="window.contratsDecider('${ev.cle}', false)" title="Invalider : le niveau ne compte plus, l'élève doit le refaire"
+            class="bg-amber-600 px-2 py-1 rounded-lg font-black text-[11px] text-white active:scale-95">❌</button>`);
+    }
+    boutons.push(`<button onclick="window.contratsSupprimer('${ev.cle}')" title="Supprimer cette évaluation"
+        class="bg-red-600 px-2 py-1 rounded-lg font-black text-[11px] text-white active:scale-95">🗑</button>`);
+    return `<div class="flex gap-1 shrink-0">${boutons.join('')}</div>`;
+}
+
+function statutEvaluationHTML(ev) {
+    if (evaluationCompte(ev)) {
+        return ev.valideParProf === true
+            ? '<span class="text-[10px] font-black text-emerald-400">✅ validé par toi</span>'
+            : '<span class="text-[10px] font-black text-emerald-300">⏳ auto-éval (compte déjà)</span>';
+    }
+    if (ev.valide && ev.valideParProf === false) {
+        return '<span class="text-[10px] font-black text-amber-400">❌ invalidé (à refaire)</span>';
+    }
+    return '<span class="text-[10px] font-black text-red-400">✗ non réussi</span>';
+}
+
+function blocValidationsHTML() {
+    const evs = evaluationsSeanceTriees();
+    const eleves = getExistingEleves(currentClasse);
+    const parId = {};
+    eleves.forEach(e => { parId[e.id] = e; });
+
+    const enAttente = evs.filter(ev => evaluationCompte(ev) && ev.valideParProf !== true).length;
+    const invalidees = evs.filter(ev => ev.valideParProf === false).length;
+
+    const items = evs.map(ev => {
+        const role = (config?.roles || []).find(r => r.id === ev.role);
+        const contrat = (role?.contrats || []).find(c => c.id === ev.contrat);
+        const couleur = contrat?.couleur || '#64748b';
+        const num = numeroContrat(role, contrat);
+        const suffix = (role?.contrats || []).filter(x => x.label === contrat?.label).length > 1 ? ` N°${num}` : '';
+        const eleve = ev.eleveId ? parId[ev.eleveId] : null;
+        const nom = eleve ? `${eleve.prenom} ${eleve.nom}` : `Code ${ev.code}`;
+        const libelle = contrat ? `${contrat.label}${suffix}` : String(ev.contrat ?? '—');
+
+        return `
+            <div class="flex items-center gap-2 bg-slate-900 border border-slate-700 rounded-xl p-2">
+                <span class="inline-block w-3 h-3 rounded-full shrink-0" style="background:${couleur}"></span>
+                <div class="flex-1 min-w-0">
+                    <div class="text-xs font-black text-white truncate">${nom}</div>
+                    <div class="text-[10px] text-slate-400 truncate">${role?.label || ev.role} · ${libelle} · ${statutEvaluationHTML(ev)}</div>
+                </div>
+                ${boutonsDecisionHTML(ev)}
+            </div>
+        `;
+    }).join('');
+
+    return `
+        <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
+            <div class="flex justify-between items-baseline flex-wrap gap-1 mb-2">
+                <h4 class="font-black text-white text-sm">🔎 Évaluations — séance ${config?.seance || 1}</h4>
+                <p class="text-[10px] font-bold text-slate-400">⏳ ${enAttente} à confirmer · ❌ ${invalidees} invalidée(s)</p>
+            </div>
+            <div class="space-y-1 max-h-72 overflow-y-auto">${items || '<p class="text-xs text-slate-500">Aucune évaluation pour cette séance.</p>'}</div>
+        </div>
+    `;
+}
+
+// ============================================================
 // ONGLET SÉANCE
 // ============================================================
 function renderSeance() {
@@ -511,16 +640,34 @@ function renderSeance() {
             const couleur = contrat?.couleur || '#64748b';
             const num = numeroContrat(r, contrat);
             const suffix = (r.contrats || []).filter(x => x.label === contrat?.label).length > 1 ? ` N°${num}` : '';
-            return `<td class="px-2 py-2 text-center"><span class="inline-block px-2 py-1 rounded-lg text-white text-xs font-black" style="background:${couleur}">${contrat?.label || ev.contrat}${suffix} ${ev.valide ? '✓' : '✗'}</span></td>`;
+
+            // Carré = validation du professeur, au-dessus du rond = auto-éval élève.
+            const carre = ev.valideParProf === true
+                ? '<span title="Validé par le prof" class="inline-block w-3 h-3 rounded-[3px] bg-emerald-400"></span>'
+                : (ev.valideParProf === false
+                    ? '<span title="Invalidé par le prof" class="inline-block w-3 h-3 rounded-[3px] bg-amber-400"></span>'
+                    : '<span title="Pas encore confirmé par le prof" class="inline-block w-3 h-3 rounded-[3px] border border-slate-500"></span>');
+            const rond = `<span title="Auto-évaluation élève" class="inline-block w-3 h-3 rounded-full" style="background:${ev.valide ? couleur : '#475569'}"></span>`;
+            const compte = evaluationCompte(ev);
+
+            return `<td class="px-2 py-2 text-center">
+                <div class="flex flex-col items-center gap-1">
+                    <span class="inline-block px-2 py-1 rounded-lg text-white text-xs font-black ${compte ? '' : 'opacity-50'}" style="background:${couleur}">${contrat?.label || ev.contrat}${suffix} ${compte ? '✓' : '✗'}</span>
+                    <div class="flex items-center gap-1">${carre}${rond}</div>
+                </div>
+            </td>`;
         }).join('');
         return `<tr class="border-t border-slate-700"><td class="px-2 py-2"><div class="flex items-center gap-2"><div class="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center text-sm shrink-0" data-photo="${e.id}">👤</div><button onclick="window.contratsOuvrirFiche('${e.id}')" class="text-xs font-bold text-white hover:text-blue-400 text-left">${e.prenom} ${e.nom}</button><div class="flex gap-1 ml-1">${dotsPositionnement(e.id, rolesActifs)}</div></div></td>${cellules}</tr>`;
     }).join('');
 
     const entetes = rolesActifs.map(r => `<th class="px-2 py-2 text-xs uppercase text-slate-400">${r.label}</th>`).join('');
 
-    el.innerHTML = `
+    el.innerHTML = blocValidationsHTML() + `
         <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
-            <h4 class="font-black text-white text-sm mb-2">📋 Séance ${seanceCourante} — ${config?.sequence || ''}</h4>
+            <div class="flex justify-between items-baseline flex-wrap gap-2 mb-2">
+                <h4 class="font-black text-white text-sm">📋 Séance ${seanceCourante} — ${config?.sequence || ''}</h4>
+                <p class="text-[10px] font-bold text-slate-400">🔲 validation prof · ⚪ auto-éval élève</p>
+            </div>
             <div class="overflow-x-auto">
                 <table class="w-full text-left">
                     <thead><tr><th class="px-2 py-2 text-xs uppercase text-slate-400">Élève</th>${entetes}</tr></thead>
@@ -556,7 +703,7 @@ function renderSequence() {
                 const contrat = (role?.contrats || []).find(c => c.id === ev.contrat);
                 const couleur = contrat?.couleur || '#64748b';
                 const init = (role?.label || ev.role).charAt(0).toUpperCase();
-                return `<span class="inline-block px-1.5 py-0.5 rounded text-white text-[10px] font-black mr-1" style="background:${couleur}">${init} ${ev.valide ? '✓' : '✗'}</span>`;
+                return `<span class="inline-block px-1.5 py-0.5 rounded text-white text-[10px] font-black mr-1 ${evaluationCompte(ev) ? '' : 'opacity-50'}" style="background:${couleur}">${init} ${evaluationCompte(ev) ? '✓' : '✗'}</span>`;
             }).join('');
             return `<td class="px-2 py-2 text-center">${badges || '<span class="text-slate-600">—</span>'}</td>`;
         }).join('');
@@ -589,7 +736,8 @@ function numeroContrat(role, contrat) {
 }
 
 function dernierContratValide(eleveId, role) {
-    const valides = resultats.filter(r => r.eleveId === eleveId && r.role === role.id && r.valide);
+    // Même règle que le core : validée et non invalidée par le professeur.
+    const valides = resultats.filter(r => r.eleveId === eleveId && r.role === role.id && evaluationCompte(r));
     if (!valides.length) return null;
     const dernier = valides.reduce((a, b) => ((b.timestamp || 0) > (a.timestamp || 0) ? b : a));
     return (role.contrats || []).find(c => c.id === dernier.contrat) || null;
@@ -621,6 +769,9 @@ async function chargerPhotosEleves(eleves) {
 window.contratsOuvrirFiche = function(eleveId) {
     const eleve = getExistingEleves(currentClasse).find(e => e.id === eleveId);
     if (!eleve) return;
+    ficheEleveId = eleveId;
+    // Une seule fiche à la fois : on remplace celle déjà ouverte.
+    document.getElementById('contrats-fiche-modal')?.remove();
 
     const modal = document.createElement('div');
     modal.id = 'contrats-fiche-modal';
@@ -656,7 +807,7 @@ window.contratsOuvrirFiche = function(eleveId) {
 
     // Dernier niveau validé par rôle.
     const dernierValide = {};
-    evs.filter(ev => ev.valide).forEach(ev => {
+    evs.filter(ev => evaluationCompte(ev)).forEach(ev => {
         const prev = dernierValide[ev.role];
         if (!prev || (ev.timestamp || 0) > (prev.timestamp || 0)) dernierValide[ev.role] = ev;
     });
@@ -688,6 +839,15 @@ window.contratsOuvrirFiche = function(eleveId) {
     corps.innerHTML = (resume ? `<div class="mb-4"><p class="text-xs font-bold text-slate-400 uppercase mb-1">Dernier niveau validé</p><div>${resume}</div></div>` : '') + detailSeances;
 };
 
+// Re-rendu de la fiche déjà ouverte (après une décision ✅ / ❌ / 🗑).
+function rafraichirFiche() {
+    const modal = document.getElementById('contrats-fiche-modal');
+    if (!modal || !ficheEleveId) return;
+    const id = ficheEleveId;
+    modal.remove();
+    window.contratsOuvrirFiche(id);
+}
+
 function ficheLigneEvaluation(ev, roles) {
     const role = roles.find(x => x.id === ev.role);
     const contrat = (role?.contrats || []).find(c => c.id === ev.contrat);
@@ -706,15 +866,66 @@ function ficheLigneEvaluation(ev, roles) {
 
     return `
         <div class="bg-slate-900 p-3 rounded-xl border border-slate-700">
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
                 <span class="inline-block w-3 h-3 rounded-full shrink-0" style="background:${couleur}"></span>
                 <span class="text-sm font-bold text-white">${role?.label || ev.role} — ${libelle}</span>
-                <span class="ml-auto text-xs font-black ${ev.valide ? 'text-emerald-400' : 'text-red-400'}">${ev.valide ? '✓ Validé' : '✗ Non validé'}</span>
+                <span class="ml-auto text-xs font-black ${
+                    evaluationCompte(ev)
+                        ? 'text-emerald-400'
+                        : (ev.valide && ev.valideParProf === false ? 'text-amber-400' : 'text-red-400')
+                }">${
+                    evaluationCompte(ev)
+                        ? (ev.valideParProf === true ? '✓ Validé (prof)' : '✓ Validé')
+                        : (ev.valide && ev.valideParProf === false ? '❌ Invalidé (à refaire)' : '✗ Non validé')
+                }</span>
             </div>
             ${detail}
+            ${ev.cle ? `<div class="mt-2">${boutonsDecisionHTML(ev)}</div>` : ''}
         </div>
     `;
 }
+
+// ============================================================
+// DÉCISIONS DU PROFESSEUR (✅ valider / ❌ invalider / 🗑 supprimer)
+// ============================================================
+// Mise à jour optimiste du cache nominatif local : l'écouteur Firebase
+// (`consoliderEvaluations`) confirmera ensuite la valeur écrite.
+function appliquerDecisionLocale(cle, valideParProf) {
+    let modifie = false;
+    resultats.forEach(r => {
+        if (r.cle === cle) { r.valideParProf = valideParProf; modifie = true; }
+    });
+    if (modifie) ecrireResultatsClasse(currentClasse, resultats);
+    afficherInterface();
+    rafraichirFiche();
+}
+
+window.contratsDecider = async function(cle, valide) {
+    if (!currentClasse || !cle) return;
+    try {
+        await setDecisionContratsEvaluation(currentClasse, cle, valide);
+        appliquerDecisionLocale(cle, valide);
+    } catch (err) {
+        console.error('[Contrats] Décision impossible :', err);
+        alert(`❌ Décision non enregistrée : ${err.message}`);
+    }
+};
+
+window.contratsSupprimer = async function(cle) {
+    if (!currentClasse || !cle) return;
+    if (!confirm('🗑 Supprimer définitivement cette évaluation ? L\'élève devra la refaire.')) return;
+    try {
+        await supprimerContratsEvaluation(currentClasse, cle);
+        const restants = resultats.filter(r => r.cle !== cle);
+        resultats = restants;
+        ecrireResultatsClasse(currentClasse, restants);
+        afficherInterface();
+        rafraichirFiche();
+    } catch (err) {
+        console.error('[Contrats] Suppression impossible :', err);
+        alert(`❌ Suppression non effectuée : ${err.message}`);
+    }
+};
 
 // ============================================================
 // TRANSMISSION (activité dédiée) + ENREGISTREMENT MODULE

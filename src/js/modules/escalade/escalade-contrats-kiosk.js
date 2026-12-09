@@ -4,7 +4,7 @@
 // 100 % anonyme côté Firebase (code uniquement). Aucune donnée nominative.
 
 import { listenContratsConfig, listenContratsEvaluations, addContratsEvaluation } from './escalade-contrats-firebase.js';
-import { evaluerContrat, scoreErreur, NOTE_MAITRISE } from './escalade-contrats-core.js';
+import { evaluerContrat, scoreErreur, NOTE_MAITRISE, evaluationCompte } from './escalade-contrats-core.js';
 import { COTATION_CHIFFRES, construireConfigContratsDefaut } from './escalade-contrats-config.js';
 import { afficherPaveCode } from '../../ui/eleve/saisie-code-kiosk.js';
 
@@ -69,8 +69,12 @@ export function initContratsKiosk(classe) {
         if (ecranCourant === 'saisie' && currentContrat && currentContrat.mode === 'grimpeur' && contratUtiliseMoyenne(currentContrat)) {
             afficherSaisie();
         } else if (ecranCourant === 'progression') {
-            // Le mur de progression doit refléter une validation reçue après coup.
+            // Le mur de progression doit refléter une validation reçue après coup…
+            // … ou une invalidation du professeur (niveau re-verrouillé).
             afficherProgression();
+        } else if (ecranCourant === 'contrats') {
+            // Le choix des couleurs dépend aussi des validations / invalidations.
+            afficherContrats();
         }
     });
 }
@@ -165,8 +169,11 @@ function positionEleve(role, labelSupplementaire) {
 
     const labelsValides = new Set();
     Object.values(mesEvaluations || {}).forEach(ev => {
-        if (!ev || ev.code !== currentCode || !ev.valide) return;
+        if (!ev || ev.code !== currentCode) return;
         if (role?.id && ev.role && ev.role !== role.id) return;
+        // Règle unique du module : une évaluation invalidée par le professeur
+        // ne fait plus progresser (le niveau est re-verrouillé côté kiosk).
+        if (!evaluationCompte(ev)) return;
         const lbl = labelParContrat[ev.contrat];
         if (lbl) labelsValides.add(lbl);
     });
@@ -177,25 +184,69 @@ function positionEleve(role, labelSupplementaire) {
     return { couleurs, idxAtteint, labelsValides };
 }
 
+// Niveaux dont la validation a été invalidée par le professeur, pour une
+// couleur et le numéro courant : l'élève doit les refaire. On ne regarde que la
+// DERNIÈRE évaluation réussie de chaque couleur : une nouvelle validation
+// (après une invalidation) remplace donc automatiquement l'avertissement.
+function contratsInvalides(role) {
+    role = role || currentRole;
+    if (!role) return [];
+    const parId = {};
+    (role.contrats || []).forEach(c => { parId[c.id] = c; });
+
+    const derniereParCouleur = {};
+    Object.values(mesEvaluations || {}).forEach(ev => {
+        if (!ev || ev.code !== currentCode) return;
+        if (ev.role !== role.id) return;
+        if (!ev.valide) return;
+        const contrat = parId[ev.contrat];
+        if (!contrat) return;
+        const prev = derniereParCouleur[contrat.label];
+        if (!prev || (ev.timestamp || 0) >= (prev.ev.timestamp || 0)) {
+            derniereParCouleur[contrat.label] = { ev, contrat };
+        }
+    });
+
+    return Object.values(derniereParCouleur)
+        .filter(x => x.ev.valideParProf === false)
+        .map(x => x.contrat);
+}
+
+// Bandeau ambre : « ton prof a invalidé ce niveau, refais-le ».
+function bandeauInvalidationsHTML(role, avecRole) {
+    const contrats = contratsInvalides(role);
+    if (!contrats.length) return '';
+    const noms = contrats.map(c => `« ${nomNiveau(c)} »`).join(', ');
+    const prefixe = avecRole && role?.label ? `${role.label} · ` : '';
+    return `
+        <div class="mb-4 bg-amber-900/40 border-2 border-amber-600 rounded-2xl p-3">
+            <p class="text-xs font-black text-amber-300 uppercase">⚠️ ${prefixe}Niveau à revalider</p>
+            <p class="text-xs text-amber-100 mt-1">
+                Ton professeur a invalidé ${noms}. Choisis ce niveau et refais le contrat pour le valider de nouveau.
+            </p>
+        </div>
+    `;
+}
+
 // ------------------------------------------------------------
 // DÉBLOCAGE SÉQUENTIEL DES NIVEAUX
 // ------------------------------------------------------------
-// L'assureur ne choisit pas librement son niveau : le Vert (le matériel) est le
-// niveau d'entrée, puis Bleu → Rouge → Noir se débloquent **dans l'ordre**.
-// Les autres rôles gardent le choix libre : le grimpeur a plusieurs contrats
-// par couleur (progression non linéaire), le contre-assureur n'a qu'un niveau
+// Grimpeur et assureur ne choisissent pas librement leur niveau : on entre par
+// la première couleur, puis chaque couleur se débloque **dans l'ordre** en
+// validant la précédente.
+// Les autres rôles gardent le choix libre : le contre-assureur n'a qu'un niveau
 // (Orange) et le citoyen reste libre.
-const ROLES_PROGRESSION_SEQUENTIELLE = ['assureur'];
+const ROLES_PROGRESSION_SEQUENTIELLE = ['grimpeur', 'assureur'];
 
 function roleSequentiel(role) {
     role = role || currentRole;
     return !!role && ROLES_PROGRESSION_SEQUENTIELLE.includes(role.id);
 }
 
-// Niveaux encore verrouillés du rôle, sous la forme { labelVerrouille: labelPrecedent }.
-// Un niveau n'est ouvert que si le précédent (dans l'ordre du rôle) est déjà
-// validé ; le premier niveau est toujours ouvert. Renvoie {} pour un rôle qui
-// garde le choix libre.
+// Niveaux encore verrouillés du rôle, sous la forme { labelVerrouille: labelAValider }.
+// Une couleur est ouverte si elle est déjà validée, ou s'il s'agit de la
+// suivante à travailler ; le premier niveau est toujours ouvert. Renvoie {} pour
+// un rôle qui garde le choix libre.
 function niveauxBloques(role) {
     role = role || currentRole;
     if (!roleSequentiel(role)) return {};
@@ -205,13 +256,16 @@ function niveauxBloques(role) {
     const supplement = (validationSession && validationSession.roleId === role.id)
         ? validationSession.label
         : null;
-    const { couleurs, labelsValides } = positionEleve(role, supplement);
+    const { couleurs, idxAtteint } = positionEleve(role, supplement);
 
+    // Tout ce qui est au-delà de « niveau atteint + 1 » reste verrouillé. Un
+    // élève qui a déjà validé Bleu garde donc l'accès à Bleu et à Rouge, même
+    // s'il a sauté une couleur plus tôt dans la séquence.
+    const prochain = idxAtteint + 1;
     const bloques = {};
     couleurs.forEach((col, i) => {
-        if (i === 0) return; // Le niveau d'entrée est toujours ouvert.
-        const precedent = couleurs[i - 1];
-        if (!labelsValides.has(precedent.label)) bloques[col.label] = precedent.label;
+        if (i <= prochain) return;
+        bloques[col.label] = couleurs[prochain]?.label || couleurs[i - 1].label;
     });
     return bloques;
 }
@@ -285,6 +339,8 @@ function derniereEvaluation(role, contrat) {
         if (ev.code !== currentCode) return;
         if (role?.id && ev.role && ev.role !== role.id) return;
         if (ev.contrat !== contrat?.id) return;
+        // Une saisie invalidée par le professeur ne sert plus de repère.
+        if (ev.valideParProf === false) return;
         if (!derniere || (ev.timestamp || 0) > (derniere.timestamp || 0)) derniere = ev;
     });
     return derniere;
@@ -479,11 +535,18 @@ function afficherProgression() {
     const container = viderContainer();
     const roles = rolesActifs();
     const blocs = blocsProgression(roles);
+    // Invalidation(s) du professeur : l'élève doit savoir tout de suite quel
+    // niveau refaire (le niveau concerné est aussi re-verrouillé).
+    const invalidationsHTML = roles
+        .map(r => bandeauInvalidationsHTML(r, roles.length > 1))
+        .filter(Boolean)
+        .join('');
     container.innerHTML = `
         <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
             <div class="text-4xl mb-1 text-center">👋</div>
             <h2 class="text-xl font-black text-white mb-1 text-center">Numéro <span class="text-yellow-400">${currentCode}</span></h2>
             <p class="text-xs text-slate-400 mb-4 text-center">Voici où tu en es dans tes contrats.</p>
+            ${invalidationsHTML}
             ${blocs || '<p class="text-sm text-slate-400 text-center mb-4">Aucun contrat défini pour le moment.</p>'}
             <button onclick="window.contratsKioskContinuer()" class="w-full bg-blue-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">▶️ Choisir mon rôle</button>
             <button onclick="window.contratsKioskEleveSuivant()" class="mt-3 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Changer de numéro</button>
@@ -586,6 +649,7 @@ function afficherContrats() {
         <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
             <h2 class="text-xl font-black text-white mb-1 text-center">Choisis ta couleur de contrat</h2>
             <p class="text-xs text-slate-400 mb-4 text-center">${currentRole.label} · Numéro <span class="text-yellow-400 font-black">${currentCode}</span></p>
+            ${bandeauInvalidationsHTML(currentRole, false)}
             <div class="space-y-3">${boutons}</div>
             <button onclick="window.contratsKioskRetourRoles()" class="mt-4 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Changer de rôle</button>
         </div>
