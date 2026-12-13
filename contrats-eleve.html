@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Escalade – Contrats | Élève</title>
+    <link rel="icon" href="hub-icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="hub-icon.svg">
+    <script>
+        // Lien de session (QR) : contrats-eleve.html?rne=0680013V&prof=XXX&classe=306
+        // Le RNE doit être posé AVANT le chargement des modules Firebase, qui le
+        // lisent à l'évaluation (getRNE) pour construire la racine des chemins.
+        (function () {
+            try {
+                const rne = (new URLSearchParams(location.search).get('rne') || '').trim().toUpperCase();
+                if (rne) localStorage.setItem('eps_arena_etabCode', rne);
+            } catch (e) { /* noop */ }
+        })();
+    </script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="./src/js/config/config.local.js"></script>
+    <!-- Génération du QR de secours : la MÊME librairie que le hub (maitre.html).
+         Elle est mise en cache par le service worker, sinon le QR ne pourrait
+         pas s'afficher la première fois hors ligne. -->
+    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <script>
+        // Service worker : rend le kiosk réellement utilisable sans réseau.
+        // Sans lui, tout rechargement au mur exigeait une connexion.
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(err => {
+                    console.warn('[Contrats] Service worker indisponible', err);
+                });
+            });
+        }
+    </script>
+    <style>
+        body { overflow-x: hidden; }
+        #activity-screen { min-height: auto; }
+
+        /* ==== THÈME CLAIR — lisibilité plein soleil (aligné sur eleve.html) ==== */
+        html { font-size: 17px; }
+        body { background: #f1f5f9 !important; color: #0f172a !important; }
+        [class*="bg-slate-900"] { background-color: #f1f5f9 !important; }
+        [class*="bg-slate-800"] { background-color: #ffffff !important; }
+        [class*="bg-slate-700"] { background-color: #e2e8f0 !important; }
+        [class*="bg-slate-600"] { background-color: #cbd5e1 !important; }
+        .text-white { color: #0f172a !important; }
+        .text-slate-100, .text-slate-200 { color: #0f172a !important; }
+        .text-slate-300 { color: #1e293b !important; }
+        .text-slate-400 { color: #475569 !important; }
+        /* Textes ambre (consigne, bandeaux « à revalider », aides) : leurs fonds
+           translucides deviennent beige clair sur ce thème, l'ambre pâle y
+           serait illisible — on passe sur un ambre foncé. */
+        .text-amber-100, .text-amber-200, .text-amber-300 { color: #92400e !important; }
+        [class*="bg-blue-"].text-white,
+        [class*="bg-emerald-"].text-white,
+        [class*="bg-green-"].text-white,
+        [class*="bg-red-"].text-white,
+        [class*="bg-indigo-"].text-white,
+        [class*="bg-amber-"].text-white,
+        [class*="bg-orange-"].text-white,
+        [class*="bg-rose-"].text-white,
+        [class*="bg-pink-"].text-white,
+        [class*="bg-cyan-"].text-white,
+        [class*="bg-purple-"].text-white,
+        [class*="bg-teal-"].text-white,
+        [class*="bg-lime-"].text-white,
+        [class*="bg-fuchsia-"].text-white,
+        [class*="bg-sky-"].text-white,
+        [class*="bg-violet-"].text-white,
+        [class*="bg-yellow-"].text-white { color: #ffffff !important; }
+        .border-slate-600, .border-slate-700, .border-slate-800, .border-slate-900 { border-color: #e2e8f0 !important; }
+        .border-slate-500 { border-color: #cbd5e1 !important; }
+        .text-\[9px\], .text-\[10px\], .text-\[11px\] { font-size: 12px !important; line-height: 1rem !important; }
+    </style>
+</head>
+<body class="min-h-screen p-4">
+
+    <header class="max-w-xl mx-auto flex justify-between items-center mb-4">
+        <h1 class="text-xl font-black text-blue-600 italic">⛰️ Escalade – Contrats</h1>
+        <a href="contrats.html" class="text-[11px] font-black uppercase text-slate-500 underline">Professeur</a>
+    </header>
+
+    <main class="max-w-xl mx-auto">
+
+        <!-- ÉCRAN D'ACCUEIL : choix de la classe -->
+        <section id="kiosk-setup" class="space-y-4">
+            <div class="bg-slate-800 p-6 rounded-3xl border border-slate-700 text-center">
+                <div class="text-5xl mb-3">🧗</div>
+                <h2 class="text-2xl font-black mb-1">Bienvenue au mur</h2>
+                <p class="text-sm text-slate-400 mb-5">Choisis ta classe, puis entre ton numéro personnel.</p>
+
+                <label class="block text-left text-[11px] font-black uppercase text-slate-500 mb-1">Code prof</label>
+                <input type="text" id="profCodeInput" placeholder="Code prof"
+                       class="w-full bg-slate-900 border border-slate-600 rounded-xl px-3 py-2 text-sm font-black text-center mb-3">
+
+                <label class="block text-left text-[11px] font-black uppercase text-slate-500 mb-1">Classe</label>
+                <select id="class-select" class="w-full bg-slate-900 border border-slate-600 rounded-xl px-3 py-3 text-lg font-black text-blue-600 mb-3">
+                    <option value="">-- Choisir la classe --</option>
+                </select>
+
+                <p id="kioskStatus" class="text-xs text-slate-400 mb-3"></p>
+
+                <button id="btnStart" class="w-full bg-emerald-600 py-4 rounded-2xl text-lg font-black uppercase text-white active:scale-95">
+                    ▶️ Entrer
+                </button>
+                <button id="btnRefreshClasses" class="mt-3 w-full bg-slate-700 py-3 rounded-2xl text-xs font-black uppercase active:scale-95">
+                    🔄 Actualiser les classes
+                </button>
+            </div>
+
+            <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 text-xs text-slate-500 leading-snug">
+                <p class="font-black uppercase text-slate-400 mb-1">Astuce</p>
+                <p>Scanne le QR code affiché par ton professeur : il ouvre directement le bon kiosk
+                (<span class="font-mono">contrats-eleve.html?prof=…&amp;classe=…</span>).</p>
+            </div>
+        </section>
+
+        <!-- ÉCRAN KIOSK -->
+        <section id="activity-screen" class="hidden">
+            <div class="flex justify-between items-center mb-4 bg-white p-3 rounded-2xl border border-slate-300">
+                <div>
+                    <p class="text-[10px] font-black uppercase text-slate-500">Classe</p>
+                    <p id="kiosk-classe-label" class="text-lg font-black text-blue-600">—</p>
+                </div>
+                <button id="btnChangeClass" class="bg-slate-700 px-4 py-2 rounded-xl font-black text-xs uppercase text-white active:scale-95">
+                    ← Changer
+                </button>
+            </div>
+            <!-- État réel du lien Firebase : en ligne = envoi direct,
+                 hors ligne = passage par le QR code scanné par le veilleur. -->
+            <p id="contrats-reseau" class="text-[11px] font-black uppercase text-emerald-600 text-center mb-3">🟢 En ligne</p>
+            <div id="contrats-module" class="space-y-4 hidden"></div>
+        </section>
+    </main>
+
+    <script type="module">
+        import { initContratsElevePage } from './src/js/contrats/eleve.js';
+        initContratsElevePage().catch(err => console.error('[Contrats] Démarrage impossible :', err));
+    </script>
+</body>
+</html>

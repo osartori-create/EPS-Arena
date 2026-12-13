@@ -4,6 +4,8 @@
 // 100 % anonyme côté Firebase (code uniquement). Aucune donnée nominative.
 
 import { listenContratsConfig, listenContratsEvaluations, addContratsEvaluation } from './escalade-contrats-firebase.js';
+import { db, ref, onValue } from '../../core/firebase-service.js';
+import { creerIdEvaluation, encoderEvaluation } from '../../services/qr-evaluation.js';
 import {
     evaluerContrat,
     scoreErreur,
@@ -48,6 +50,50 @@ let reussitesSession = {};
 let dernierEnvoi = null;
 
 // ============================================================
+// TRANSPORT « DEUX VITESSES » — ÉTAT DU RÉSEAU
+// ============================================================
+// Vitesse 1 : Firebase répond -> l'évaluation part directement.
+// Vitesse 2 : Firebase ne répond pas -> QR code scanné par le veilleur.
+//
+// ⚠️ Piège Firebase : hors ligne, `push()`/`set()` ne rejettent PAS. Le SDK
+// met l'écriture dans une file locale et la rejoue à la reconnexion. Un
+// `.catch()` ne détecte donc jamais la panne, et si l'onglet est fermé avant
+// la reconnexion, la donnée est perdue SANS AUCUN SIGNAL. Seul `.info/connected`
+// dit la vérité sur l'état réel du canal.
+let enLigne = (typeof navigator === 'undefined' || navigator.onLine !== false);
+let ecouteConnexionDemarree = false;
+
+function demarrerEcouteConnexion() {
+    if (ecouteConnexionDemarree) return;
+    ecouteConnexionDemarree = true;
+
+    try {
+        onValue(ref(db, '.info/connected'), (snap) => {
+            enLigne = snap.val() === true;
+            majBandeauReseau();
+        });
+    } catch (e) {
+        console.warn('[Contrats] Suivi de connexion indisponible', e);
+    }
+
+    // `online`/`offline` du navigateur : réaction instantanée (le canal
+    // Firebase met quelques secondes à se déclarer déconnecté).
+    window.addEventListener('online', () => { enLigne = true; majBandeauReseau(); });
+    window.addEventListener('offline', () => { enLigne = false; majBandeauReseau(); });
+}
+
+// Bandeau discret dans la coque du kiosk (id="contrats-reseau") : l'élève et
+// le professeur voient tout de suite qu'on est passé en mode « QR ».
+function majBandeauReseau() {
+    const el = document.getElementById('contrats-reseau');
+    if (!el) return;
+    el.textContent = enLigne ? '🟢 En ligne' : '🟠 Hors ligne — les contrats passeront par le QR code';
+    el.className = enLigne
+        ? 'text-[11px] font-black uppercase text-emerald-600 text-center'
+        : 'text-[11px] font-black uppercase text-amber-600 text-center';
+}
+
+// ============================================================
 // INITIALISATION
 // ============================================================
 export function initContratsKiosk(classe) {
@@ -69,6 +115,11 @@ export function initContratsKiosk(classe) {
     // parce que la config n'a pas (encore) été transmise.
     currentConfig = construireConfigContratsDefaut();
     afficherSaisieNumero();
+
+    // Transport « deux vitesses » : on écoute l'état réel du canal Firebase
+    // pour savoir si l'évaluation part directement ou doit passer par un QR.
+    demarrerEcouteConnexion();
+    majBandeauReseau();
 
     if (configListener) configListener();
     configListener = listenContratsConfig(classe, (data) => {
@@ -204,7 +255,7 @@ function compteSession(contratId) {
 }
 
 // Le rôle suit-il une chaîne de SOUS-NIVEAUX (mode grimpeur) ? Le grimpeur
-// progresse de contrat en contrat : Jaune → Vert N°1 → Vert N°2 → Bleu N°1…
+// progresse de contrat en contrat : Jaune → Vert → Bleu N°1…
 function roleSousNiveaux(role) {
     return (role?.contrats || []).some(c => c && c.mode === 'grimpeur');
 }
@@ -237,7 +288,7 @@ function etatContrats(role) {
 
 // Détermine les couleurs validées par l'élève (code courant) — rôles
 // « couleur » (assureur, contre-assureur, citoyen). Le grimpeur, lui, est
-// affiché par sous-niveau (cf. `progressionSousNiveauxHTML`).
+// affiché par sous-niveau (cf. `bandeJalonsHTML`).
 function positionEleve(role) {
     role = role || currentRole;
     const couleurs = couleursProgression(role);
@@ -287,11 +338,11 @@ function bandeauInvalidationsHTML(role, avecRole) {
 // DÉBLOCAGE DES NIVEAUX
 // ------------------------------------------------------------
 // Deux règles cohabitent :
-//  · GRIMPEUR : chaîne linéaire de sous-niveaux (Jaune → Vert N°1 → Vert N°2 →
+//  · GRIMPEUR : chaîne linéaire de sous-niveaux (Jaune → Vert →
 //    Bleu N°1 …). Trois points d'entrée libres — le premier sous-niveau des
-//    trois premières couleurs (Jaune, Vert N°1, Bleu N°1) — et un sous-niveau
+//    trois premières couleurs (Jaune, Vert, Bleu N°1) — et un sous-niveau
 //    s'ouvre dès que le PRÉCÉDENT est validé. Pas de « niveau maximum » : un
-//    élève entré directement en Bleu garde donc Vert N°2 verrouillé.
+//    élève entré directement en Bleu garde donc Bleu N°2 verrouillé.
 //  · ASSUREUR : déblocage par couleur (le Vert est le niveau d'entrée).
 // Les autres rôles gardent le choix libre : le contre-assureur n'a qu'un niveau
 // (Orange) et le citoyen reste libre.
@@ -302,20 +353,20 @@ function roleSequentiel(role) {
     return !!role && ROLES_PROGRESSION_SEQUENTIELLE.includes(role.id);
 }
 
-// Nom court d'un sous-niveau : « Vert N°1 ».
+// Nom court d'un sous-niveau : « Bleu N°1 ».
 function libelleContrat(role, contrat) {
     if (!contrat) return '';
     return `${contrat.label}${suffixeContrat(role, contrat)}`;
 }
 
-// Nom lisible d'un jalon : « Vert N°1 · Gourmand ».
+// Nom lisible d'un jalon : « Bleu N°1 · Énergivore ».
 function nomNiveauContrat(role, contrat) {
     if (!contrat) return '';
     return contrat.titre ? `${libelleContrat(role, contrat)} · ${contrat.titre}` : libelleContrat(role, contrat);
 }
 
 // Points d'entrée libres : le premier sous-niveau des trois premières couleurs
-// (Jaune, Vert N°1, Bleu N°1 par défaut). Un élève déjà grimpeur peut donc
+// (Jaune, Vert, Bleu N°1 par défaut). Un élève déjà grimpeur peut donc
 // entrer directement en Vert ou en Bleu, sans refaire les niveaux d'avant.
 function couleursEntreeLibre(role) {
     const labels = [];
@@ -378,7 +429,7 @@ function niveauxBloques(role) {
 }
 
 // Bouton de niveau verrouillé : grisé, non cliquable, avec le niveau à valider.
-// `libelle` permet d'afficher « Vert N°2 » plutôt que le seul titre de couleur.
+// `libelle` permet d'afficher « Bleu N°2 » plutôt que le seul titre de couleur.
 function boutonNiveauVerrouilleHTML(c, niveauPrecedent, libelle = null) {
     return `
         <button type="button" disabled aria-disabled="true"
@@ -395,9 +446,14 @@ function boutonNiveauVerrouilleHTML(c, niveauPrecedent, libelle = null) {
 }
 
 // Mascotte (sprite) ou pastille de couleur si le rôle n'a pas d'image.
+// Les rôles « échelle » (assureur, contre-assureur) n'ont pas de sprite : leur
+// emoji de niveau (🟢 🔵 🟠 …) sur une pastille claire tient lieu de mascotte.
 function progressionMascotte(col, taille) {
     if (col.image) return mascotteHTML(col, taille);
     const h = Math.round(taille * 1.5);
+    if (col.emoji) {
+        return `<div class="shrink-0 flex items-center justify-center rounded-xl border border-slate-600 bg-white" style="width:${taille}px;height:${h}px;font-size:${Math.round(taille * 0.8)}px;line-height:1;">${col.emoji}</div>`;
+    }
     return `<div class="shrink-0 rounded-xl" style="width:${taille}px;height:${h}px;background:${col.couleur};"></div>`;
 }
 
@@ -473,57 +529,6 @@ function nomNiveau(col) {
     return (col.titre && col.titre !== col.label) ? `${col.label} · ${col.titre}` : col.label;
 }
 
-// Bloc « Je vise … » : le contrat suivant et le travail qu'il reste à réussir.
-// `etatCible` porte le compteur de réussites du sous-niveau visé (x/3).
-function objectifProgressionHTML(role, cible, sommet, etatCible = null) {
-    if (!cible) return '';
-    let resume = '';
-    let liste = [];
-
-    if (cible.mode === 'echelle') {
-        const { maitrisees, restantes, total } = travauxEchelle(role, cible);
-        liste = restantes.map(c => c.label);
-        if (!restantes.length) {
-            resume = `Les ${total} compétences sont déjà maîtrisées : retente ce contrat pour le valider.`;
-        } else if (maitrisees.length) {
-            resume = `${maitrisees.length}/${total} compétence(s) déjà maîtrisée(s) — il en reste ${restantes.length} à réussir.`;
-        } else {
-            resume = `${total} compétence(s) à réussir, toutes notées 3 · Sans hésitation.`;
-        }
-    } else if (cible.modeActivite === true) {
-        // Niveau « découverte » (Jaune) : on n'y valide rien, on y enregistre
-        // des passages. Le seul repère est le record de dégaines.
-        liste = travauxGrimpeur(cible, sommet);
-        resume = `Niveau découverte : chaque passage est enregistré (record ${etatCible?.record || 0} dégaine(s)).`;
-    } else {
-        liste = travauxGrimpeur(cible, sommet);
-        const seuil = etatCible?.seuil || 1;
-        const compte = Math.min(etatCible?.compte || 0, seuil);
-        const travail = liste.length > 1 ? 'Toutes ces épreuves doivent être réussies. ' : '';
-        resume = seuil > 1
-            ? `${travail}${compte}/${seuil} réussite(s) comptée(s) : le niveau se valide ${seuil} fois.`
-            : travail.trim();
-    }
-
-    const max = 12;
-    const visibles = liste.slice(0, max);
-    const reste = liste.length - visibles.length;
-
-    return `
-            <div class="mt-3 pt-3 border-t border-slate-700 text-left">
-                <p class="text-[11px] font-black text-amber-400 uppercase mb-1">
-                    Je vise : ${cible.label}${suffixeContrat(role, cible)}${cible.titre ? ' · ' + cible.titre : ''}
-                </p>
-                ${cible.descriptif ? `<p class="text-[11px] text-slate-400 mb-1">${cible.descriptif}</p>` : ''}
-                ${resume ? `<p class="text-[11px] text-slate-300 mb-1">${resume}</p>` : ''}
-                <ul class="space-y-1">
-                    ${visibles.map(t => `<li class="text-xs text-slate-200 flex gap-1.5"><span class="text-amber-400">•</span><span class="flex-1">${t}</span></li>`).join('')}
-                    ${reste > 0 ? `<li class="text-[11px] text-slate-500">+ ${reste} autre(s)</li>` : ''}
-                </ul>
-            </div>
-    `;
-}
-
 // Prochain sous-niveau à réussir : le premier ouvert, non validé et hors
 // contrat « activité » (le Jaune s'enregistre mais ne se valide pas).
 function prochainContratObjectif(role, etat) {
@@ -541,146 +546,182 @@ function suffixeContrat(role, contrat) {
     return ` N°${memeCouleur.findIndex(c => c.id === contrat.id) + 1}`;
 }
 
-// Bloc visuel de progression : mascottes alignées + niveau actuel + objectif
-// détaillé (le travail à réaliser pour le prochain niveau).
-// Le grimpeur est affiché par SOUS-NIVEAU (avec son compteur de réussites) ;
-// les autres rôles gardent l'affichage par COULEUR.
-function progressionHTML(role) {
-    role = role || currentRole;
-    if (!role) return '';
-    const etat = etatContrats(role);
-    return roleSousNiveaux(role)
-        ? progressionSousNiveauxHTML(role, etat)
-        : progressionCouleursHTML(role, etat);
+// ============================================================
+// CARTES DE RÔLE — écran « Tes rôles »
+// ============================================================
+// Après son numéro, l'élève voit une carte cliquable par rôle actif, chacune
+// portant sa chaîne de jalons (mascottes). Un jalon se clique :
+//   · grimpeur → entre directement dans le sous-niveau (Jaune, Vert, Bleu N°1…)
+//     sans repasser par le choix de la couleur ;
+//   · rôle « échelle » → ouvre la couleur du contrat (une échelle par couleur).
+// Un jalon verrouillé est grisé et inerte ; l'en-tête de la carte ouvre la
+// liste complète des contrats du rôle.
+//
+// Code couleur : ✓ anneau doré = validé · 🎯 anneau bleu pulsé = prochain
+// objectif (en cours) · 🔒 grisé = à débloquer · « 2/3 » = réussites comptées
+// · « N pass. » = niveau découverte (Jaune).
+function jalonEtat(role, contrat, ctx) {
+    const e = ctx.etat[contrat.id] || {};
+    const niveauPrecedent = ctx.bloques[contrat.id];
+    if (niveauPrecedent) {
+        return {
+            verrouille: true,
+            ring: 'ring-2 ring-slate-700',
+            badge: '<span class="text-[11px] leading-none">🔒</span>',
+            classe: 'opacity-40 grayscale',
+            titre: `${nomNiveauContrat(role, contrat)} — valide d'abord ${niveauPrecedent}`
+        };
+    }
+    if (e.valide) {
+        return {
+            verrouille: false,
+            ring: 'ring-4 ring-yellow-400',
+            badge: '<span class="text-[11px] font-black text-yellow-300 leading-none">✓</span>',
+            classe: '',
+            titre: `${nomNiveauContrat(role, contrat)} — validé`
+        };
+    }
+    if (ctx.objectif && ctx.objectif.id === contrat.id) {
+        const compteur = e.seuil > 1 ? ` · ${Math.min(e.compte || 0, e.seuil)}/${e.seuil}` : '';
+        return {
+            verrouille: false,
+            ring: 'ring-4 ring-sky-400 animate-pulse',
+            badge: '<span class="text-[11px] leading-none">🎯</span>',
+            classe: '',
+            titre: `${nomNiveauContrat(role, contrat)} — prochain objectif${compteur}`
+        };
+    }
+    if (e.activite) {
+        return {
+            verrouille: false,
+            ring: 'ring-2 ring-slate-600',
+            badge: `<span class="text-[9px] font-black text-amber-300 leading-none">${e.passages || 0} pass.</span>`,
+            classe: '',
+            titre: `${nomNiveauContrat(role, contrat)} — niveau découverte : ${e.passages || 0} passage(s), record ${e.record || 0} dégaine(s)`
+        };
+    }
+    return {
+        verrouille: false,
+        ring: 'ring-2 ring-slate-600',
+        badge: e.seuil > 1
+            ? `<span class="text-[10px] font-black text-slate-300 leading-none">${Math.min(e.compte || 0, e.seuil)}/${e.seuil}</span>`
+            : '<span class="text-[11px] leading-none opacity-0">·</span>',
+        classe: '',
+        titre: `${nomNiveauContrat(role, contrat)}${e.seuil > 1 ? ` · ${Math.min(e.compte || 0, e.seuil)}/${e.seuil} réussite(s)` : ''}`
+    };
 }
 
-function progressionCouleursHTML(role, etat) {
-    const { couleurs, idxAtteint, labelsValides } = positionEleve(role);
-    if (couleurs.length === 0) return '';
-
-    const cellules = couleurs.map((col, i) => {
-        const atteint = labelsValides.has(col.label);
-        const actuel = i === idxAtteint;
-        const objectif = !atteint && i === idxAtteint + 1;
-        const dim = (atteint || objectif) ? '' : 'opacity-25 grayscale';
-        let ring = '';
-        if (actuel) ring = 'ring-4 ring-emerald-400';
-        else if (objectif) ring = 'ring-4 ring-amber-400 animate-pulse';
-        let badge = '<span class="text-sm leading-none opacity-0">·</span>';
-        if (actuel) badge = '<span class="text-emerald-400 text-sm leading-none">✓</span>';
-        else if (objectif) badge = '<span class="text-amber-400 text-sm leading-none">🎯</span>';
-        else if (atteint) badge = '<span class="text-emerald-400/60 text-sm leading-none">✓</span>';
+// Un jalon : mascotte + nom court + pastille d'état (grande zone de touche).
+// `libelleContrat` donne « Bleu N°2 » au grimpeur ; pour un rôle « échelle »
+// (un contrat par couleur), le libellé court est la couleur.
+function jalonHTML(role, contrat, ctx) {
+    const j = jalonEtat(role, contrat, ctx);
+    const libelle = roleSousNiveaux(role) ? libelleContrat(role, contrat) : contrat.label;
+    const contenu = `
+        <div class="rounded-xl ${j.ring}">${progressionMascotte(contrat, 40)}</div>
+        <div class="text-[10px] font-bold text-slate-300 text-center leading-tight w-16">${echapper(libelle)}</div>
+        <div class="h-4">${j.badge}</div>
+    `;
+    if (j.verrouille) {
         return `
-            <div class="flex flex-col items-center gap-1 ${dim}" title="${nomNiveau(col)}">
-                <div class="rounded-xl ${ring}">${progressionMascotte(col, 40)}</div>
-                <div class="text-[10px] font-bold text-slate-300 text-center leading-tight w-16">${col.label}</div>
-                <div class="h-4">${badge}</div>
-            </div>
+            <button type="button" disabled aria-disabled="true" title="${echapper(j.titre)}"
+                    class="flex flex-col items-center gap-1 px-1.5 py-1 rounded-xl cursor-not-allowed ${j.classe}">
+                ${contenu}
+            </button>
         `;
-    });
-
-    const items = cellules.join('<div class="text-slate-600 text-lg px-0.5">›</div>');
-    const actuelle = idxAtteint >= 0 ? couleurs[idxAtteint] : null;
-    const suivante = couleurs[idxAtteint + 1] || null;
-    const toutValide = couleurs.every(col => labelsValides.has(col.label));
-
-    // Le titre du niveau est affiché ici (et non sous la mascotte) : les titres
-    // assureur sont longs et casseraient l'alignement du mur de progression.
-    const ligneActuelle = actuelle
-        ? `Tu es au niveau <b class="text-emerald-400">${nomNiveau(actuelle)}</b>.`
-        : 'Aucun niveau validé pour le moment.';
-    const ligneObjectif = suivante
-        ? `Prochain objectif : <b class="text-amber-400">${nomNiveau(suivante)}</b>.`
-        : (toutValide ? '🏆 Tu as tout validé, bravo !' : 'Continue, tu progresses !');
-
-    // Détail du travail visé : ce que l'élève doit concrètement réussir.
-    const sommet = currentConfig?.nbDegainesMax || 7;
-    const cible = prochainContratObjectif(role, etat);
-    const objectifHTML = objectifProgressionHTML(role, cible, sommet, cible ? etat[cible.id] : null);
-
+    }
     return `
-        <div class="bg-slate-900 p-4 rounded-2xl border border-slate-700 mb-4 max-w-2xl mx-auto">
-            <p class="text-xs font-black text-slate-400 uppercase mb-3 text-center">Ma progression${role?.label ? ' · ' + role.label : ''}</p>
-            <div class="flex items-center justify-center flex-wrap gap-y-2">${items}</div>
-            <p class="text-xs text-slate-300 mt-3 text-center">${ligneActuelle}</p>
-            <p class="text-xs text-slate-300 text-center mt-0.5">${ligneObjectif}</p>
-            ${objectifHTML}
-        </div>
+        <button type="button" onclick="window.contratsKioskOuvrirJalon('${role.id}', '${contrat.id}')"
+                title="${echapper(j.titre)}"
+                class="flex flex-col items-center gap-1 px-1.5 py-1 rounded-xl active:scale-95 ${j.classe}">
+            ${contenu}
+        </button>
     `;
 }
 
-// Mur de progression du grimpeur : un jalon par SOUS-NIVEAU, avec sous chaque
-// jalon le compteur de réussites (x/3), le nombre de passages + le record de
-// dégaines pour le niveau « découverte », et un cadenas 🔒 pour les niveaux
-// pas encore ouverts.
-function progressionSousNiveauxHTML(role, etat) {
+// Contexte d'affichage d'un rôle : états des contrats, verrouillages et
+// prochain objectif (le premier niveau ouvert, non validé, hors découverte).
+function contexteRole(role) {
+    const etat = etatContrats(role);
+    return {
+        etat,
+        bloques: niveauxBloques(role),
+        objectif: prochainContratObjectif(role, etat)
+    };
+}
+
+// Chaîne de jalons d'un rôle, séparés par « › ».
+function bandeJalonsHTML(role, ctx) {
     const contrats = role?.contrats || [];
     if (!contrats.length) return '';
+    ctx = ctx || contexteRole(role);
+    // Le séparateur reste attaché au jalon qui le précède : quand la chaîne
+    // passe à la ligne, aucun « › » orphelin n'ouvre la ligne suivante.
+    return contrats.map((c, i) => `
+        <div class="flex items-center">
+            ${jalonHTML(role, c, ctx)}
+            ${i < contrats.length - 1 ? '<span class="text-slate-600 text-lg px-0.5">›</span>' : ''}
+        </div>
+    `).join('');
+}
 
-    const bloques = niveauxBloques(role);
-    const objectif = prochainContratObjectif(role, etat);
-    const valides = contrats.filter(c => etat[c.id]?.valide);
-    const evaluables = contrats.filter(c => !etat[c.id]?.activite);
+// Prochain objectif, en clair : « Vert · Gourmand · 0/3 ».
+function prochainObjectifTexte(role, ctx) {
+    if (!role?.contrats?.length) return 'Aucun contrat défini';
+    const cible = ctx.objectif;
+    if (!cible) return '🏆 Tout validé, bravo !';
+    const e = ctx.etat[cible.id] || {};
+    const etapes = [libelleContrat(role, cible), cible.titre].filter(Boolean).join(' · ');
+    return e.seuil > 1 ? `${etapes} · ${Math.min(e.compte || 0, e.seuil)}/${e.seuil}` : etapes;
+}
 
-    const cellules = contrats.map(c => {
-        const e = etat[c.id] || {};
-        const verrouille = !!bloques[c.id];
-        const dim = verrouille ? 'opacity-25 grayscale' : '';
-        let ring = '';
-        if (e.valide) ring = 'ring-4 ring-emerald-400';
-        else if (objectif && objectif.id === c.id) ring = 'ring-4 ring-amber-400 animate-pulse';
+// Carte d'un rôle : en-tête cliquable (liste des contrats du rôle) + chaîne de
+// jalons cliquables (entrée directe dans un niveau ouvert).
+// `compact` : carte d'une rangée à deux colonnes (contre-assureur / assureur) —
+// la mention « Choisir › » disparaît (l'en-tête reste cliquable) et les textes
+// passent d'un cran plus petit pour tenir dans une demi-largeur.
+const ICONES_ROLES = { grimpeur: '🧗', 'contre-assureur': '🛡️', assureur: '🪢', citoyen: '🤝' };
+function iconeRole(id) {
+    return ICONES_ROLES[id] || '🎯';
+}
 
-        let badge = '<span class="text-sm leading-none opacity-0">·</span>';
-        if (e.valide) {
-            badge = '<span class="text-emerald-400 text-sm leading-none">✓</span>';
-        } else if (e.activite) {
-            badge = `<span class="text-[10px] font-black text-amber-300 leading-none">${e.passages || 0} pass.</span>`;
-        } else if (verrouille) {
-            badge = '<span class="text-slate-400 text-xs leading-none">🔒</span>';
-        } else {
-            badge = `<span class="text-[10px] font-black text-amber-300 leading-none">${Math.min(e.compte || 0, e.seuil || 1)}/${e.seuil || 1}</span>`;
-        }
-
-        const titre = e.activite
-            ? `${nomNiveauContrat(role, c)} — niveau découverte : ${e.passages || 0} passage(s), record ${e.record || 0} dégaine(s)`
-            : `${nomNiveauContrat(role, c)}${verrouille ? ` — valide d'abord ${bloques[c.id]}` : ` · ${Math.min(e.compte || 0, e.seuil || 1)}/${e.seuil || 1} réussite(s)`}`;
-
-        return `
-            <div class="flex flex-col items-center gap-1 ${dim}" title="${titre}">
-                <div class="rounded-xl ${ring}">${progressionMascotte(c, 40)}</div>
-                <div class="text-[10px] font-bold text-slate-300 text-center leading-tight w-16">${libelleContrat(role, c)}</div>
-                <div class="h-4">${badge}</div>
-            </div>
-        `;
-    });
-
-    const items = cellules.join('<div class="text-slate-600 text-lg px-0.5">›</div>');
-    const dernierValide = valides.length ? valides[valides.length - 1] : null;
-    const ligneActuelle = dernierValide
-        ? `Tu es au niveau <b class="text-emerald-400">${nomNiveauContrat(role, dernierValide)}</b>.`
-        : 'Aucun niveau validé pour le moment.';
-    const ligneObjectif = objectif
-        ? `Prochain objectif : <b class="text-amber-400">${nomNiveauContrat(role, objectif)}</b> · ${Math.min(etat[objectif.id].compte, etat[objectif.id].seuil)}/${etat[objectif.id].seuil} réussite(s).`
-        : (valides.length === evaluables.length ? '🏆 Tu as tout validé, bravo !' : 'Continue, tu progresses !');
-
-    // Détail du travail visé + rappel de la règle de validation (x/3).
-    const sommet = currentConfig?.nbDegainesMax || 7;
-    const objectifHTML = objectifProgressionHTML(role, objectif, sommet, objectif ? etat[objectif.id] : null);
-    const contratGrimpeur = contrats.find(c => !etat[c.id]?.activite);
-    const seuil = contratGrimpeur ? seuilContrat(contratGrimpeur, currentConfig) : 1;
-    const regle = (seuil > 1 && seuil !== Infinity) ? `Chaque niveau se valide ${seuil} fois.` : '';
-
+function carteRoleHTML(role, options = {}) {
+    const compact = options.compact === true;
+    const ctx = contexteRole(role);
+    const bande = bandeJalonsHTML(role, ctx)
+        || '<p class="text-xs text-slate-500 py-2">Aucun contrat défini.</p>';
     return `
-        <div class="bg-slate-900 p-4 rounded-2xl border border-slate-700 mb-4 max-w-2xl mx-auto">
-            <p class="text-xs font-black text-slate-400 uppercase mb-3 text-center">Ma progression${role?.label ? ' · ' + role.label : ''}</p>
-            <div class="flex items-center justify-center flex-wrap gap-y-2">${items}</div>
-            <p class="text-xs text-slate-300 mt-3 text-center">${ligneActuelle}</p>
-            <p class="text-xs text-slate-300 text-center mt-0.5">${ligneObjectif}</p>
-            ${regle ? `<p class="text-[10px] text-slate-500 text-center mt-1">${regle}</p>` : ''}
-            ${objectifHTML}
+        <div class="bg-slate-900 rounded-2xl border border-slate-700 p-3">
+            <button type="button" onclick="window.contratsKioskOuvrirRole('${role.id}')"
+                    class="w-full flex items-center ${compact ? 'gap-2' : 'gap-3'} text-left active:scale-[0.99]">
+                <span class="${compact ? 'text-xl' : 'text-2xl'} leading-none">${iconeRole(role.id)}</span>
+                <span class="flex-1 min-w-0">
+                    <span class="block ${compact ? 'text-[13px]' : 'text-sm'} font-black text-white uppercase tracking-wide">${echapper(role.label)}</span>
+                    <span class="block text-[11px] font-bold text-slate-300 leading-tight">
+                        <span class="text-slate-500 uppercase">Prochain objectif :</span> ${echapper(prochainObjectifTexte(role, ctx))}
+                    </span>
+                </span>
+                ${compact ? '' : '<span class="shrink-0 text-[10px] font-black text-slate-500 uppercase">Choisir ›</span>'}
+            </button>
+            <div class="mt-1.5 flex items-start justify-center flex-wrap gap-y-1">${bande}</div>
         </div>
     `;
 }
+
+// Rappel compact de la progression d'un rôle, affiché après l'envoi d'un
+// contrat : le mur de mascottes, sans le détail « Je vise » (il vit désormais
+// sur l'écran de saisie, sous forme d'une ligne « 🎯 Objectif »).
+function bandeProgressionRoleHTML(role) {
+    if (!role?.contrats?.length) return '';
+    return `
+        <div class="bg-slate-900 p-3 rounded-2xl border border-slate-700 mb-4">
+            <p class="text-xs font-black text-slate-400 uppercase mb-2 text-center">Ma progression · ${echapper(role.label)}</p>
+            <div class="flex items-start justify-center flex-wrap gap-y-1">${bandeJalonsHTML(role)}</div>
+        </div>
+    `;
+}
+
+
 
 // ============================================================
 // ÉCRAN 1 — SAISIE DU NUMÉRO PERSONNEL
@@ -722,93 +763,104 @@ function afficherSaisieNumero() {
 }
 
 // ============================================================
-// ÉCRAN 1bis — MA PROGRESSION (feedback « où j'en suis / où je vais »)
+// ÉCRAN 2 — « TES RÔLES » (cartes cliquables)
 // ============================================================
-// Tous les rôles actifs sont affichés (avant : le grimpeur seul, ce qui
-// masquait la progression d'assureur / citoyen).
-// Contre-assureur et assureur progressent EN PARALLÈLE : ils sont donc côte à
-// côte (deux colonnes), sous le bloc grimpeur qui garde toute la largeur.
-function blocsProgression(roles) {
-    const grimpeur = roles.find(r => r.id === 'grimpeur');
-    const autres = roles.filter(r => r.id !== 'grimpeur');
-    const blocGrimpeur = grimpeur ? progressionHTML(grimpeur) : '';
-    const blocAutres = autres.length
-        ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-6 items-start">${
-            autres.map(r => progressionHTML(r)).join('')
-        }</div>`
-        : '';
-    return blocGrimpeur + blocAutres;
-}
-
+// Une carte par rôle actif. L'élève n'a plus de bouton « Choisir mon rôle »
+// puis un second écran de rôles : il touche directement le rôle ou le jalon
+// qu'il veut travailler. Le grimpeur entre dans le sous-niveau choisi, les
+// rôles « échelle » ouvrent leur couleur.
+//
+// Mise en page : le grimpeur (et tout autre rôle) occupe toute la largeur ;
+// le contre-assureur et l'assureur — les deux rôles travaillés EN PARALLÈLE —
+// partagent une seule rangée, en deux colonnes (contre-assureur à gauche).
 function afficherProgression() {
     ecranCourant = 'progression';
+    // L'écran ne dépend d'aucun rôle déjà choisi : c'est le clic sur une carte
+    // (ou un jalon) qui fixe le rôle.
+    currentRole = null;
+    currentContrat = null;
     const container = viderContainer();
     const roles = rolesActifs();
-    const blocs = blocsProgression(roles);
+
     // Invalidation(s) du professeur : l'élève doit savoir tout de suite quel
     // niveau refaire (le niveau concerné est aussi re-verrouillé).
     const invalidationsHTML = roles
         .map(r => bandeauInvalidationsHTML(r, roles.length > 1))
         .filter(Boolean)
         .join('');
+
+    const PAIRE = ['contre-assureur', 'assureur'];
+    const paire = PAIRE.map(id => roles.find(r => r.id === id)).filter(Boolean);
+    let cartes = '';
+    let paireRendue = false;
+    roles.forEach(r => {
+        if (!PAIRE.includes(r.id)) {
+            cartes += carteRoleHTML(r);
+            return;
+        }
+        // La rangée est posée à la place du PREMIER des deux rôles : l'ordre du
+        // professeur est conservé pour les autres cartes.
+        if (paireRendue) return;
+        paireRendue = true;
+        cartes += paire.length > 1
+            ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                ${paire.map(x => carteRoleHTML(x, { compact: true })).join('')}
+            </div>`
+            : carteRoleHTML(paire[0]);
+    });
+
+    // Ressourcethèque : accès direct depuis « Tes rôles » (l'écran d'accueil
+    // après le numéro). Elle est proposée dès qu'UN rôle porte une aide, et
+    // s'ouvre alors sur TOUS les rôles : l'élève révise sans avoir à choisir
+    // une couleur. Le grimpeur seul n'a pas de compétences, donc pas de bouton.
+    const aDesRessources = roles.some(r => competencesAvecRessources(r).length > 0);
+    const bandeauRessources = aDesRessources
+        ? `<button onclick="window.contratsKioskRessourcetheque()"
+                   class="mb-3 w-full bg-amber-500 border-2 border-amber-600 py-4 px-4 rounded-2xl font-black text-lg text-white shadow-md active:scale-95">
+            💡 Ressourcethèque
+            <span class="block text-[11px] font-bold uppercase mt-0.5">Toutes les aides et vidéos, rangées par contrat</span>
+        </button>`
+        : '';
+
     container.innerHTML = `
-        <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
-            <div class="text-4xl mb-1 text-center">👋</div>
-            <h2 class="text-xl font-black text-white mb-1 text-center">Numéro <span class="text-yellow-400">${currentCode}</span></h2>
-            <p class="text-xs text-slate-400 mb-4 text-center">Voici où tu en es dans tes contrats.</p>
-            ${invalidationsHTML}
-            ${blocs || '<p class="text-sm text-slate-400 text-center mb-4">Aucun contrat défini pour le moment.</p>'}
-            <button onclick="window.contratsKioskContinuer()" class="w-full bg-blue-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">▶️ Choisir mon rôle</button>
-            <button onclick="window.contratsKioskEleveSuivant()" class="mt-3 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Changer de numéro</button>
-        </div>
-    `;
-}
-
-window.contratsKioskContinuer = function() {
-    afficherRoles();
-};
-
-// ============================================================
-// ÉCRAN 2 — CHOIX DU RÔLE
-// ============================================================
-function afficherRoles() {
-    ecranCourant = 'roles';
-    const container = viderContainer();
-    const roles = rolesActifs();
-
-    if (roles.length === 0) {
-        container.innerHTML = `
-            <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 text-center">
-                <p class="text-slate-400">⏳ Aucun rôle activé par le professeur.</p>
-                <button onclick="window.contratsKioskQuitter()" class="mt-4 bg-slate-700 px-6 py-3 rounded-xl font-black text-sm text-white active:scale-95">← Quitter</button>
+        <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 max-w-3xl mx-auto">
+            <div class="flex items-center justify-between gap-2 mb-2">
+                <div class="min-w-0">
+                    <h2 class="text-lg font-black text-white leading-tight">Tes rôles</h2>
+                    <p class="text-[11px] text-slate-400">Numéro <span class="text-yellow-400 font-black">${currentCode}</span></p>
+                </div>
+                <button onclick="window.contratsKioskEleveSuivant()" class="shrink-0 bg-slate-700 px-3 py-2 rounded-xl font-black text-xs text-white active:scale-95">← Changer de numéro</button>
             </div>
-        `;
-        return;
-    }
-
-    const icones = { grimpeur: '🧗', 'contre-assureur': '🛡️', assureur: '🪢', citoyen: '🤝' };
-    const boutons = roles.map(r => `
-        <button onclick="window.contratsKioskChoisirRole('${r.id}')"
-                class="w-full bg-slate-700 hover:bg-slate-600 py-8 px-4 rounded-2xl font-black text-xl text-white active:scale-95 transition-transform">
-            <span class="block text-4xl mb-2">${icones[r.id] || '🎯'}</span>
-            <span class="block whitespace-normal break-words">${r.label}</span>
-        </button>
-    `).join('');
-
-    container.innerHTML = `
-        <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
-            <h2 class="text-xl font-black text-white mb-1 text-center">Quel est ton rôle ?</h2>
-            <p class="text-xs text-slate-400 mb-4 text-center">Numéro : <span class="text-yellow-400 font-black">${currentCode}</span></p>
-            <div class="space-y-3">${boutons}</div>
-            <button onclick="window.contratsKioskEleveSuivant()" class="mt-4 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Changer de numéro</button>
+            <p class="text-[10px] font-bold text-slate-400 text-center mb-1">✓ validé · 🎯 en cours · 🔒 à débloquer</p>
+            <p class="text-[10px] text-slate-500 text-center mb-3">Touche un jalon pour entrer dans un niveau, ou un rôle pour voir tous ses contrats.</p>
+            ${invalidationsHTML}
+            ${bandeauRessources}
+            <div class="space-y-3">
+                ${cartes || '<p class="text-sm text-slate-400 text-center">Aucun rôle activé par le professeur.</p>'}
+            </div>
         </div>
     `;
 }
 
-window.contratsKioskChoisirRole = function(roleId) {
+// En-tête de carte : ouvre la liste des contrats du rôle choisi.
+window.contratsKioskOuvrirRole = function(roleId) {
     currentRole = rolesActifs().find(r => r.id === roleId) || null;
     if (!currentRole) return;
     afficherContrats();
+};
+
+// Jalon cliqué : le grimpeur entre directement dans le sous-niveau ; un rôle
+// « échelle » ouvre sa couleur (une seule échelle par couleur).
+window.contratsKioskOuvrirJalon = function(roleId, contratId) {
+    const role = rolesActifs().find(r => r.id === roleId) || null;
+    if (!role) return;
+    const contrat = (role.contrats || []).find(c => c.id === contratId);
+    if (!contrat) return;
+    // Garde-fou : un jalon verrouillé reste inerte, même depuis un écran périmé.
+    if (niveauxBloques(role)[contrat.id]) return;
+    currentRole = role;
+    if (roleSousNiveaux(role)) choisirContrat(contrat.id);
+    else window.contratsKioskChoisirCouleur(contrat.label);
 };
 
 // ============================================================
@@ -859,7 +911,7 @@ function afficherContrats() {
     const etat = etatContrats(currentRole);
     const boutons = couleursDistinctes().map(c => {
         // Grimpeur : la couleur reste cliquable tant qu'UN de ses sous-niveaux
-        // est ouvert (Vert N°1 est un point d'entrée libre, Vert N°2 non).
+        // est ouvert (Bleu N°1 est un point d'entrée libre, Bleu N°2 non).
         // Assureur : la couleur entière se déverrouille avec la précédente.
         const deLaCouleur = contratsDeCouleur(c.label);
         const verrouilles = deLaCouleur.filter(x => bloques[x.id]);
@@ -880,9 +932,10 @@ function afficherContrats() {
     }).join('');
 
     // Ressourcethèque : proposée seulement si le rôle porte au moins une aide
-    // (le grimpeur n'en a pas, ses contrats n'ont pas de compétences).
+    // (le grimpeur n'en a pas, ses contrats n'ont pas de compétences). Même
+    // repère visuel (ambre) que le bouton de l'écran « Tes rôles ».
     const boutonRessources = competencesAvecRessources(currentRole).length
-        ? `<button onclick="window.contratsKioskRessourcetheque()" class="mt-3 w-full bg-slate-900 border border-amber-700 py-3 rounded-2xl font-black text-sm text-amber-200 active:scale-95">💡 Ressourcethèque — aides et vidéos</button>`
+        ? `<button onclick="window.contratsKioskRessourcetheque()" class="mt-3 w-full bg-amber-500 border-2 border-amber-600 py-3 rounded-2xl font-black text-base text-white shadow active:scale-95">💡 Ressourcethèque — aides et vidéos</button>`
         : '';
 
     container.innerHTML = `
@@ -914,8 +967,8 @@ function afficherNumeros(label) {
     const etat = etatContrats(currentRole);
 
     const boutons = contrats.map(c => {
-        // Verrouillage PAR SOUS-NIVEAU : pour le grimpeur, Vert N°1 (entrée
-        // libre) et Vert N°2 n'ont pas le même état.
+        // Verrouillage PAR SOUS-NIVEAU : pour le grimpeur, Bleu N°1 (entrée
+        // libre) et Bleu N°2 n'ont pas le même état.
         if (bloques[c.id]) return boutonNiveauVerrouilleHTML(c, bloques[c.id], libelleContrat(currentRole, c));
         const e = etat[c.id] || {};
         const compteur = e.valide
@@ -952,7 +1005,7 @@ function afficherNumeros(label) {
 }
 
 window.contratsKioskRetourRoles = function() {
-    afficherRoles();
+    afficherProgression();
 };
 
 window.contratsKioskRetourCouleurs = function() {
@@ -1026,11 +1079,20 @@ function afficherSaisie() {
     // Consigne de travail du niveau (éditée par le professeur) : c'est ce que
     // l'élève doit faire pour réussir CE niveau précis.
     const consigne = typeof c.consigne === 'string' ? c.consigne.trim() : '';
+    // État du contrat (réussites comptées / découverte) : calculé une fois, il
+    // sert aussi à la ligne « 🎯 Objectif » de l'en-tête.
+    const etatContrat = etatContrats(currentRole)[c.id] || null;
+    const objectif = objectifSaisieTexte(c, etatContrat);
     const entete = `
         <div class="bg-slate-800 p-5 rounded-2xl border-2" style="border-color:${c.couleur};">
             <h2 class="text-xl font-black text-white mb-1 text-center">${currentRole.label} — ${c.emoji ? c.emoji + ' ' : ''}${titreNiveau}${suffixeContrat(currentRole, c)}</h2>
             <p class="text-xs text-slate-300 mb-1 text-center">${reperes}</p>
             <p class="text-xs text-slate-400 mb-4 text-center">Numéro <span class="text-yellow-400 font-black">${currentCode}</span></p>
+            ${objectif ? `
+                <div class="mb-4 bg-slate-900 border border-sky-800 rounded-xl p-3 text-left">
+                    <p class="text-[11px] font-black text-sky-300 uppercase mb-1">🎯 Objectif</p>
+                    <p class="text-sm font-bold text-slate-100">${echapper(objectif)}</p>
+                </div>` : ''}
             ${consigne ? `
                 <div class="mb-4 bg-amber-900/30 border border-amber-700 rounded-xl p-3 text-left">
                     <p class="text-[11px] font-black text-amber-300 uppercase mb-1">📋 Ta consigne</p>
@@ -1041,7 +1103,7 @@ function afficherSaisie() {
     const corps = (c.mode === 'grimpeur') ? saisieGrimpeurHTML(c, sommet) : saisieEchelleHTML(c);
 
     // Compteur de réussites (x/3) ou rappel du mode « découverte » (Jaune).
-    const compteurHTML = blocCompteurSaisieHTML(c, etatContrats(currentRole)[c.id] || null);
+    const compteurHTML = blocCompteurSaisieHTML(c, etatContrat);
 
     // Note de transparence quand des notes du contrat précédent sont reprises.
     const repriseHTML = (notesReprises > 0)
@@ -1085,6 +1147,32 @@ function blocCompteurSaisieHTML(contrat, etat) {
                 : `réussite(s) comptée(s) — encore ${reste} pour valider`}</p>
         </div>
     `;
+}
+
+// Objectif du contrat, en une ligne : c'est le « Je vise » qui vivait avant
+// sur l'écran de progression, ramené au moment où l'élève fait son contrat.
+//  · grimpeur : les épreuves à réussir (dégaines, cotation, erreurs max) ;
+//  · découverte (Jaune) : le repère du record de dégaines ;
+//  · échelle : le nombre de compétences encore à noter 3.
+function objectifSaisieTexte(contrat, etat) {
+    if (!contrat) return '';
+    if (contrat.mode === 'grimpeur') {
+        const sommet = currentConfig?.nbDegainesMax || 7;
+        const travaux = travauxGrimpeur(contrat, sommet).join(' · ');
+        if (!travaux) return '';
+        if (etat?.activite) {
+            return `${travaux} — chaque passage est enregistré (record ${etat.record || 0}).`;
+        }
+        const seuil = etat?.seuil || 1;
+        return seuil > 1
+            ? `${travaux} — ${Math.min(etat?.compte || 0, seuil)}/${seuil} réussite(s) déjà comptée(s).`
+            : travaux;
+    }
+    const { restantes, total } = travauxEchelle(currentRole, contrat);
+    if (!total) return '';
+    return restantes.length
+        ? `${restantes.length}/${total} compétence(s) encore à réussir (note 3).`
+        : `Les ${total} compétences sont déjà maîtrisées : retente ce contrat pour le valider.`;
 }
 
 function contratUtiliseErreurs(c) {
@@ -1265,12 +1353,14 @@ function texteMultiligne(txt) {
     return echapper(txt).replace(/\r?\n/g, '<br>');
 }
 
-// Compétence du contrat courant (ou d'un autre contrat du même rôle) par id :
-// la ressourcethèque peut ouvrir l'aide d'une compétence d'un autre niveau.
+// Compétence par id : la ressourcethèque peut ouvrir l'aide d'une compétence
+// d'un autre contrat du rôle… ou d'un autre rôle quand elle est ouverte depuis
+// « Tes rôles » (aucun rôle choisi).
 function competenceParId(compId) {
+    const roles = currentRole ? [currentRole] : rolesActifs();
     const listes = [
         currentContrat?.competences || [],
-        ...(currentRole?.contrats || []).map(c => c.competences || [])
+        ...roles.flatMap(role => (role.contrats || []).map(c => c.competences || []))
     ];
     for (const liste of listes) {
         const trouvee = liste.find(c => c && c.id === compId);
@@ -1382,14 +1472,25 @@ function competencesAvecRessources(role) {
     return entrees;
 }
 
-// « Ressourcethèque » : toutes les aides et vidéos du rôle, rangées par contrat
-// (couleur + titre), pour réviser avant de saisir.
+// « Ressourcethèque » : toutes les aides, vidéos et documents, rangés par
+// contrat (couleur + titre). Deux entrées :
+//  · depuis « Tes rôles » (aucun rôle choisi) : tous les rôles actifs, groupés
+//    par rôle — c'est le bouton bien visible de l'écran d'accueil ;
+//  · depuis « Choisis ta couleur » : le rôle ouvert seulement.
+// Le bouton « Retour » ramène toujours à l'écran d'où l'on vient.
+let origineRessources = 'progression';
+
 function afficherRessourcetheque() {
+    // Ré-affichage sur mise à jour de config (ecranCourant déjà 'ressources') :
+    // on conserve l'écran d'origine pour que « Retour » reste juste.
+    if (ecranCourant !== 'ressources') origineRessources = ecranCourant;
     ecranCourant = 'ressources';
     const container = viderContainer();
-    const entrees = competencesAvecRessources(currentRole);
 
-    const cartes = entrees.map(({ contrat, competence }) => {
+    const roles = currentRole ? [currentRole] : rolesActifs();
+    const multi = !currentRole;
+
+    const carteHTML = (contrat, competence) => {
         const r = ressourcesCompetence(competence);
         const nb = r.videos.length;
         return `
@@ -1409,16 +1510,37 @@ function afficherRessourcetheque() {
                     </div>` : ''}
             </div>
         `;
-    }).join('');
+    };
+
+    const sections = [];
+    let total = 0;
+    roles.forEach(role => {
+        const entrees = competencesAvecRessources(role);
+        if (!entrees.length) return;
+        total += entrees.length;
+        sections.push(`
+            <div class="space-y-3">
+                ${multi
+                    ? `<p class="text-xs font-black uppercase text-slate-400 text-center">${iconeRole(role.id)} ${echapper(role.label)}</p>`
+                    : ''}
+                ${entrees.map(({ contrat, competence }) => carteHTML(contrat, competence)).join('')}
+            </div>
+        `);
+    });
+
+    const retour = origineRessources === 'contrats'
+        ? { action: 'window.contratsKioskRetourCouleurs()', libelle: '← Retour aux contrats' }
+        : { action: 'window.contratsKioskRetourRoles()', libelle: '← Retour à mes rôles' };
 
     container.innerHTML = `
         <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
             <h2 class="text-xl font-black text-white mb-1 text-center">💡 Ressourcethèque</h2>
-            <p class="text-xs text-slate-400 mb-4 text-center">${echapper(currentRole?.label || '')} · Numéro <span class="text-yellow-400 font-black">${echapper(currentCode)}</span></p>
-            ${entrees.length
-                ? `<div class="space-y-3">${cartes}</div>`
-                : `<p class="text-slate-400 text-sm text-center">Aucune aide n'est disponible pour ce rôle.</p>`}
-            <button onclick="window.contratsKioskRetourCouleurs()" class="mt-4 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Retour aux contrats</button>
+            <p class="text-xs text-slate-400 mb-1 text-center">${multi ? 'Toutes tes aides et vidéos' : echapper(currentRole?.label || '')} · Numéro <span class="text-yellow-400 font-black">${echapper(currentCode)}</span></p>
+            ${total > 0
+                ? `<p class="text-[11px] text-slate-500 mb-4 text-center">${total} fiche(s) — touche « Voir la vidéo » pour l'ouvrir en grand.</p>
+                   <div class="space-y-4">${sections.join('')}</div>`
+                : `<p class="text-slate-400 text-sm text-center mb-4">Aucune aide n'est disponible pour ${multi ? 'ces rôles' : 'ce rôle'}.</p>`}
+            <button onclick="${retour.action}" class="mt-4 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">${retour.libelle}</button>
         </div>
     `;
 }
@@ -1493,6 +1615,7 @@ window.contratsKioskEnvoyer = function() {
     const etatAvant = etatContrats(currentRole)[currentContrat.id] || null;
 
     const data = {
+        id: creerIdEvaluation(),
         code: currentCode,
         role: currentRole.id,
         contrat: currentContrat.id,
@@ -1509,14 +1632,27 @@ window.contratsKioskEnvoyer = function() {
         timestamp: Date.now()
     };
 
-    addContratsEvaluation(currentClasse, data)
-        .then(() => {
-            memoriserEnvoi(etatAvant, resultat, saisie);
-            afficherConfirmation(resultat);
-        })
+    // L'identifiant part AUSSI dans le QR code : si le veilleur rejoue une
+    // évaluation que Firebase a fini par recevoir, c'est le même nœud qui est
+    // réécrit (aucun doublon dans la progression).
+    const envoi = addContratsEvaluation(currentClasse, data);
+
+    memoriserEnvoi(etatAvant, resultat, saisie);
+
+    // Hors ligne : l'écriture reste en file dans le SDK (elle partira si le
+    // réseau revient avant la fermeture de l'onglet), mais on ne peut pas en
+    // dépendre. On affiche donc immédiatement le QR code à scanner.
+    if (!enLigne) {
+        envoi.catch((err) => console.warn('[Contrats] Envoi différé (hors ligne)', err));
+        afficherSecoursQR(data, resultat);
+        return;
+    }
+
+    envoi
+        .then(() => afficherConfirmation(resultat))
         .catch(err => {
-            console.error(err);
-            alert(`❌ Erreur lors de l'envoi. Réessaye.`);
+            console.error('[Contrats] Envoi Firebase refusé', err);
+            afficherSecoursQR(data, resultat);
         });
 };
 
@@ -1572,9 +1708,9 @@ function afficherConfirmation(resultat) {
 
     // Le compteur optimiste (`reussitesSession`, alimenté par `memoriserEnvoi`)
     // débloque le sous-niveau suivant sans attendre le retour de Firebase.
-    const prog = progressionHTML(currentRole);
+    const prog = bandeProgressionRoleHTML(currentRole);
     // Après un contrat « activité » (Jaune), le passage est enregistré : on
-    // propose tout de suite le niveau suivant (Vert N°1 est une entrée libre).
+    // propose tout de suite le niveau suivant (le Vert est une entrée libre).
     const suivant = (valide || activite) ? contratSuivant(currentRole, currentContrat) : null;
     const dernierNiveau = !!(valide || activite) && !suivant;
 
@@ -1689,6 +1825,141 @@ function afficherConfirmation(resultat) {
     `;
 }
 
+// ============================================================
+// SECOURS — QR CODE LU PAR LE TÉLÉPHONE « VEILLEUR »
+// ============================================================
+// Firebase n'a pas répondu (hors ligne au mur, Wi-Fi saturé, écriture
+// refusée). L'élève voit un QR code qui contient exactement l'évaluation
+// qu'il vient de saisir ; le professeur le scanne avec la page
+// « contrats-veilleur.html » de son téléphone, qui la rejoue vers Firebase
+// dès qu'elle retrouve du réseau.
+//
+// Le QR est la SEULE preuve de l'évaluation à cet instant : l'écran reste
+// affiché jusqu'à ce qu'un humain confirme le scan.
+
+let resultatSecours = null;
+
+function chargerLibrairieQRCode() {
+    if (typeof window.QRCode !== 'undefined') return Promise.resolve(true);
+
+    return new Promise((resolve) => {
+        const existante = document.querySelector('script[data-qrcode-lib]');
+        if (existante) {
+            existante.addEventListener('load', () => resolve(typeof window.QRCode !== 'undefined'), { once: true });
+            existante.addEventListener('error', () => resolve(false), { once: true });
+            return;
+        }
+
+        const script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js';
+        script.async = true;
+        script.dataset.qrcodeLib = '1';
+        script.onload = () => resolve(typeof window.QRCode !== 'undefined');
+        script.onerror = () => resolve(false);
+        document.head.appendChild(script);
+    });
+}
+
+function dessinerQRCode(conteneur, texte) {
+    if (!conteneur) return false;
+    conteneur.innerHTML = '';
+
+    if (typeof window.QRCode === 'undefined') return false;
+
+    try {
+        new QRCode(conteneur, {
+            text: texte,
+            width: 264,
+            height: 264,
+            colorDark: '#0f172a',
+            colorLight: '#ffffff',
+            correctLevel: QRCode.CorrectLevel.M
+        });
+        return true;
+    } catch (e) {
+        console.error('[Contrats] Rendu du QR impossible', e);
+        return false;
+    }
+}
+
+function afficherSecoursQR(data, resultat) {
+    ecranCourant = 'secours';
+    resultatSecours = resultat;
+
+    const container = viderContainer();
+
+    // La classe et le code prof voyagent DANS le QR : le téléphone veilleur
+    // n'a pas besoin de savoir quelle classe était ouverte sur ce kiosk.
+    const payload = encoderEvaluation({
+        ...data,
+        classe: currentClasse,
+        profCode: localStorage.getItem('eps_arena_profCode') || ''
+    });
+
+    const suffixe = suffixeContrat(currentRole, currentContrat);
+    const libelle = `${currentContrat?.label || ''}${suffixe}`;
+
+    container.innerHTML = `
+        <div class="bg-slate-800 p-5 rounded-2xl border-2 border-amber-500 text-center">
+            <p class="text-[11px] font-black uppercase text-amber-600 mb-1">Pas de réseau — passage par QR</p>
+            <h2 class="text-xl font-black text-white mb-1">📤 Fais scanner ce code</h2>
+            <p class="text-xs text-slate-400 mb-3">
+                Le professeur le scanne avec son téléphone : ton contrat
+                « ${echapper(libelle)} » sera enregistré dès que le réseau revient.
+            </p>
+
+            <div id="qr-secours" class="bg-white p-3 rounded-2xl inline-block mx-auto"></div>
+
+            <p class="text-[11px] text-slate-400 mt-3">
+                Numéro <span class="text-yellow-400 font-black">${echapper(currentCode)}</span>
+                · ${resultat?.valide ? '✅ contrat validé' : '💪 en cours'}
+            </p>
+
+            <details class="mt-3 text-left">
+                <summary class="text-[11px] font-black uppercase text-slate-500 cursor-pointer">Le scanner ne marche pas ?</summary>
+                <textarea readonly rows="4"
+                          class="mt-2 w-full bg-slate-900 border border-slate-600 rounded-lg p-2 text-[10px] font-mono text-slate-300">${echapper(payload)}</textarea>
+                <p class="text-[10px] text-slate-500 mt-1">Copie ce code sur le téléphone veilleur (« Saisie manuelle »).</p>
+            </details>
+
+            <button onclick="window.contratsKioskSecoursContinue()"
+                    class="mt-4 w-full bg-emerald-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">
+                ✅ C'est scanné — continuer
+            </button>
+            <button onclick="window.contratsKioskRetourContrats()"
+                    class="mt-3 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">
+                ← Changer de contrat
+            </button>
+        </div>
+    `;
+
+    const zoneQR = document.getElementById('qr-secours');
+    if (dessinerQRCode(zoneQR, payload)) {
+        zoneQR.dataset.dessine = '1';
+        return;
+    }
+
+    // Librairie absente ou pas encore en cache (première visite hors ligne) :
+    // on tente de la charger, puis on redessine. Le texte reste disponible.
+    chargerLibrairieQRCode().then((dispo) => {
+        if (!dispo) return;
+        if (ecranCourant !== 'secours') return;
+        const cible = document.getElementById('qr-secours');
+        if (cible && !cible.dataset.dessine) dessinerQRCode(cible, payload);
+    });
+}
+
+// Le professeur a scanné : on reprend le parcours normal (message de
+// confirmation, niveau suivant…). `memoriserEnvoi` a déjà été appelé, donc la
+// progression optimiste est à jour même sans écho Firebase.
+window.contratsKioskSecoursContinue = function() {
+    afficherConfirmation(resultatSecours);
+};
+
+
+// ============================================================
+// ENCHAÎNEMENT
+// ============================================================
 // Enchaînement vers le contrat suivant, en reprenant les notes déjà saisies
 // (compétences communes) pour ne pas tout refaire.
 // `forcer` : ce niveau vient d'être débloqué par la validation qui précède

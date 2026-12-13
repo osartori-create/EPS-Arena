@@ -55,12 +55,24 @@ export function listenContratsEvaluations(classe, callback) {
     return onValue(ref(db, getEvaluationsPath(classe)), (snap) => callback(snap.val() || {}));
 }
 
+// Écriture d'une évaluation.
+//
+// `id` est la clé d'IDEMPOTENCE du transport « deux vitesses » : le kiosk
+// génère un identifiant, l'écrit tel quel dans Firebase ET dans le QR code de
+// secours. Si le téléphone « veilleur » rejoue une évaluation que Firebase
+// avait déjà reçue (ou si le même QR est scanné deux fois), on réécrit le
+// MÊME nœud : aucun doublon dans la progression de l'élève.
+// Sans `id` (ancien appel), on retombe sur une clé poussée, comme avant.
 export function addContratsEvaluation(classe, data) {
-    const clesAutorisees = ['code', 'role', 'contrat', 'notes', 'degaines', 'erreurs', 'cotationChiffre', 'cotationLettre', 'score', 'scoreParlant', 'epreuves', 'valide', 'valideParProf', 'seance', 'timestamp'];
+    const clesAutorisees = ['id', 'code', 'role', 'contrat', 'notes', 'degaines', 'erreurs', 'cotationChiffre', 'cotationLettre', 'score', 'scoreParlant', 'epreuves', 'valide', 'valideParProf', 'seance', 'timestamp'];
     const sanitized = {};
     clesAutorisees.forEach(k => {
         if (data[k] !== undefined) sanitized[k] = data[k];
     });
+
+    if (sanitized.id) {
+        return set(ref(db, `${getEvaluationsPath(classe)}/${sanitized.id}`), sanitized);
+    }
     return push(ref(db, getEvaluationsPath(classe)), sanitized);
 }
 

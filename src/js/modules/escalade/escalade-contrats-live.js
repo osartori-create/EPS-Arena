@@ -92,7 +92,7 @@ function badgeRole(parCode, code, role, config) {
     return contratAtteint(evs.filter(e => e.role === role.id), role.contrats, config);
 }
 
-// Compteurs par sous-niveau du grimpeur : « Vert N°1 ✓ 3/3 », « Vert N°2 2/3 »,
+// Compteurs par sous-niveau du grimpeur : « Bleu N°1 ✓ 3/3 », « Bleu N°2 2/3 »,
 // et pour le contrat « découverte » (Jaune) le nombre de passages et le record.
 // C'est ici que le professeur voit qu'un élève est à 2/3 avant de décider.
 function resumeSousNiveauxHTML(role, evs, config) {

@@ -12,7 +12,7 @@ export const NB_DEGAINES_DEFAUT = 7;
 export const NB_REUSSITES_DEFAUT = 3;
 
 // Points d'entrée libres du grimpeur : le premier sous-niveau des trois
-// premières couleurs (Jaune, Vert N°1, Bleu N°1). Un élève déjà à l'aise peut
+// premières couleurs (Jaune, Vert, Bleu N°1). Un élève déjà à l'aise peut
 // donc entrer directement en Vert ou en Bleu ; un débutant part du Jaune.
 export const NB_ENTREES_LIBRES = 3;
 
@@ -104,7 +104,7 @@ function contratGrimpeur(id, couleur, label, titre, emoji, descriptif, consigne,
         // Contrat « activité » (Jaune) : chaque passage est enregistré (dégaines
         // atteintes), mais rien n'est jamais validé — et le compteur de
         // réussites ne s'y applique donc pas. Il ne bloque pas la suite de la
-        // chaîne : le Vert N°1 est un point d'entrée libre.
+        // chaîne : le Vert est un point d'entrée libre.
         modeActivite: options.modeActivite === true,
         epreuves
     };
@@ -123,9 +123,6 @@ Le but est d'oser aller en haut : tes dégaines atteintes sont enregistrées, ri
         contratGrimpeur('vert-1', '#22c55e', 'Vert', 'Gourmand', '🍽️', 'Atteins le sommet',
             `Monte jusqu'au sommet sans t'arrêter. Compte les dégaines atteintes : le sommet vaut le nombre maximum de dégaines du mur.`,
             [epreuve('degaines')]),
-        contratGrimpeur('vert-2', '#22c55e', 'Vert', 'Gourmand', '🍽️', 'Grimpe régulièrement (moyenne = sommet)',
-            `Enchaîne plusieurs montées dans la séance : c'est la MOYENNE de tes dégaines sur toutes tes ascensions qui doit atteindre le sommet.`,
-            [epreuve('degaines-moyenne')]),
         contratGrimpeur('bleu-1', BLEU, 'Bleu', 'Énergivore', '⚡', 'Sommet avec au plus 1 erreur Pieds',
             `Monte au sommet en posant les pieds précisément sur les prises (pas de pied qui ripe, pas de frottement) : au maximum 1 erreur « pieds ».`,
             [epreuve('degaines-erreurs', { erreurType: 'pieds', erreursMax: 1 })]),
@@ -605,6 +602,81 @@ function contratsCitoyenDefaut() {
 }
 
 // ============================================================
+// MIGRATION LUE — CONTRÔLE « DEUX RÔLES PARALLÈLES »
+// ============================================================
+// Deux maquettes antérieures rangeaient encore l'Orange (le contre-assureur)
+// DANS le rôle assureur :
+//  · la maquette « 4 niveaux » où l'Orange était le 1er niveau de l'assureur ;
+//  · la maquette d'origine (un Vert, aucun titre de niveau).
+// Le kiosk y affichait un Orange orphelin et aucun rôle contre-assureur (et le
+// panneau prof ne le proposait qu'après une migration en mémoire, perdue tant
+// que le professeur ne transmettait pas). On rétablit donc les deux rôles ICI,
+// À LA LECTURE : kiosk, panneau prof, Live et TV voient la même maquette, et
+// rien n'est réécrit sur Firebase (la structure devient définitive au prochain
+// « 📡 Transmettre »).
+//
+// Idempotente : une config déjà séparée (contre-assureur présent, aucun Orange
+// côté assureur, des niveaux titrés) n'est pas touchée — un niveau nommé
+// « Orange » créé à la main par le professeur est donc préservé.
+function rolesDefautParId() {
+    const parId = {};
+    construireConfigContratsDefaut().roles.forEach(r => { parId[r.id] = r; });
+    return parId;
+}
+
+export function migrerRolesContreAssureur(cfg) {
+    if (!cfg || !Array.isArray(cfg.roles)) return cfg;
+
+    // Un rôle de maquette antérieure n'a pas toujours le drapeau `actif` : sans
+    // lui, `rolesActifs()` du kiosk ne l'afficherait pas du tout.
+    cfg.roles.forEach(r => { if (r && r.actif === undefined) r.actif = true; });
+
+    const defauts = rolesDefautParId();
+    const defautContre = defauts['contre-assureur'];
+    const defautAssureur = defauts.assureur;
+    if (!defautContre || !defautAssureur) return cfg;
+
+    const contre = cfg.roles.find(r => r && r.id === 'contre-assureur');
+    const assureur = cfg.roles.find(r => r && r.id === 'assureur');
+    const contratsAssureur = Array.isArray(assureur?.contrats) ? assureur.contrats : [];
+
+    // Orange encore rattaché à l'assureur : l'ancienne maquette.
+    const orangeDansAssureur = contratsAssureur.some(c => c && c.id === 'orange');
+    // Maquette d'origine : un Vert, aucun titre de niveau.
+    const ancienneMaquette = contratsAssureur.some(c => c && c.id === 'vert')
+        && contratsAssureur.every(c => !c.titre);
+    const ancienne = !contre && (orangeDansAssureur || ancienneMaquette);
+
+    if (ancienne) {
+        // 1. Le contre-assureur (Orange) est créé une seule fois, juste après le
+        //    grimpeur : c'est l'ordre d'affichage du kiosk.
+        const idxGrimpeur = cfg.roles.findIndex(r => r && r.id === 'grimpeur');
+        cfg.roles.splice(idxGrimpeur >= 0 ? idxGrimpeur + 1 : 0, 0, {
+            ...defautContre,
+            contrats: defautContre.contrats
+        });
+        // 2. L'assureur retrouve ses quatre niveaux (Vert → Bleu → Rouge → Noir).
+        if (assureur) {
+            assureur.contrats = defautAssureur.contrats;
+            if (!assureur.label) assureur.label = defautAssureur.label;
+        }
+        return cfg;
+    }
+
+    // Config déjà à jour : on ne complète que ce qui manque absolument (une
+    // valeur DÉJÀ enregistrée — y compris une liste vide — n'est pas écrasée).
+    if (contre) {
+        if (!contre.label) contre.label = defautContre.label;
+        if (!Array.isArray(contre.contrats)) contre.contrats = defautContre.contrats;
+    }
+    if (assureur) {
+        if (!Array.isArray(assureur.contrats)) assureur.contrats = defautAssureur.contrats;
+        if (!assureur.label) assureur.label = defautAssureur.label;
+    }
+    return cfg;
+}
+
+// ============================================================
 // NORMALISATION D'UNE CONFIG REÇUE (Firebase)
 // ============================================================
 // Les champs ajoutés après coup (seuil de réussites du grimpeur, contrat
@@ -617,12 +689,31 @@ export function normaliserConfigContrats(cfg) {
 
     if (!(parseInt(cfg.nbReussitesRequises, 10) >= 1)) cfg.nbReussitesRequises = NB_REUSSITES_DEFAUT;
 
+    // Avant tout le reste : une maquette antérieure reçoit le rôle
+    // contre-assureur (et l'assureur retrouve ses quatre niveaux), pour que
+    // toutes les vues s'appuient ensuite sur les deux rôles parallèles.
+    migrerRolesContreAssureur(cfg);
+
     // Le Jaune est le niveau « découverte » : on y enregistre des passages
     // (dégaines atteintes), on n'y valide rien. Les configs antérieures ne
     // portent pas encore le drapeau.
     const grimpeur = cfg.roles.find(r => r && r.id === 'grimpeur');
     (grimpeur?.contrats || []).forEach(c => {
         if (c && c.id === 'jaune' && c.modeActivite === undefined) c.modeActivite = true;
+    });
+
+    // Le sous-niveau « Vert N°2 » (régularité : moyenne des dégaines) a été
+    // retiré du catalogue par défaut : il faisait doublon avec le Vert N°1 et
+    // rallongeait la chaîne du grimpeur sans apport pédagogique. Une classe
+    // configurée avec une version antérieure le porte encore sur Firebase : on
+    // le retire ici, à la lecture, pour que le kiosk, le panneau prof, le Live
+    // et la TV voient tous la même chaîne (Jaune → Vert → Bleu N°1 …).
+    // Les contrats créés par le professeur ont un id `niveau-<horodatage>-<n>` :
+    // la purge ne peut donc pas viser un niveau ajouté à la main.
+    cfg.roles.forEach(role => {
+        if (Array.isArray(role?.contrats)) {
+            role.contrats = role.contrats.filter(c => !c || c.id !== 'vert-2');
+        }
     });
 
     // Ressources d'aide du kiosk (💡 aide + 🎬 vidéos + 📄 documents) : une

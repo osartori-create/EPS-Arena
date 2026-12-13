@@ -168,6 +168,12 @@
                 </div>
             </div>
             <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-wrap items-center gap-4">
+                <h3 class="font-black text-emerald-400 uppercase text-sm w-full">🔐 Compte enseignant</h3>
+                <div id="compte-enseignant-corps" class="w-full">
+                    <p class="text-xs text-slate-400">Lecture du compte…</p>
+                </div>
+            </div>
+            <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-wrap items-center gap-4">
                 <h3 class="font-black text-sky-400 uppercase text-sm w-full">🌦️ Météo du calendrier</h3>
                 <p class="text-xs text-slate-400 w-full">Affiche la météo (Open-Meteo, gratuit) dans le calendrier. Renseigne la ville de l'établissement.</p>
                 <div class="flex gap-2 flex-wrap items-center">
@@ -185,6 +191,7 @@
     <button onclick="document.getElementById('zipFile').click()" class="btn btn-primary text-xs uppercase">📸 Import ZIP Photos</button>
     <input type="file" id="zipFile" accept=".zip" class="hidden">
     <button onclick="window.openImportINE()" class="btn btn-primary text-xs uppercase">📋 Liste élèves (INE)</button>
+    <a href="contrats.html" target="_blank" rel="noopener" class="btn bg-blue-600 text-xs uppercase border border-blue-400 inline-flex items-center">⛰️ Version Contrats</a>
     <button onclick="window.fusionnerDoublons()" class="btn btn-primary text-xs uppercase">🔗 Fusionner doublons</button>
     <button onclick="addEleve()" class="btn bg-slate-700 text-xs uppercase border border-slate-500">+ Élève</button>
     <button onclick="window.genererClasseDemo()" class="btn bg-fuchsia-600 text-xs uppercase border border-fuchsia-400">🧪 Classe démo</button>

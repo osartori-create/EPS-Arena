@@ -59,6 +59,33 @@ jsPDF, JsBarcode. SheetJS en local (libs/xlsx.full.min.js).
 
 ES6 modules natifs, pas de bundler, pas de TypeScript.
 
+### 2.5 Authentification — un seul module, aucune migration
+
+**Ne jamais écrire d'appel Firebase Authentication ailleurs que dans
+`src/js/core/auth-service.js`.**
+
+- Un professeur crée un compte e-mail/mot de passe puis **revendique** son
+  code prof. Les données ne bougent pas : elles restent adressées par
+  `etablissements/<RNE>/profs/<code>`, et l'application continue de lire
+  (RNE, code prof) dans `localStorage` (`eps_arena_etabCode`,
+  `eps_arena_profCode`). Une connexion réussie réécrit ces deux clés et
+  recharge la page : aucun module métier n'a besoin de connaître l'auth.
+- Les iPads de kiosk utilisent un **compte de groupe** (compte dérivé
+  `<gid>@gym.invalid`, créé via l'API REST `accounts:signUp` pour ne pas
+  déconnecter le professeur). Il est rattaché à un périmètre par
+  `grants/<uid>`. Le panneau de jumelage est `core/groupe-session.js`.
+- `firebase-service.js` **restaure la session persistée avant** de tenter un
+  `signInAnonymously` : sans cet ordre, chaque chargement écraserait le compte
+  du professeur par une session anonyme.
+- Règles de sécurité : `database.rules.json` (cible) et
+  `database.rules.etape1.json` (transition, données encore ouvertes).
+  Procédure de mise en service : voir `AUTH_ENSEIGNANT.md`.
+- Formats d'identifiants, liens de jumelage et texte AirDrop :
+  `core/groupe-identifiants.js`, **module pur** couvert par
+  `tests/groupe-identifiants.test.js`.
+- Contrôles locaux : `npm run verify` (syntaxe de tous les modules) et
+  `npm test` (tests unitaires). Aucune dépendance npm, aucun build.
+
 3. Architecture
 3.1 Arborescence
 text

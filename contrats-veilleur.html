@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Escalade – Contrats | Veilleur</title>
+    <link rel="icon" href="hub-icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="hub-icon.svg">
+    <script>
+        // Même amorçage que le kiosk : le RNE doit être posé AVANT le
+        // chargement des modules Firebase, qui le lisent à l'écriture.
+        //   contrats-veilleur.html?rne=0680013V
+        (function () {
+            try {
+                const rne = (new URLSearchParams(location.search).get('rne') || '').trim().toUpperCase();
+                if (rne) localStorage.setItem('eps_arena_etabCode', rne);
+            } catch (e) { /* noop */ }
+        })();
+    </script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="./src/js/config/config.local.js"></script>
+    <!-- Décodage QR : BarcodeDetector natif (Chrome Android) quand il existe,
+         jsQR en secours (iOS, Firefox, navigateurs anciens). -->
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+    <script>
+        // Service worker : le veilleur doit pouvoir recharger sa page même si
+        // le téléphone perd le réseau au milieu de la séance.
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(err => {
+                    console.warn('[Veilleur] Service worker indisponible', err);
+                });
+            });
+        }
+    </script>
+    <style>
+        body { overflow-x: hidden; background: #f1f5f9; color: #0f172a; }
+        html { font-size: 17px; }
+        [class*="bg-slate-900"] { background-color: #f1f5f9 !important; }
+        [class*="bg-slate-800"] { background-color: #ffffff !important; }
+        [class*="bg-slate-700"] { background-color: #e2e8f0 !important; }
+        [class*="bg-slate-600"] { background-color: #cbd5e1 !important; }
+        .text-white { color: #0f172a !important; }
+        .text-slate-100, .text-slate-200 { color: #0f172a !important; }
+        .text-slate-300 { color: #1e293b !important; }
+        .text-slate-400 { color: #475569 !important; }
+        [class*="bg-blue-"].text-white,
+        [class*="bg-emerald-"].text-white,
+        [class*="bg-green-"].text-white,
+        [class*="bg-red-"].text-white,
+        [class*="bg-amber-"].text-white,
+        [class*="bg-indigo-"].text-white,
+        [class*="bg-fuchsia-"].text-white { color: #ffffff !important; }
+        .border-slate-600, .border-slate-700, .border-slate-800, .border-slate-900 { border-color: #e2e8f0 !important; }
+        .text-\[9px\], .text-\[10px\], .text-\[11px\] { font-size: 12px !important; line-height: 1rem !important; }
+        #veilleur-video { aspect-ratio: 4 / 3; object-fit: cover; }
+    </style>
+</head>
+<body class="min-h-screen p-4">
+
+    <header class="max-w-xl mx-auto flex justify-between items-center mb-4">
+        <div>
+            <h1 class="text-lg font-black text-blue-600 italic leading-tight">📡 Veilleur</h1>
+            <p class="text-[11px] font-black uppercase text-slate-500">Contrats escalade</p>
+        </div>
+        <div class="flex items-center gap-2">
+            <span id="connDot" class="w-3 h-3 rounded-full bg-slate-400"></span>
+            <span id="connLabel" class="text-[11px] font-bold uppercase text-slate-500">Connexion…</span>
+        </div>
+    </header>
+
+    <main class="max-w-xl mx-auto space-y-4">
+
+        <!-- COMPTEURS -->
+        <div class="grid grid-cols-3 gap-2">
+            <div class="bg-slate-800 p-3 rounded-2xl border border-slate-700 text-center">
+                <p id="compteurTotal" class="text-2xl font-black text-blue-600">0</p>
+                <p class="text-[10px] font-black uppercase text-slate-500">collectés</p>
+            </div>
+            <div class="bg-slate-800 p-3 rounded-2xl border border-slate-700 text-center">
+                <p id="compteurAttente" class="text-2xl font-black text-amber-600">0</p>
+                <p class="text-[10px] font-black uppercase text-slate-500">en attente</p>
+            </div>
+            <div class="bg-slate-800 p-3 rounded-2xl border border-slate-700 text-center">
+                <p id="compteurEnvoyees" class="text-2xl font-black text-emerald-600">0</p>
+                <p class="text-[10px] font-black uppercase text-slate-500">envoyés</p>
+            </div>
+        </div>
+
+        <!-- CAMÉRA -->
+        <section class="bg-slate-800 p-4 rounded-3xl border border-slate-700">
+            <div class="relative">
+                <video id="veilleur-video" class="w-full rounded-2xl bg-black" playsinline muted autoplay></video>
+                <div id="veilleur-cadre" class="absolute inset-0 hidden items-center justify-center pointer-events-none">
+                    <div class="w-2/3 h-2/3 border-4 border-emerald-400 rounded-2xl"></div>
+                </div>
+            </div>
+
+            <p id="veilleurStatut" class="text-xs text-slate-400 text-center mt-3 mb-3">Caméra éteinte.</p>
+
+            <button id="btnCamera" class="w-full bg-emerald-600 py-4 rounded-2xl text-lg font-black uppercase text-white active:scale-95">
+                📷 Activer la caméra
+            </button>
+
+            <button id="btnResync" class="mt-3 w-full bg-blue-600 py-3 rounded-2xl font-black text-sm uppercase text-white active:scale-95">
+                📡 Renvoyer vers Firebase
+            </button>
+        </section>
+
+
+        <!-- DERNIER SCAN -->
+        <div id="dernierScan" class="hidden bg-emerald-50 border-2 border-emerald-500 p-3 rounded-2xl">
+            <p class="text-[10px] font-black uppercase text-emerald-700 mb-1">Dernier contrat scanné</p>
+            <p id="dernierScanTexte" class="text-xs font-bold text-slate-700"></p>
+        </div>
+
+        <!-- FILE D'ATTENTE -->
+        <section class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
+            <div class="flex items-center justify-between mb-2">
+                <h2 class="text-xs font-black uppercase text-slate-400">File d'attente</h2>
+                <button id="btnExport" class="text-[11px] font-black uppercase text-blue-600 underline">⤓ Exporter</button>
+            </div>
+            <ul id="listeAttente" class="space-y-1 max-h-64 overflow-y-auto"></ul>
+            <p id="listeVide" class="text-xs text-slate-500 text-center py-3">Aucun contrat collecté pour l'instant.</p>
+        </section>
+
+        <!-- SAISIE MANUELLE / RÉGLAGES -->
+        <details class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
+            <summary class="text-xs font-black uppercase text-slate-400 cursor-pointer">⚙️ Saisie manuelle · réglages</summary>
+
+            <label for="veilleurClasse" class="block text-[10px] font-black uppercase text-slate-500 mt-3 mb-1">Classe par défaut (si le QR n'en contient pas)</label>
+            <input type="text" id="veilleurClasse" placeholder="ex : 306"
+                   class="w-full bg-slate-900 border border-slate-600 rounded-xl px-3 py-2 text-sm font-black mb-3">
+
+            <label for="veilleurManuel" class="block text-[10px] font-black uppercase text-slate-500 mb-1">Code du QR</label>
+            <textarea id="veilleurManuel" rows="3" placeholder="EA1|{...}"
+                      class="w-full bg-slate-900 border border-slate-600 rounded-xl p-2 text-[10px] font-mono mb-2"></textarea>
+            <button id="btnManuel" class="w-full bg-slate-700 py-3 rounded-xl font-black text-xs uppercase active:scale-95">
+                ➕ Ajouter à la file
+            </button>
+
+            <button id="btnVider" class="mt-3 w-full bg-red-600 py-2 rounded-xl font-black text-[11px] uppercase text-white active:scale-95">
+                🗑 Vider la file
+            </button>
+        </details>
+
+        <!-- MODE D'EMPLOI -->
+        <details class="bg-slate-800 p-4 rounded-2xl border border-slate-700">
+            <summary class="text-xs font-black uppercase text-slate-400 cursor-pointer">❓ Comment ça marche</summary>
+            <div class="text-xs text-slate-400 mt-3 space-y-2 leading-snug">
+                <p><b>1.</b> Ouvre cette page sur le téléphone du professeur, branché sur secteur.</p>
+                <p><b>2.</b> « Activer la caméra » : le téléphone reste allumé et scanne les QR que les kiosks affichent quand ils n'ont plus de réseau.</p>
+                <p><b>3.</b> Chaque contrat scanné est stocké dans le téléphone (il survit à une coupure).</p>
+                <p><b>4.</b> Dès que le téléphone retrouve du réseau, « Renvoyer vers Firebase » transmet tout. Un même contrat scanné deux fois n'est jamais compté deux fois.</p>
+                <p class="text-[11px] text-amber-700 font-bold">Le téléphone doit être branché et l'écran allumé : certains Android coupent le Wi-Fi en veille profonde.</p>
+            </div>
+        </details>
+    </main>
+
+    <script type="module">
+        import { initVeilleurPage } from './src/js/contrats/veilleur.js';
+        try { initVeilleurPage(); }
+        catch (err) { console.error('[Veilleur] Démarrage impossible :', err); }
+    </script>
+</body>
+</html>

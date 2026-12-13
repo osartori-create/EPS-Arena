@@ -13,6 +13,7 @@ import {
 import { initCalculateur } from '../../modules/commun/calculateur.js';
 import '../../services/sync-service.js';
 import { MENU } from './menu.js';
+import { initCompteEnseignant } from './compte-enseignant.js';
 
 let sidebarCollapsed = localStorage.getItem('eps_arena_sidebar_collapsed') === '1';
 const sectionsSauvees = JSON.parse(localStorage.getItem('eps_arena_sidebar_sections') || 'null');
@@ -308,4 +309,12 @@ if (syncView) {
     });
 
     renderSidebar();
+
+    // Bloc « Compte enseignant » de l'onglet Administration.
+    // Il ne fait rien si son conteneur est absent (pages sans onglet admin).
+    try {
+        initCompteEnseignant();
+    } catch (err) {
+        console.error('Erreur init Compte enseignant :', err);
+    }
 }

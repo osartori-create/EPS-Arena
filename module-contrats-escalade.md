@@ -11,8 +11,8 @@ pédagogique** où chaque élève progresse à travers des **niveaux** (appelés
 « contrats »), inspirés d'une progression par « permis ».
 
 **Principe** : le **grimpeur** progresse le long d'une **chaîne linéaire de
-sous-niveaux** (Jaune → Vert N°1 → Vert N°2 → Bleu N°1 → … → Noir) avec **trois
-points d'entrée libres** (Jaune, Vert N°1, Bleu N°1) ; chaque sous-niveau se
+sous-niveaux** (Jaune → Vert → Bleu N°1 → … → Noir) avec **trois
+points d'entrée libres** (Jaune, Vert, Bleu N°1) ; chaque sous-niveau se
 valide **3 fois** (seuil paramétrable, cf. § 4). Les rôles « échelle »
 (**assureur**, **contre-assureur**) gardent un déverrouillage **par couleur**,
 avec **une seule réussite** par niveau.
@@ -22,7 +22,7 @@ avec **une seule réussite** par niveau.
 | Niveau | Titre | Emoji | Philosophie |
 |---|---|---|---|
 | Jaune | N'ose pas | 🐣 | L'élève n'ose pas aller en haut du mur → l'inciter à atteindre le sommet. |
-| Vert | Gourmand | 🍽️ | L'élève ose mais « voit trop grand » (voies trop difficiles) → apprendre à grimper régulièrement. |
+| Vert | Gourmand | 🍽️ | L'élève ose, mais « voit trop grand » (voies trop difficiles) → monter jusqu'au sommet sans s'arrêter. |
 | Bleu | Énergivore | ⚡ | L'élève atteint le sommet en gaspillant de l'énergie (erreurs de pieds, d'équilibre, tractions) → économiser le mouvement. |
 | Rouge | Économe performant | 🌿 | Grimpe de façon économe et fluide, sur une voie plus difficile (cotation). |
 | Noir | En tête performant | 🏆 | Grimpe en tête, au plus haut niveau. |
@@ -34,8 +34,12 @@ Chaque couleur peut avoir des **sous-niveaux numérotés** :
 - **Bleu 4** = « toutes erreurs » (pieds + PPM + équilibre).
 
 Les sous-niveaux s'enchaînent dans cet ordre :
-**Jaune → Vert N°1 → Vert N°2 → Bleu N°1 → Bleu N°2 → Bleu N°3 → Bleu N°4 →
+**Jaune → Vert → Bleu N°1 → Bleu N°2 → Bleu N°3 → Bleu N°4 →
 Rouge → Noir**.
+
+Le **numéro n'apparaît que si une couleur compte plusieurs sous-niveaux** : le
+Vert, désormais seul dans sa couleur, s'affiche simplement « Vert » (comme le
+Jaune), tandis que les quatre Bleu restent « Bleu N°1 » à « Bleu N°4 ».
 
 Le **Jaune est un niveau « découverte »** (`modeActivite: true`) : l'élève y
 saisit le **nombre de dégaines atteint**, chaque passage est **enregistré**, mais
@@ -78,7 +82,10 @@ exception : c'est un niveau « découverte » qui n'est jamais validé.
 - **Contre-assureur** et **Assureur** : deux rôles **parallèles**, et non deux
   étapes successives. Un débutant travaille les **deux dès la première
   séance** : il contre-assure en **Orange** et assure en **Vert**. Chacun a son
-  échelle, ses contrats et sa progression — le kiosk les affiche côte à côte.
+  échelle, ses contrats et sa progression — le kiosk leur donne une **carte
+  distincte** sur l'écran « Tes rôles » : les deux cartes sont **côte à côte sur
+  une même rangée** (contre-assureur à gauche, assureur à droite), le grimpeur
+  gardant toute la largeur.
   - **Contre-assureur** — la deuxième paire de mains, celle qui ne touche pas à
     la corde mais qui rend la chute impossible (un seul niveau : Orange).
   - **Assureur** — celui qui gère la corde : Vert → Bleu → Rouge → Noir, avec un
@@ -122,12 +129,12 @@ Le grimpeur suit **une seule chaîne**, un sous-niveau après l'autre. Trois rè
 suffisent (`etatContrats()`, `niveauxBloques()`, `escalade-contrats-kiosk.js`) :
 
 1. **Trois points d'entrée libres** : le premier sous-niveau des trois premières
-   couleurs — **Jaune**, **Vert N°1**, **Bleu N°1** (`NB_ENTREES_LIBRES`). Un
+   couleurs — **Jaune**, **Vert**, **Bleu N°1** (`NB_ENTREES_LIBRES`). Un
    élève déjà à l'aise entre directement en Vert ou en Bleu.
 2. **Déblocage local** : un sous-niveau s'ouvre dès que le **précédent** est
    **validé** (et le reste). Il n'y a **aucune règle de « niveau maximum »** : un
-   élève entré en Bleu garde donc **Vert N°2 verrouillé**, puisqu'il n'a pas
-   validé Vert N°1.
+   élève entré en Bleu garde donc **Bleu N°2 verrouillé**, puisqu'il n'a pas
+   validé Bleu N°1.
 3. **Trois réussites par sous-niveau** : les réussites se **cumulent sur toutes
    les séances** (`nbReussites()`), une **invalidation** du professeur en retire
    une. `contratValide()` compare ce cumul au seuil donné par `seuilContrat()` :
@@ -152,9 +159,10 @@ journal des passages, et le niveau ne donne **jamais** de badge.
 
 Côté kiosk, un niveau non débloqué s'affiche **grisé, avec un cadenas 🔒 et la
 consigne « Valide d'abord <niveau> »**, et n'est pas cliquable (`disabled`).
-Partout ailleurs le compteur est visible : **« 2/3 »** sous chaque jalon du mur
-de progression, dans le choix du niveau, au-dessus de la saisie et dans le
-message de confirmation (« 2/3 réussite(s) comptée(s) — encore 1 pour valider »).
+Partout ailleurs le compteur est visible : **« 2/3 »** sous chaque jalon de la
+carte du rôle (écran « Tes rôles »), dans le choix du niveau, au-dessus de la
+saisie et dans le message de confirmation (« 2/3 réussite(s) comptée(s) —
+encore 1 pour valider »).
 Le déblocage est **immédiat après l'envoi** (compteur optimiste
 `reussitesSession`), sans attendre le retour de Firebase : l'enchaînement
 « ➡️ Contrat suivant » reste donc cohérent.
@@ -217,12 +225,19 @@ Points volontairement **distincts** (deux compétences, pas une) :
 - `tension-moulinette` (gestion de la corde en moulinette) ≠ `tension-tete`
   (longueur de corde à donner en tête).
 
-**Migration v2** : une config de classe encore sur une ancienne maquette
-(l'Orange encore 1er niveau de l'assureur, ou la maquette d'origine à 5 niveaux
-sans titre) est **migrée automatiquement** à l'ouverture du panneau prof : le
-rôle `contre-assureur` est créé, l'assureur retrouve ses 4 niveaux, un
-**bandeau ambre** l'annonce, et rien n'est écrit sur Firebase avant le clic sur
-« 📡 Transmettre ».
+**Migration v2** (contre-assureur / assureur séparés) : elle se fait désormais
+**à la lecture**, dans `normaliserConfigContrats()` — donc pour le kiosk, le
+panneau prof, le Live et la TV, sans attendre l'ouverture du panneau prof ni le
+clic sur « 📡 Transmettre ». Une config de classe restée sur une ancienne
+maquette (l'Orange encore 1er niveau de l'assureur, ou la maquette d'origine à
+5 niveaux sans titre) reçoit le rôle `contre-assureur` **juste après le
+grimpeur**, et l'assureur retrouve ses 4 niveaux (Vert → Bleu → Rouge → Noir).
+Rien n'est réécrit sur Firebase : la structure devient définitive à la prochaine
+« 📡 Transmettre ». La migration (`migrerRolesContreAssureur()`) est
+**idempotente** — une config déjà séparée n'est pas touchée, et un niveau nommé
+« Orange » créé à la main par le professeur dans une config déjà migrée est
+préservé. Un rôle de maquette antérieure **sans drapeau `actif`** est considéré
+actif : sans cela, `rolesActifs()` ne l'afficherait pas du tout dans le kiosk.
 
 **Migration v3** (progression par sous-niveaux) : la config lue est normalisée
 (`normaliserConfigContrats()`, appliquée par `listenContratsConfig()`), donc une
@@ -231,6 +246,25 @@ classe réglée avec une version antérieure reçoit automatiquement
 validations déjà enregistrées continuent de compter comme réussites, mais un
 sous-niveau n'affiche son badge qu'une fois **3 réussites cumulées** atteintes —
 le compteur (« 1/3 », « 2/3 ») montre le chemin restant.
+
+**Retrait du sous-niveau « Vert N°2 »** (régularité : moyenne des dégaines sur
+la séance) : il faisait doublon avec le **Vert** et allongeait la chaîne du
+grimpeur sans apport pédagogique. Il n'est plus dans le catalogue par défaut, et
+`normaliserConfigContrats()` le **retire à la lecture** d'une config de classe
+qui le porte encore — donc le kiosk, le panneau prof, le Live et la TV voient
+tous la même chaîne, **sans migration manuelle ni réécriture sur Firebase**
+(le retrait devient définitif à la prochaine « 📡 Transmettre »). Effets :
+
+- la chaîne du grimpeur devient **Jaune → Vert → Bleu N°1 → Bleu N°2 →
+  Bleu N°3 → Bleu N°4 → Rouge → Noir** (les trois entrées libres restent
+  Jaune, Vert et Bleu N°1) ;
+- les évaluations déjà enregistrées sur `vert-2` **restent dans l'historique**
+  des séances/séquences, mais ne comptent plus dans la progression ; la fiche
+  du contrat n'existant plus, ces lignes peuvent s'afficher avec l'identifiant
+  brut `vert-2` au lieu du libellé « Vert N°2 » ;
+- l'épreuve `degaines-moyenne` reste disponible dans l'éditeur : le professeur
+  qui veut ce contrat peut le recréer à la main (il aura alors un id
+  `niveau-<horodatage>-<n>`, que la purge ne touche pas).
 
 ### Consigne et aide contextuelle (💡)
 
@@ -276,11 +310,14 @@ config, il n'a rien à faire pendant la séance) :
    ressource sont listées sous « 💡 Pour t'aider » avec leur note (`2/3`), leur
    texte d'aide et un bouton vers la vidéo (`aidesCiblees()`, core). Un contrat
    validé, un contrat « grimpeur » ou une compétence notée 3 n'affichent rien.
-3. **Ressourcethèque** (`💡 Ressourcethèque — aides et vidéos`), bouton de
-   l'écran « Choisis ta couleur de contrat » : toutes les aides, vidéos et
-   documents du rôle, rangés par contrat, pour réviser avant de saisir. Le
-   bouton n'apparaît pas pour le grimpeur (ses contrats n'ont pas de
-   compétences).
+3. **Ressourcethèque** (`💡 Ressourcethèque`), **bouton ambre pleine largeur de
+   l'écran « Tes rôles »** — donc dès l'entrée du numéro — plus un rappel sous
+   le choix de la couleur d'un rôle. Ouverte depuis « Tes rôles », elle montre
+   **tous les rôles actifs** (groupés par rôle), rangés par contrat ; ouverte
+   depuis un rôle, elle se limite à ce rôle. Le bouton « Retour » ramène à
+   l'écran d'où l'on vient (« ← Retour à mes rôles » / « ← Retour aux
+   contrats »). Le bouton n'apparaît pas si aucun rôle actif ne porte d'aide (un
+   grimpeur seul n'a pas de compétences).
 
 La modale 💡 affiche le texte d'aide, les vidéos (iframe PeerTube / YouTube,
 balise `<video>` ou bouton « Ouvrir la vidéo ») puis une section
@@ -337,31 +374,42 @@ s'adapte seule au nombre de niveaux.
 
 ### Kiosk élève (tablette)
 1. Saisie du **numéro personnel** (code anonyme).
-2. Écran **« Ma progression »** : feedback visuel sur les couleurs (mascottes),
-   avec le **niveau atteint** (✓), son **titre** (« Tu es au niveau **Bleu** ·
-   *J'assure en moulinette en hauteur* ») et le **prochain objectif** (🎯). Le
-   bloc est répété pour **chaque rôle actif** (grimpeur, contre-assureur,
-   assureur, citoyen) ; le grimpeur garde toute la largeur, le
-   **contre-assureur** et l'**assureur** sont **côte à côte** (deux colonnes)
-   puisqu'ils progressent en parallèle. Pour le **grimpeur**, le mur affiche
-   **un jalon par sous-niveau** (Jaune › Vert N°1 › Vert N°2 › Bleu N°1 …) avec
-   sous chacun le **compteur de réussites** (« 2/3 »), le nombre de passages du
-   niveau découverte, et un rappel « Chaque niveau se valide 3 fois ». Le bloc
-   détaille le **travail à réaliser** pour le niveau visé. Pour un contrat
-   « échelle », il ne liste que les compétences **encore à maîtriser**, d'après
-   la dernière évaluation de ce contrat (« 2/12 déjà maîtrisée(s) — il en reste
-   10 à réussir »).
-3. Choix du **rôle** (grimpeur / contre-assureur / assureur / citoyen).
-4. Choix de la **couleur** puis du **sous-niveau**. Pour le **grimpeur**, seuls
-   les **trois points d'entrée** (Jaune, Vert N°1, Bleu N°1) et les sous-niveaux
-   **déjà débloqués** sont cliquables : les autres apparaissent **grisés, avec un
-   🔒** et la consigne « Valide d'abord … ». Pour l'**assureur**, la couleur
-   entière se déverrouille avec la précédente. Chaque bouton porte son compteur
-   (« 2/3 », « ✓ validé », « 3 passage(s) · record 6 »). Un rôle « échelle »
-   affiche aussi le bouton **💡 Ressourcethèque** (toutes ses aides, vidéos et
-   documents).
-5. **Saisie** : le niveau s'ouvre sur sa **consigne** (« 📋 Ta consigne », texte
-   du prof propre à ce niveau ; rien s'il n'y en a pas). Pour le grimpeur,
+2. Écran **« Tes rôles »** : une **carte cliquable par rôle actif** (grimpeur,
+   contre-assureur, assureur, citoyen), avec une **légende** en tête (« ✓ validé
+   · 🎯 en cours · 🔒 à débloquer ») et un bouton secondaire « ← Changer de
+   numéro ». Juste sous la légende, un **grand bouton ambre
+   « 💡 Ressourcethèque — toutes les aides et vidéos, rangées par contrat »**
+   ouvre la ressourcethèque de **tous les rôles** sans passer par une couleur
+   (voir § 4). **Mise en page** : le **grimpeur** garde toute la largeur ;
+   **contre-assureur** et **assureur** — les deux rôles travaillés en parallèle —
+   partagent une **seule rangée, en deux colonnes** (contre-assureur à gauche) ;
+   un rôle supplémentaire (citoyen) reprend toute la largeur. Chaque carte porte
+   son **en-tête** (emoji + nom du rôle +
+   « Prochain objectif : **Vert · Gourmand · 0/3** ») et sa **chaîne de jalons**
+   (mascottes) : **un jalon par sous-niveau** pour le grimpeur
+   (Jaune › Vert › Bleu N°1 …), **un jalon par couleur** pour les rôles
+   « échelle ». Code couleur : **anneau doré + ✓** = validé · **anneau bleu
+   pulsé + 🎯** = prochain objectif (en cours) · **« 2/3 »** = réussites
+   comptées · **« N pass. »** = niveau découverte (Jaune) · **grisé + 🔒** =
+   à débloquer (inerte, infobulle « Valide d'abord … »).
+3. **Entrée directe** : toucher un **jalon** ouvre le contrat — le grimpeur
+   entre dans le sous-niveau sans repasser par le choix de la couleur, un rôle
+   « échelle » ouvre sa couleur. Toucher l'**en-tête** de la carte ouvre la
+   **liste complète des contrats** du rôle (choix de la couleur puis du
+   sous-niveau ; « ← Changer de rôle » ramène aux cartes). Pour le **grimpeur**,
+   seuls les **trois points d'entrée** (Jaune, Vert, Bleu N°1) et les
+   sous-niveaux **déjà débloqués** sont cliquables : les autres apparaissent
+   **grisés, avec un 🔒** et la consigne « Valide d'abord … ». Pour
+   l'**assureur**, la couleur entière se déverrouille avec la précédente. Chaque
+   bouton porte son compteur (« 2/3 », « ✓ validé », « 3 passage(s) · record
+   6 »). Un rôle « échelle » affiche aussi le bouton **💡 Ressourcethèque**
+   (toutes ses aides, vidéos et documents) — le même bouton, en ambre, est déjà
+   sur l'écran « Tes rôles ».
+4. **Saisie** : le niveau s'ouvre sur son **objectif** (« 🎯 Objectif » : le
+   travail à réaliser — « 7 dégaines avec au plus 1 erreur Pieds — 0/3
+   réussite(s) déjà comptée(s) », « 7/12 compétence(s) encore à réussir (note
+   3) »…), puis sur sa **consigne** (« 📋 Ta consigne », texte du prof propre à
+   ce niveau ; rien s'il n'y en a pas). Pour le grimpeur,
    dégaines + score erreur (départ à 9, descend) + cotation (si besoin), avec le
    **compteur de réussites** rappelé au-dessus (« 2/3 — encore 1 pour valider »).
    Sur le **Jaune** (niveau découverte), la saisie se limite au **nombre de
@@ -370,7 +418,7 @@ s'adapte seule au nombre de niveaux.
    (« 7/12 notée(s) · 5 maîtrisée(s) ») ; chaque compétence qui a une ressource
    porte un **bouton 💡**, et une note **1** ou **2** fait apparaître sous les
    boutons un rappel « 💡 Pas sûr ? Aide + vidéo ».
-6. **Validation** → **envoi anonyme** vers Firebase, puis **confirmation**
+5. **Validation** → **envoi anonyme** vers Firebase, puis **confirmation**
    (rappel de la progression mise à jour). Un contrat grimpeur déjà réussi
    affiche **« 2/3 réussite(s) comptée(s) — encore 1 pour valider »**, et le
    passage sur un niveau découverte affiche les dégaines atteintes, le **record**
@@ -378,7 +426,7 @@ s'adapte seule au nombre de niveaux.
    « échelle » refusé liste explicitement les **compétences à améliorer**
    (« À améliorer pour valider »), puis — pour celles qui ont une ressource — le
    panneau **« 💡 Pour t'aider »** (note, texte d'aide, bouton vers la vidéo).
-7. **Enchaînement** : après un envoi, le bouton « ➡️ Contrat suivant » ouvre
+6. **Enchaînement** : après un envoi, le bouton « ➡️ Contrat suivant » ouvre
    directement le niveau suivant (aussi après un passage sur le Jaune) ; pour
    les contrats « échelle », seules les compétences **déjà maîtrisées (note 3)**
    sont reprises (bandeau ambre, bouton « Tout effacer ») — une note 1 ou 2 doit
@@ -390,7 +438,7 @@ dès sa réception : il ne peut plus rester vide si rien n'a été transmis.
 Si le professeur **invalide** une réussite, elle **ne compte plus** : le compteur
 du sous-niveau redescend (2/3), le kiosk le **re-verrouille** s'il n'atteint plus
 le seuil et affiche un **bandeau ambre** « ⚠️ Niveau à revalider » (écrans
-« Ma progression » et « Choisis ta couleur »). L'élève refait le contrat ; la
+« Tes rôles » et « Choisis ta couleur »). L'élève refait le contrat ; la
 nouvelle réussite **remplace** l'ancienne et le bandeau disparaît de lui-même
 (aucune action du prof n'est nécessaire).
 
@@ -434,8 +482,8 @@ nouvelle réussite **remplace** l'ancienne et le bandeau disparaît de lui-même
   évaluation **invalidée** par le professeur ajoute une alerte ambre
   **« ⚠️ N à revalider »** sur la carte, pour reprendre cet élève en priorité.
 - **Clic sur un élève** : fiche détaillée avec, **par rôle**, le badge atteint,
-  les **compteurs x/3 de chaque sous-niveau déjà tenté** (« Vert N°2 · 2/3 »,
-  « Vert N°1 · ✓ 3/3 ») et, pour le **Jaune**, le nombre de **passages** et le
+  les **compteurs x/3 de chaque sous-niveau déjà tenté** (« Bleu N°2 · 2/3 »,
+  « Bleu N°1 · ✓ 3/3 ») et, pour le **Jaune**, le nombre de **passages** et le
   **record de dégaines** (« 4 pass. · record 6 »). Puis **toutes les évaluations
   de la séance en cours** — réussies **et** en échec, la plus récente d'abord :
   couleur, contrat, séance, score parlant (ou nombre de compétences pour un
@@ -461,7 +509,11 @@ Fichiers (dossier `src/js/modules/escalade/`) :
   (`competencesCatalogue()`) et fabriques utilisées par le panneau prof
   (`nouveauNiveauDefaut()`, `nouvelleCompetenceDefaut()`), plus
   `normaliserConfigContrats()` (complète une config ancienne : seuil de
-  réussites, contrat « découverte », consigne, aides, vidéos et documents).
+  réussites, contrat « découverte », consigne, aides, vidéos et documents) et
+  `migrerRolesContreAssureur()`, appelée par celle-ci : une maquette antérieure
+  qui range encore l'Orange dans l'assureur reçoit le rôle
+  `contre-assureur` **à la lecture** (kiosk, prof, Live et TV), sans réécriture
+  sur Firebase.
 - `escalade-contrats-core.js` — logique pure (score parlant, validation,
   compteur de réussites `nbReussites()` / `contratValide()` / `seuilContrat()`,
   badge `contratAtteint()`, `evaluationCompte()` = règle de validité unique,
@@ -481,3 +533,158 @@ Fichiers (dossier `src/js/modules/escalade/`) :
 
 **RGPD** : aucun nom/prénom ne transite sur Firebase — seul un **code anonyme**
 circule ; les données nominatives restent en **localStorage** (appareil du prof).
+
+## 7. Version autonome « Escalade – Contrats »
+
+Deux pages autonomes permettent de partager le module sans exposer tout EPS-Arena :
+
+- `contrats.html` — espace professeur minimal :
+  - Admin réduit : import **SIECLE / INE**, import **ZIP photos iDoceo**,
+    import **CSV iDoceo**, **export Excel** (élèves + résultats), sauvegarde /
+    restauration JSON locale, **classe fictive** de test ;
+  - classes + code prof, bouton **Transmettre**, panneau Contrats existant,
+    **Live** (mur des badges) et **TV** (répartition par couleurs).
+- `contrats-eleve.html` — kiosk minimal : choix de la classe puis pavé du code
+  personnel, avec le kiosk Contrats existant.
+
+Coques JavaScript : `src/js/contrats/prof.js` et `src/js/contrats/eleve.js`.
+Elles réutilisent **sans modification** `escalade-contrats-prof.js`,
+`escalade-contrats-kiosk.js`, `escalade-contrats-live.js`,
+`escalade-contrats-tv.js` et les services `admin / import / export / sync`.
+
+**Transport nominal** : Firebase, comme le projet principal. Le code prof par
+défaut est `CONTRATS` (données de démonstration isolées) ; saisir son code
+habituel retrouve les classes et configurations déjà transmises.
+Le **transport de secours** (QR + veilleur) est décrit au §8.
+
+**Lien de session (QR / favori)** :
+`contrats-eleve.html?rne=<RNE>&prof=<code>&classe=<classe>` — le RNE est posé
+dans `localStorage` avant le chargement des modules Firebase, le kiosk démarre
+directement sur la classe indiquée.
+
+**Classe fictive** : bouton `🧪 Classe fictive` (prof) → crée `Démo-Contrats`
+(ou `Démo-Contrats-2`, …) avec des élèves fictifs, des codes 1..N, publie
+`active_classes` et la configuration par défaut pour le kiosk.
+
+**Déploiement minimal** (URL séparée) : les trois pages HTML
+(`contrats.html`, `contrats-eleve.html`, `contrats-veilleur.html`), `sw.js`
+(à la **racine**, à côté des pages), `src/js/config`, `src/js/core`,
+`src/js/services`, `src/js/modules/escalade`, `src/js/contrats`,
+`src/js/ui/eleve/saisie-code-kiosk.js`, `libs/xlsx.full.min.js`,
+`assets/contrats/` et `hub-icon.svg`. Aucun autre module (carnet, danse,
+badminton, etc.) n'est importé par ces pages. `.gitlab-ci.yml` copie déjà cet
+ensemble dans `public/` — sans `sw.js` ni les pages Contrats, le QR n'est pas
+scannable et l'offline est mort.
+
+## 8. Transport « deux vitesses » : Firebase, QR de secours, veilleur, Grist
+
+### Pourquoi
+
+Un navigateur **ne peut pas écouter sur un port** : il n'existe pas de « hub »
+local. Les deux seules alternatives étaient un **serveur WebRTC** (lourd, et
+fragile sur un Wi-Fi scolaire qui isole les clients) ou un **serveur Node**
+(inutilisable pour la majorité des collègues). Les deux ont été écartées.
+
+Le mur, lui, n'a souvent **aucun réseau**. Or Firebase hors ligne ne prévient
+pas : `push()` / `set()` **ne rejettent pas** — le SDK met l'écriture en file
+locale et la rejoue à la reconnexion. Si l'onglet est fermé avant, la donnée
+disparaît **sans aucun signal**. Seul `.info/connected` dit la vérité sur l'état
+réel du canal, et c'est lui qui pilote le module.
+
+### Vitesse 1 — Firebase (temps réel)
+
+Inchangée : le kiosk écrit `{classe}/escalade-contrats/evaluations/<id>`.
+Nouveauté : le nœud est nommé par un **`id` généré par le kiosk**
+(`creerIdEvaluation()`), et non plus par un `push()`. C'est la clé
+d'**idempotence** de tout le dispositif : rejouer la même évaluation réécrit le
+même nœud au lieu de créer un doublon.
+
+### Vitesse 2 — QR de secours (kiosk)
+
+Quand `.info/connected` est faux (ou que l'écriture échoue), l'écran de saisie
+n'affiche plus la confirmation mais **« 📤 Fais scanner ce code »** :
+
+- un QR code contient l'évaluation **anonyme**, exactement les champs déjà
+  envoyés à Firebase (`code`, `role`, `contrat`, `notes`, `degaines`, `erreurs`,
+  scores, `seance`…) **plus** la `classe`, le `profCode` et l'`id` ;
+- sous le QR, un `<details>` donne le **payload en clair** (saisie manuelle si
+  la caméra refuse) ;
+- l'écran reste affiché jusqu'à ce qu'un humain clique « ✅ C'est scanné —
+  continuer » : c'est la seule preuve de l'évaluation à cet instant ;
+- le payload fait ~250 caractères (QR version ~11 en correction M), lisible à
+  20 cm sur une tablette.
+
+Format : `EA1|` + JSON compact à clés courtes (`src/js/services/qr-evaluation.js`).
+Le préfixe versionné permet de faire évoluer le contenu sans casser un
+téléphone qui aurait une page en cache ; un QR inconnu est ignoré en silence.
+
+### Le téléphone « veilleur » (`contrats-veilleur.html`)
+
+Page à part, ouverte sur le téléphone du professeur, **branché et écran allumé** :
+
+- **caméra** : `BarcodeDetector` natif s'il existe (Chrome Android), sinon
+  **jsQR** (iOS / Firefox). Boucle de scan à 180 ms ;
+- **anti-veille** : `navigator.wakeLock.request('screen')`, redemandé au retour
+  de l'onglet au premier plan (le verrou est relâché dès qu'il passe en
+  arrière-plan ; certains Android coupent aussi le Wi-Fi en veille profonde —
+  d'où la règle « branché + écran allumé ») ;
+- **accumulation** dans **IndexedDB** (`EPS_Arena_VeilleurDB`) : la file survit à
+  un rafraîchissement, à une coupure de batterie, à une perte de réseau ; un
+  même `id` n'entre jamais deux fois ;
+- **compteurs** « collectés / en attente / envoyés », liste de la file, **bip +
+  vibration** à chaque scan (le professeur ne regarde pas l'écran) ;
+- **renvoi** automatique dès que la connexion revient, plus un bouton manuel.
+  Le renvoi s'arrête net si le canal retombe : une évaluation n'est marquée
+  « envoyée » que si `.info/connected` est vrai au moment de l'écriture ;
+- **export JSON** de la file, filet de sécurité si Firebase reste injoignable
+  en fin de séance.
+
+### Service worker (`sw.js`)
+
+Sans lui, « offline » n'était qu'un mot : chaque rechargement du kiosk exigeait
+le réseau, et le QR ne pouvait même pas s'afficher (librairie QR depuis un CDN).
+`sw.js` (racine, portée `/`, **réseau d'abord, cache en secours**) met en cache
+tout ce qui a été chargé une fois — pages, modules, `qrcodejs`, `jsQR`,
+`tailwind` — sans liste de fichiers à maintenir. En navigation hors ligne il
+ressert la coque du kiosk, qui reconstruit son état depuis `localStorage`.
+
+### Vitesse 3 — Grist (archive de fin de séance)
+
+Bouton **🗄️ Archiver (Grist)** dans `contrats.html`. Le principe est celui de
+`src/js/services/archive-service.js` : Firebase reste le temps réel, Grist ne
+reçoit qu'un **instantané nominatif de fin de séance**
+(`normaliserContrats()` : établissement, prof, classe, élève, code, rôle,
+contrat, réussite, décision du professeur, score parlant, dégaines, notes
+aplaties, séance, horodatage). **Le nom n'apparaît que là** : Firebase ne
+contient toujours que des codes anonymes.
+
+Sans configuration Grist (`localStorage['eps_arena_grist']` ou
+`window.EPS_ARENA_CONFIG.grist`), le service propose une saisie unique puis
+bascule sur un **export Excel** : le professeur ne perd jamais ses résultats.
+Le jeton étant visible d'un pur frontend, **n8n** reste la voie prévue pour le
+masquer (proxy d'API) ; en attendant, ne jamais versionner de jeton.
+
+### Contraintes à connaître
+
+- **HTTPS obligatoire** pour la caméra et le service worker : GitLab Pages
+  convient, une IP de LAN en `http://` **ne donnera pas** accès à la caméra
+  (le scan manuel par payload reste possible).
+- **Même origine** pour les pages et `sw.js` : c'est ce qui rend le QR
+  scannable (URL joignable par les téléphones) et l'offline réel.
+- Un QR scanné deux fois, ou reçu à la fois en ligne et par le veilleur, ne
+  compte **jamais** deux fois : tout repose sur l'`id`.
+
+### Vérifications automatisées
+
+- `node --check` sur les modules (`escalade-contrats-*.js`, `prof.js`,
+  `veilleur.js`, `sw.js`) ;
+- aller-retour encode/décode du payload (9 cas : champs, version, QR étranger,
+  tronqué, incomplet, longueur) ;
+- E2E Chrome headless (CDP brut, sans dépendance) : coupure réseau → QR affiché
+  et décodé, « C'est scanné » → confirmation, file du veilleur (ajout, doublon,
+  persistance après rechargement, refus de renvoi hors ligne), service worker
+  enregistré en portée racine, normalisation Grist nominative et plate,
+  **ressourcethèque** (bouton ambre au-dessus des cartes de « Tes rôles », vue
+  tous rôles groupée, aide d'un autre rôle ouvrable, retours vers l'écran
+  d'origine et vue limitée au rôle).
+

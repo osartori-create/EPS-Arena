@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
+    <title>Escalade – Contrats | Professeur</title>
+    <link rel="icon" href="hub-icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="hub-icon.svg">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="./libs/xlsx.full.min.js"></script>
+    <script src="./src/js/config/config.local.js"></script>
+    <style>
+        body { background: #f1f5f9; color: #0f172a; font-family: sans-serif; }
+        .tab-active { border-bottom: 4px solid #3b82f6; color: #3b82f6 !important; font-weight: 900; }
+        .btn { padding: 10px 16px; border-radius: 12px; font-weight: 800; border: none; cursor: pointer; transition: transform 0.1s; }
+        .btn:active { transform: scale(0.97); }
+        .btn-primary { background: #3b82f6; color: white; }
+
+        /* ==== THÈME CLAIR — lisibilité plein soleil (aligné sur maitre.html) ==== */
+        html { font-size: 17px; }
+        [class*="bg-slate-900"] { background-color: #f1f5f9 !important; }
+        [class*="bg-slate-800"] { background-color: #ffffff !important; }
+        [class*="bg-slate-700"] { background-color: #e2e8f0 !important; }
+        [class*="bg-slate-600"] { background-color: #cbd5e1 !important; }
+        [class*="bg-slate-950"].text-white,
+        [class*="bg-slate-950"] .text-white { color: #ffffff !important; }
+        .text-white { color: #0f172a !important; }
+        .text-slate-100, .text-slate-200 { color: #0f172a !important; }
+        .text-slate-300 { color: #1e293b !important; }
+        .text-slate-400 { color: #475569 !important; }
+        [class*="bg-blue-"].text-white,
+        [class*="bg-emerald-"].text-white,
+        [class*="bg-green-"].text-white,
+        [class*="bg-red-"].text-white,
+        [class*="bg-indigo-"].text-white,
+        [class*="bg-amber-"].text-white,
+        [class*="bg-orange-"].text-white,
+        [class*="bg-rose-"].text-white,
+        [class*="bg-pink-"].text-white,
+        [class*="bg-cyan-"].text-white,
+        [class*="bg-purple-"].text-white,
+        [class*="bg-teal-"].text-white,
+        [class*="bg-lime-"].text-white,
+        [class*="bg-fuchsia-"].text-white,
+        [class*="bg-sky-"].text-white,
+        [class*="bg-violet-"].text-white,
+        [class*="bg-yellow-"].text-white { color: #ffffff !important; }
+        .border-slate-600, .border-slate-700, .border-slate-800, .border-slate-900 { border-color: #e2e8f0 !important; }
+        .border-slate-500 { border-color: #cbd5e1 !important; }
+        .text-\[9px\], .text-\[10px\], .text-\[11px\] { font-size: 12px !important; line-height: 1rem !important; }
+    </style>
+</head>
+<body class="min-h-screen">
+
+    <header class="flex flex-wrap justify-between items-center gap-3 border-b border-slate-700 px-4 py-3 bg-white">
+        <div class="flex items-center gap-3">
+            <h1 class="text-xl font-black text-blue-500 italic">⛰️ Escalade – Contrats</h1>
+            <span class="text-[11px] font-bold uppercase text-slate-400">Version autonome · professeur</span>
+        </div>
+        <div class="flex items-center gap-3 flex-wrap">
+            <span id="connDot" class="w-3 h-3 rounded-full bg-slate-400"></span>
+            <span id="connLabel" class="text-[11px] font-bold uppercase text-slate-500">Connexion…</span>
+            <a href="contrats-eleve.html" target="_blank" rel="noopener"
+               class="bg-indigo-600 text-xs uppercase font-black px-3 py-2 rounded-xl text-white">📱 Ouvrir le kiosk</a>
+            <a href="contrats-veilleur.html" target="_blank" rel="noopener"
+               class="bg-amber-600 text-xs uppercase font-black px-3 py-2 rounded-xl text-white">📡 Veilleur</a>
+        </div>
+    </header>
+
+    <div class="px-4 py-3 bg-white border-b border-slate-700 flex flex-wrap items-end gap-3">
+        <div>
+            <label for="contratsProfCode" class="block text-[10px] font-black uppercase text-slate-500 mb-1">Code prof</label>
+            <input type="text" id="contratsProfCode" placeholder="Code prof"
+                   class="bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-black text-white w-32">
+        </div>
+        <div>
+            <label for="selectClasse" class="block text-[10px] font-black uppercase text-slate-500 mb-1">Classe</label>
+            <select id="selectClasse" class="bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm font-black text-blue-500 outline-none min-w-[11rem]">
+                <option value="">-- Choisir la classe --</option>
+            </select>
+        </div>
+        <div class="flex items-end gap-2 flex-wrap">
+            <input type="text" id="inputNouvelleClasse" placeholder="ex : 306"
+                   class="bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-bold text-white w-28">
+            <button id="btnAddClasse" class="btn btn-primary text-xs uppercase">+ Classe</button>
+            <button id="btnClasseFictive" class="bg-fuchsia-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-fuchsia-400">🧪 Classe fictive</button>
+            <button id="btnTransmettre" class="bg-emerald-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-emerald-400">📡 Transmettre</button>
+            <button id="btnArchiverGrist" class="bg-slate-700 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-slate-500">🗄️ Archiver (Grist)</button>
+        </div>
+        <span id="adminStatut" class="text-xs font-bold text-slate-500 ml-auto"></span>
+    </div>
+
+    <nav class="px-4 bg-white border-b border-slate-700 flex gap-1 flex-wrap">
+        <button data-contrats-tab="admin" class="px-4 py-3 text-xs font-black uppercase text-slate-600">🏫 Classe</button>
+        <button data-contrats-tab="contrats" class="px-4 py-3 text-xs font-black uppercase text-slate-600">⚙️ Contrats</button>
+        <button data-contrats-tab="live" class="px-4 py-3 text-xs font-black uppercase text-slate-600">📊 Live</button>
+        <button data-contrats-tab="tv" class="px-4 py-3 text-xs font-black uppercase text-slate-600">📺 TV</button>
+    </nav>
+
+
+    <main class="p-4 space-y-4">
+
+        <!-- ONGLET CLASSE : admin minimal -->
+        <section id="tab-admin" class="space-y-4">
+            <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+                <h3 class="font-black text-amber-500 uppercase text-sm mb-1">⚙️ Identité</h3>
+                <p class="text-xs text-slate-400 mb-3">
+                    La version partagée utilise le même Firebase que EPS-Arena. Un code prof dédié
+                    (<b>CONTRATS</b> par défaut) isole les données de démonstration de ton espace habituel.
+                </p>
+                <div class="flex flex-wrap items-center gap-3">
+                    <label for="rneAffichage" class="text-xs font-bold uppercase text-slate-500">Établissement (RNE)</label>
+                    <input type="text" id="rneAffichage" disabled placeholder="RNE"
+                           class="bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-xs font-bold text-slate-500 w-28 cursor-not-allowed">
+                    <button id="btnChangerRNE" class="bg-slate-700 px-4 py-2 rounded-xl font-black text-xs uppercase text-white">✏️ Modifier</button>
+                </div>
+            </div>
+
+            <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+                <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                    <div>
+                        <h3 class="font-black text-blue-500 uppercase text-sm">👥 Élèves</h3>
+                        <p class="text-xs text-slate-400">Noms, photos et codes restent sur cet appareil (localStorage + IndexedDB).</p>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button id="btnImportINE" class="btn btn-primary text-xs uppercase">📋 Liste élèves (SIECLE / INE)</button>
+                        <button id="btnImportZIP" class="btn btn-primary text-xs uppercase">📸 Import ZIP photos</button>
+                        <input type="file" id="contratsZipFile" accept=".zip" class="hidden">
+                        <button id="btnImportIDoceo" class="btn btn-primary text-xs uppercase">📥 Import iDoceo (CSV)</button>
+                        <button id="btnExportExcel" class="bg-emerald-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-emerald-400">📊 Export Excel</button>
+                        <button id="btnRefreshEleves" class="bg-slate-700 px-4 py-2 rounded-xl font-black text-xs uppercase text-white">🔄 Actualiser</button>
+                        <button id="btnPurgeEleves" class="bg-red-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-red-400">🗑 Vider la classe</button>
+                    </div>
+                </div>
+                <p id="contratsEleveCount" class="text-xs font-black uppercase text-slate-500 mb-3"></p>
+                <div id="contratsEleveList" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3"></div>
+            </div>
+
+            <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+                <h3 class="font-black text-indigo-500 uppercase text-sm mb-1">💾 Sauvegarde locale</h3>
+                <p class="text-xs text-slate-400 mb-3">
+                    Exporte toutes les données locales (classes, élèves, codes, résultats) dans un fichier JSON.
+                    Les <b>photos</b> (IndexedDB) ne sont pas incluses : réimporte le ZIP si besoin.
+                </p>
+                <div class="flex flex-wrap gap-2">
+                    <button id="btnExportBackup" class="bg-indigo-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-indigo-400">📤 Télécharger la sauvegarde</button>
+                    <button id="btnImportBackup" class="bg-amber-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-amber-400">📥 Restaurer une sauvegarde</button>
+                    <input type="file" id="contratsBackupFile" accept=".json" class="hidden">
+                </div>
+            </div>
+        </section>
+
+        <!-- ONGLET CONTRATS : panneau prof existant -->
+        <section id="tab-contrats" class="hidden">
+            <div id="viewEscaladeSettings">
+                <div id="contrats-prof-container" class="space-y-4"></div>
+            </div>
+        </section>
+
+        <!-- ONGLET LIVE -->
+        <section id="tab-live" class="hidden">
+            <div id="contrats-live-container"></div>
+        </section>
+
+        <!-- ONGLET TV -->
+        <section id="tab-tv" class="hidden">
+            <div class="flex justify-end mb-3">
+                <button id="btnTvFullscreen" class="bg-slate-800 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border border-slate-600">⛶ Plein écran</button>
+            </div>
+            <div id="contrats-tv-container" class="bg-white rounded-2xl border border-slate-300 p-4 min-h-[70vh]"></div>
+        </section>
+    </main>
+
+    <script type="module">
+        import { initContratsPage } from './src/js/contrats/prof.js';
+        initContratsPage();
+    </script>
+</body>
+</html>
+

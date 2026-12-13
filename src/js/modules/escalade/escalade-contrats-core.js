@@ -246,7 +246,7 @@ export function meilleureDegaines(evaluations, contratId) {
 
 /**
  * Fiche d'affichage d'un contrat : couleur, numéro dans sa couleur et suffixe
- * (« Vert N°2 »). Source unique pour le kiosk, le Live, le prof et la TV.
+ * (« Bleu N°2 »). Source unique pour le kiosk, le Live, le prof et la TV.
  * @returns {{ contrat:Object, numero:number, suffixe:string, couleur:string, label:string }}
  */
 export function ficheContrat(contrats, contrat) {

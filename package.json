@@ -1,0 +1,14 @@
+{
+  "name": "eps-arena",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PWA statique pour les professeurs d'EPS (aucun build, aucune dépendance runtime).",
+  "type": "module",
+  "scripts": {
+    "verify": "node tools/verifier-syntaxe.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

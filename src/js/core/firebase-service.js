@@ -8,25 +8,60 @@
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/9.1.3/firebase-app.js";
 import { getDatabase, ref, onValue, push, set, update, remove } from "https://www.gstatic.com/firebasejs/9.1.3/firebase-database.js";
-import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/9.1.3/firebase-auth.js";
+import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/9.1.3/firebase-auth.js";
 import { FIREBASE_CONFIG, getRNE, getEtabPath, assurerRNE } from "../config/firebase-config.js";
 
 const app = initializeApp(FIREBASE_CONFIG);
 export const db = getDatabase(app);
 export { ref, onValue, push, set, update, remove };
 
-// Connexion anonyme automatique : sécurise la Realtime Database avec des
-// règles "auth != null" tout en laissant l'accès libre aux kiosks (aucun mot de passe).
-const auth = getAuth(app);
+// Instance d'authentification unique du projet. Les autres modules (auth-service,
+// groupe-session) l'importent d'ici : un seul getAuth() par page, donc une seule
+// session persistée (localStorage de Firebase, clé « firebase:authUser:… »).
+export const auth = getAuth(app);
 
-// Top-level await : on attend la fin de l'authentification avant que les
-// autres modules (qui importent firebase-service.js) ne puissent lire/écrire.
-// Cela évite les "PERMISSION_DENIED" transitoires quand les règles exigent auth != null.
-try {
-    await signInAnonymously(auth);
-    console.log('[Firebase] Connexion anonyme réussie');
-} catch (err) {
-    console.warn('[Firebase] Connexion anonyme impossible :', err);
+/**
+ * Attend le premier état d'authentification (session restaurée depuis le
+ * navigateur, ou null si aucune). `onAuthStateChanged` se déclenche une fois la
+ * restauration terminée : lire `auth.currentUser` juste après `getAuth()` est
+ * trop tôt, la restauration est asynchrone.
+ */
+function attendreEtatAuthInitial() {
+    return new Promise((resolve) => {
+        const desabonner = onAuthStateChanged(auth, (utilisateur) => {
+            desabonner();
+            resolve(utilisateur);
+        });
+    });
+}
+
+// ════════════════════════════════════════════════════════════════
+//  AMORÇAGE DE LA SESSION
+// ════════════════════════════════════════════════════════════════
+//  1. Une session persistée (enseignant ou compte de groupe) est
+//     restaurée : on n'y touche surtout pas. Un signInAnonymously
+//     écraserait le compte connecté et couperait l'accès aux données.
+//  2. Sinon seulement, on ouvre une session anonyme : c'est le mode
+//     historique des kiosks (règles « auth != null »).
+//
+//  Top-level await : les modules qui importent ce fichier attendent la fin
+//  de l'amorçage, ce qui évite les PERMISSION_DENIED transitoires.
+const utilisateurPersistant = await attendreEtatAuthInitial();
+
+if (utilisateurPersistant) {
+    console.log('[Firebase] Session restaurée :', utilisateurPersistant.email ? 'compte enseignant/groupe' : 'compte anonyme');
+} else {
+    try {
+        await signInAnonymously(auth);
+        console.log('[Firebase] Connexion anonyme réussie');
+    } catch (err) {
+        console.warn('[Firebase] Connexion anonyme impossible :', err);
+    }
+}
+
+/** Vrai si la session courante est un vrai compte (enseignant ou groupe). */
+export function estCompteNomme() {
+    return !!(auth.currentUser && auth.currentUser.email);
 }
 
 // Ré-export des helpers de configuration (source unique du RNE).

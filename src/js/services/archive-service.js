@@ -286,6 +286,79 @@ export function normaliserBlocContest(classe, validations = {}) {
 }
 
 /**
+ * Normalise les CONTRATS d'escalade en lignes « élève × contrat ».
+ *
+ * C'est ici, et seulement ici, que la correspondance code anonyme -> nom est
+ * résolue. Principe « deux vitesses » assumé :
+ *   - le temps réel (Firebase) ne contient que des codes anonymes ;
+ *   - l'archive longue durée (Grist) est nominative, parce qu'un bilan d'EPS
+ *     doit pouvoir être relu par un professeur.
+ *
+ * @param {string} classe
+ * @param {Array}  resultats - évaluations consolidées (lireResultatsLocaux)
+ * @param {Array}  eleves    - élèves de la classe (nom, prenom, codeAutoEval)
+ * @param {object} config    - config contrats (rôles / contrats) pour les libellés
+ * @returns {Array<object>} lignes plates, compatibles REST Grist (aucune valeur imbriquée)
+ */
+export function normaliserContrats(classe, resultats = [], eleves = [], config = null) {
+    const parCode = {};
+    (eleves || []).forEach(e => {
+        if (e && e.codeAutoEval !== undefined && e.codeAutoEval !== null) {
+            parCode[String(e.codeAutoEval)] = e;
+        }
+    });
+
+    const infoContrat = (roleId, contratId) => {
+        const role = (config?.roles || []).find(r => r && r.id === roleId) || null;
+        const contrat = (role?.contrats || []).find(c => c && c.id === contratId) || null;
+        return {
+            role_label: role?.label || roleId || '',
+            contrat_label: contrat?.label || '',
+            contrat_titre: contrat?.titre || '',
+            couleur: contrat?.couleur || '',
+            mode: contrat?.mode || ''
+        };
+    };
+
+    return (resultats || [])
+        .filter(r => r && r.code !== undefined && r.code !== null)
+        .map(r => {
+            const eleve = parCode[String(r.code)] || null;
+            const info = infoContrat(r.role, r.contrat);
+
+            // Les notes par compétence sont un objet : Grist attend des valeurs
+            // scalaires, on les aplatit en « compet:note ».
+            const notes = (r.notes && typeof r.notes === 'object')
+                ? Object.entries(r.notes).map(([cle, valeur]) => `${cle}:${valeur}`).join(' ')
+                : '';
+
+            return {
+                etablissement: getRNE(),
+                prof: getProfCode(),
+                classe,
+                activite: 'contrats-escalade',
+                eleve_id: eleve ? eleve.id : null,
+                nom: eleve ? eleve.nom : '',
+                prenom: eleve ? eleve.prenom : '',
+                code: String(r.code),
+                role: info.role_label,
+                contrat: `${info.contrat_label}${info.contrat_titre ? ' · ' + info.contrat_titre : ''}`.trim(),
+                couleur: info.couleur,
+                mode: info.mode,
+                reussi: r.valide === true,
+                decision_prof: r.valideParProf === true ? 'validée' : (r.valideParProf === false ? 'invalidée' : ''),
+                score_parlant: r.scoreParlant ?? null,
+                degaines: r.degaines ?? null,
+                erreurs: r.erreurs ?? null,
+                cotation: r.cotationChiffre ? `${r.cotationChiffre}${r.cotationLettre || ''}` : '',
+                notes: notes || null,
+                seance: r.seance ?? null,
+                horodatage: new Date(r.timestamp || Date.now()).toISOString()
+            };
+        });
+}
+
+/**
  * Normaliseur GÉNÉRIQUE de secours : aplatit une liste d'objets en y
  * injectant les métadonnées (établissement, prof, classe, activité).
  * Chaque entrée conserve tous ses champs d'origine.

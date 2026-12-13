@@ -71,59 +71,6 @@ function echapperHTML(txt) {
 // ouvert, sinon chaque clic refermerait le niveau en cours d'édition.
 let blocsOuverts = new Set();
 
-// Migration v2 : le contre-assureur (Orange) devient un RÔLE À PART, en
-// parallèle de l'assureur (Vert → Bleu → Rouge → Noir). Deux maquettes sont
-// concernées :
-//  · la maquette « 4 niveaux » où l'Orange était encore le 1er niveau de
-//    l'assureur ;
-//  · la maquette d'origine (5 niveaux dont Vert, sans aucun titre).
-// Un kiosk resté sur l'une de ces maquettes afficherait un rôle manquant ou un
-// Orange mal placé : on rétablit les deux rôles. Rien n'est écrit sur Firebase
-// tant que le prof ne clique pas « Transmettre ».
-let migrationAssureur = false;
-
-// Exportée pour être vérifiable hors interface (harnais de test) : la
-// migration ne touche que la config en mémoire, elle n'écrit rien.
-export function migrerConfig(cfg) {
-    if (!configValide(cfg)) return cfg;
-
-    const defauts = construireConfigContratsDefaut().roles;
-    const roleDefaut = defauts.find(r => r.id === 'assureur');
-    const contreDefaut = defauts.find(r => r.id === 'contre-assureur');
-
-    const role = cfg.roles.find(r => r && r.id === 'assureur');
-    const dejaSepare = cfg.roles.some(r => r && r.id === 'contre-assureur');
-    const contrats = Array.isArray(role?.contrats) ? role.contrats : null;
-
-    // Orange encore rattaché à l'assureur : c'est l'ancienne maquette.
-    const orangeDansAssureur = !!contrats && contrats.some(c => c && c.id === 'orange');
-    // Maquette d'origine : un Vert, aucun titre de niveau.
-    const ancienneMaquette = !!contrats
-        && contrats.some(c => c && c.id === 'vert')
-        && contrats.every(c => !c.titre);
-
-    if (dejaSepare && !orangeDansAssureur && !ancienneMaquette) return cfg;
-
-    // 1. Le rôle contre-assureur (Orange) est créé une seule fois, juste après
-    //    le grimpeur (l'ordre des rôles est celui du kiosk).
-    if (!dejaSepare) {
-        const idxGrimpeur = cfg.roles.findIndex(r => r && r.id === 'grimpeur');
-        cfg.roles.splice(idxGrimpeur >= 0 ? idxGrimpeur + 1 : 0, 0, {
-            ...contreDefaut,
-            contrats: contreDefaut.contrats
-        });
-    }
-
-    // 2. L'assureur retrouve ses 4 niveaux (Vert, Bleu, Rouge, Noir).
-    if (role) {
-        if (orangeDansAssureur || ancienneMaquette) role.contrats = roleDefaut.contrats;
-        if (!role.label) role.label = roleDefaut.label;
-    }
-
-    migrationAssureur = true;
-    return cfg;
-}
-
 // ============================================================
 // INITIALISATION
 // ============================================================
@@ -160,7 +107,7 @@ export function initContratsProf(classe) {
 
     configListener = listenContratsConfig(classe, (data) => {
         // `{}` (config jamais enregistrée) ou config incomplète -> défaut.
-        config = configValide(data) ? migrerConfig(data) : construireConfigContratsDefaut();
+        config = configValide(data) ? data : construireConfigContratsDefaut();
         classeConfig = classe;
         resultats = lireResultatsClasse(classe);
         afficherInterface();
@@ -333,15 +280,6 @@ function renderConfig() {
 
     el.innerHTML = `
         <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-4">
-            ${migrationAssureur ? `
-            <div class="bg-amber-900/40 border border-amber-700 rounded-xl p-3">
-                <p class="text-xs font-black text-amber-300">🔄 Contrats mis à jour : deux rôles séparés</p>
-                <p class="text-[11px] text-amber-200/90">
-                    Le <b>contre-assureur</b> (Orange) devient un rôle à part entière, en parallèle de
-                    l'<b>assureur</b> (Vert → Bleu → Rouge → Noir). Validation « toutes les compétences notées 3 ».
-                    Clique sur <b>📡 Transmettre</b> pour envoyer aux iPads.
-                </p>
-            </div>` : ''}
             <div class="grid grid-cols-3 gap-3">
                 <div>
                     <label class="text-xs font-bold text-slate-400 uppercase">Nb dégaines max (sommet)</label>
@@ -1353,7 +1291,7 @@ window.contratsTransmettre = async function(classe, options = {}) {
         let cfg = config;
         if (classeConfig !== cible || !configValide(cfg)) {
             const stockee = await getContratsConfigSnapshot(cible);
-            cfg = configValide(stockee) ? migrerConfig(stockee) : construireConfigContratsDefaut();
+            cfg = configValide(stockee) ? stockee : construireConfigContratsDefaut();
         }
         if (cible === currentClasse) {
             config = cfg;
@@ -1366,11 +1304,6 @@ window.contratsTransmettre = async function(classe, options = {}) {
         await set(ref(db, `${baseProf}/${cible}/config`), { activite: 'escalade-contrats' });
         // 3. La classe devient visible dans le sélecteur du kiosk.
         await set(ref(db, `${baseProf}/active_classes/${cible}`), true);
-        // La maquette est désormais publiée : le bandeau de migration n'a plus lieu d'être.
-        if (migrationAssureur) {
-            migrationAssureur = false;
-            afficherInterface();
-        }
         if (!silencieux) alert('✅ Contrats transmis aux iPads !');
         return { ok: true, classe: cible };
     } catch (err) {

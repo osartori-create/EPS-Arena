@@ -1,6 +1,7 @@
 // src/js/ui/eleve/eleve-app.js
 import { getEtab, db, ref, onValue, push, assurerRNE } from '../../core/firebase-service.js';
 import { getPerformancePath } from '../../core/firebase-service.js';
+import { preparerSessionGroupe } from '../../core/groupe-session.js';
 import { calculateClimbingPoints, BAREME } from '../../modules/escalade/escalade-calculations.js';
 import { BAREME_ESCALADE } from '../../config/constants.js';
 import { initEscaladeKiosk, sendEscalade as sendEscaladeAction } from '../../modules/eleve/escalade-kiosk.js';
@@ -57,6 +58,9 @@ const btnBackTerrain = document.getElementById('btn-back-terrain');
 export async function initApp() {
     // ✅ DÉTECTION MODE CROSS KIOSK (URL paramétrée)
     const params = new URLSearchParams(window.location.search);
+    // Jumelage éventuel de l'iPad (compte de groupe). Doit précéder la saisie
+    // du RNE : si le compte apporte déjà (RNE, code prof), il n'y a rien à saisir.
+    await preparerSessionGroupe();
     // ✅ Saisie du RNE au premier lancement (isolation par établissement)
     await assurerRNE();
     const mode = params.get('mode');

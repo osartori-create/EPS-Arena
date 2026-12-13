@@ -1,0 +1,37 @@
+{
+  "rules": {
+    "owners": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+
+    "claims": {
+      "$rne": {
+        "$code": {
+          ".read": "auth != null",
+          ".write": "auth != null && (!data.exists() || data.val() === auth.uid)"
+        }
+      }
+    },
+
+    "grants": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && ((!data.exists() && root.child('claims').child(newData.child('rne').val()).child(newData.child('codeProf').val()).val() === auth.uid) || (data.exists() && root.child('claims').child(data.child('rne').val()).child(data.child('codeProf').val()).val() === auth.uid))"
+      }
+    },
+
+    "etablissements": {
+      "$rne": {
+        "profs": {
+          "$code": {
+            ".read": "auth != null",
+            ".write": "auth != null"
+          }
+        }
+      }
+    }
+  }
+}
