@@ -77,8 +77,12 @@ export function etatEspace({ espaceLocal = '', identite = null, valeurDemo = VAL
             source: groupe ? 'groupe' : 'compte',
             verrouille: true,
             persister: false,
+            //  Un compte de groupe (iPad d'avant les sessions de classe) n'a pas
+            //  d'adresse affichable : son adresse technique `@gym.invalid` n'est
+            //  pas une information pour l'utilisateur. Le badge reste donc
+            //  neutre — même formulation qu'un compte ordinaire, sans adresse.
             libelle: groupe
-                ? `compte de groupe · espace ${uidCourt(ownerUid)}`
+                ? `espace ${uidCourt(ownerUid)} · connecté`
                 : `${adresse || 'compte connecté'} · espace ${uidCourt(ownerUid)}`,
             adresse
         };

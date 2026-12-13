@@ -2,6 +2,15 @@
 import { getEtab, db, ref, onValue, push, assurerRNE } from '../../core/firebase-service.js';
 import { getPerformancePath } from '../../core/firebase-service.js';
 import { preparerSessionGroupe } from '../../core/groupe-session.js';
+import {
+    CLE_SESSION_KIOSK_GENERIQUE,
+    normaliserTokenSession,
+    estSessionActive
+} from '../../core/session-classe.js';
+import {
+    lireSessionFirebase,
+    ecouterSessionFirebase
+} from '../../core/session-firebase.js';
 import { calculateClimbingPoints, BAREME } from '../../modules/escalade/escalade-calculations.js';
 import { BAREME_ESCALADE } from '../../config/constants.js';
 import { initEscaladeKiosk, sendEscalade as sendEscaladeAction } from '../../modules/eleve/escalade-kiosk.js';
@@ -31,6 +40,15 @@ let selectedCodeAutoEval = "";
 let currentConfig = null;
 let currentConfigListener = null;
 let arcathlonConfigListener = null;
+
+// ---- Session de classe (facultative) ------------------------------
+// Le jeton vient du QR (`?s=…`) ; il est mémorisé pour survivre à un
+// rechargement du kiosk en pleine séance (F5 sur un iPad, écran verrouillé).
+// La clé est PROPRE à cette page : `eleve.html` et `contrats-eleve.html`
+// partagent le même localStorage.
+let sessionToken = '';
+let sessionListener = null;
+let sessionVerrouillee = false;
 
 const classSelect = document.getElementById('class-select');
 const waitingScreen = document.getElementById('waiting-screen');
@@ -84,12 +102,43 @@ export async function initApp() {
         return;  // on ne continue PAS le flux normal
     }
 
+    // ---- Session de classe (QR « ?s=… ») ---------------------------
+    // Un jeton connu prend la main : c'est lui qui désigne l'espace et la
+    // classe, et c'est lui qui verrouillera le kiosk en fin de séance.
+    const jetonUrl = normaliserTokenSession(params.get('s'));
+    if (jetonUrl) memoriserSession(jetonUrl);
+    sessionToken = jetonUrl || lireSessionMemorisee();
+
+    let sessionClasse = '';
+    let sessionEspace = '';
+    if (sessionToken) {
+        const session = await lireSessionFirebase(sessionToken);
+        if (session === null) {
+            // Jeton inconnu (session purgée, faute de frappe, autre base) : on
+            // repart en kiosk ordinaire plutôt que de rester bloqué. Une
+            // lecture IMPOSSIBLE (`undefined` : hors ligne) garde le jeton.
+            oublierSession();
+            sessionToken = '';
+        } else if (session) {
+            if (!estSessionActive(session)) {
+                afficherSessionFinie('Cette session est déjà terminée. Demande le nouveau QR au professeur.');
+                return;
+            }
+            sessionClasse = String(session.classe || '').trim();
+            sessionEspace = String(session.espace || '').trim();
+        }
+    }
+
     currentConfig = null;
     showWaiting();
 
     const profCodeInput = document.getElementById('profCodeInput');
-    let profCode = profCodeInput ? profCodeInput.value.trim() : '';
-    if (!profCode) profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
+    // La session désigne elle-même l'espace : c'est le seul chemin qui
+    // n'ouvre pas la porte à un élève saisissant un autre uid.
+    let profCode = sessionEspace
+        || (profCodeInput ? profCodeInput.value.trim() : '')
+        || localStorage.getItem('eps_arena_profCode')
+        || 'DEFAULT';
     if (profCodeInput) {
         profCodeInput.value = profCode;
         profCodeInput.addEventListener('change', () => {
@@ -107,8 +156,18 @@ export async function initApp() {
             Object.keys(data).map(c => `<option value="${c}">${c}</option>`).join('');
     });
 
-    classSelect.addEventListener('change', () => {
-        selectedClass = classSelect.value;
+    classSelect.addEventListener('change', () => chargerClasse(classSelect.value));
+
+    // Un QR de session court-circuite le sélecteur : la classe est imposée.
+    if (sessionClasse) activerModeSession(sessionClasse, chargerClasse);
+
+    /**
+     * Branche le kiosk sur une classe : c'est ici que la config arrive et
+     * décide de l'écran. Extraite du `change` pour être appelable par la
+     * session (QR), qui n'a aucun sélecteur à manipuler.
+     */
+    function chargerClasse(classe) {
+        selectedClass = String(classe || '').trim();
         if (!selectedClass) return;
 
         if (currentConfigListener) {
@@ -192,9 +251,112 @@ export async function initApp() {
                 }, { onlyOnce: true });
             }
         });
-    });
+    }
 
     showWaiting();
+}
+
+// ============================================================
+// SESSION DE CLASSE (QR « ?s=… »)
+// ============================================================
+function memoriserSession(jeton) {
+    try { localStorage.setItem(CLE_SESSION_KIOSK_GENERIQUE, jeton); } catch (e) { /* stockage refusé */ }
+}
+
+function lireSessionMemorisee() {
+    try {
+        return normaliserTokenSession(localStorage.getItem(CLE_SESSION_KIOSK_GENERIQUE));
+    } catch (e) {
+        return '';
+    }
+}
+
+function oublierSession() {
+    try { localStorage.removeItem(CLE_SESSION_KIOSK_GENERIQUE); } catch (e) { /* noop */ }
+}
+
+/**
+ * L'iPad est ouvert par le QR de session : on entre directement dans la
+ * classe désignée par le serveur, sans rien demander à l'élève.
+ *
+ * Le sélecteur de classe et le champ « Espace (uid) » disparaissent : ce
+ * sont eux qui permettraient de sortir de la séance (autre classe, autre
+ * espace), et c'est le professeur qui pilote l'ouverture.
+ */
+function activerModeSession(classe, charger) {
+    sessionVerrouillee = false;
+
+    const bandeau = document.getElementById('session-bandeau');
+    if (bandeau) {
+        const libelle = bandeau.querySelector('[data-session-classe]');
+        if (libelle) libelle.textContent = classe;
+        bandeau.classList.remove('hidden');
+    }
+
+    ['class-select', 'profCodeInput'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+    });
+
+    ecouterVerrouillageSession();
+    if (typeof charger === 'function') charger(classe);
+}
+
+/** Verrouillage temps réel : la session écoutée ne doit jamais rester ouverte. */
+function ecouterVerrouillageSession() {
+    if (sessionListener) { sessionListener(); sessionListener = null; }
+    sessionListener = ecouterSessionFirebase(sessionToken, (maj) => {
+        if (!estSessionActive(maj)) verrouillerSession('Le professeur a terminé la session.');
+    }, (erreur) => {
+        console.warn('[eleve] Suivi de session indisponible :', erreur);
+    });
+}
+
+/**
+ * Bloque le kiosk : plus aucun module, plus aucune saisie. L'élève rend
+ * l'iPad ; le jeton est oublié pour qu'un rechargement ne rouvre rien.
+ */
+function verrouillerSession(message) {
+    if (sessionVerrouillee) return;
+    sessionVerrouillee = true;
+
+    if (sessionListener) { sessionListener(); sessionListener = null; }
+    if (currentConfigListener) { currentConfigListener(); currentConfigListener = null; }
+    if (arcathlonConfigListener) { arcathlonConfigListener(); arcathlonConfigListener = null; }
+
+    // Le jeton est CONSERVÉ (contrairement à la page Contrats) : un
+    // rechargement de l'iPad — ou un élève qui appuie sur « Quitter » —
+    // relit la même session, la trouve fermée, et retrouve cet écran de
+    // verrouillage. Le prochain QR en apportera un nouveau.
+    const bandeau = document.getElementById('session-bandeau');
+    if (bandeau) bandeau.classList.add('hidden');
+
+    afficherSessionFinie(message);
+}
+
+/** Écran « session terminée » : ni classe, ni code, ni retour en arrière. */
+function afficherSessionFinie(message) {
+    ['waiting-screen', 'login-screen', 'activity-screen'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+    });
+    ['class-select', 'profCodeInput'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+    });
+    const bandeau = document.getElementById('session-bandeau');
+    if (bandeau) bandeau.classList.add('hidden');
+
+    const fin = document.getElementById('session-finie');
+    if (!fin) {
+        // Page mise en cache avant l'ajout de l'écran : plutôt qu'une page
+        // blanche, on dit clairement à l'élève que la séance est close.
+        alert(message || 'Session terminée. Demande le nouveau QR au professeur.');
+        return;
+    }
+    const zone = fin.querySelector('[data-session-message]');
+    if (zone && message) zone.textContent = message;
+    fin.classList.remove('hidden');
 }
 
 // ============================================================
@@ -1196,6 +1358,12 @@ export function getDB() { return db; }
 export function getConfig() { return currentConfig; }
 
 export function resetToLogin() {
+    // Session terminée : plus aucun retour possible, même via un module qui
+    // appellerait « Quitter » / « Changer de classe ».
+    if (sessionVerrouillee) {
+        afficherSessionFinie('Le professeur a terminé la session.');
+        return;
+    }
     setContainerWidth(false);
 
     selectedCode = '';

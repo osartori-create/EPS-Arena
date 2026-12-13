@@ -9,6 +9,12 @@
 //  persiste dans le navigateur (localStorage). Ensuite, rien ne change : les
 //  modules continuent de lire l'uid de l'espace dans localStorage.
 //
+//  ⚠️ Masqué par défaut (`AFFICHER_COMPTES_GROUPE` dans config/constants.js) :
+//  les sessions de classe (« Publier la classe » → lien/QR `?s=…` →
+//  « Terminer ») permettent à un iPad de rejoindre une séance sans compte.
+//  Quand le drapeau est faux, rien n'est injecté dans la page et les liens de
+//  jumelage sont ignorés (leurs secrets sont seulement effacés de l'URL).
+//
 //  Ce module ne s'affiche pas de lui-même : il installe un bouton discret
 //  dans un coin et ouvre son panneau
 //    - automatiquement si l'URL porte un jumelage (#e=…&p=… ou ?e=…&p=…),
@@ -19,6 +25,7 @@
 
 import { auth } from './firebase-service.js';
 import { decoderIdentifiants } from './groupe-identifiants.js';
+import { AFFICHER_COMPTES_GROUPE } from '../config/constants.js';
 import {
     connecterCompte,
     appliquerIdentite,
@@ -216,6 +223,23 @@ export async function preparerSessionGroupe() {
     if (prepare) return null;
     prepare = true;
 
+    // ── Comptes de groupe masqués (`AFFICHER_COMPTES_GROUPE`) ──────────
+    //  Un iPad rejoint désormais une séance avec le lien/QR de session
+    //  (`?s=…`, voir src/js/contrats/session-firebase.js) : aucun compte,
+    //  donc plus de jumelage ni de bouton 🔑 sur les pages kiosk.
+    //  Les secrets d'un ancien lien sont tout de même effacés de l'adresse
+    //  (ils ne doivent rester ni dans l'historique ni dans un partage).
+    if (!AFFICHER_COMPTES_GROUPE) {
+        if (lireIdentifiantsDansUrl()) {
+            oublierSecretsUrl();
+            console.info(
+                '[Compte] Comptes de groupe masqués : lien de jumelage ignoré. '
+                + 'Utilise « Publier la classe » pour ouvrir une session sur cet iPad.'
+            );
+        }
+        return null;
+    }
+
     const identifiants = lireIdentifiantsDansUrl();
     if (identifiants) {
         oublierSecretsUrl();
@@ -240,7 +264,9 @@ export async function preparerSessionGroupe() {
 }
 
 // Accès manuel (dépannage en classe, sans console de développement).
-if (typeof window !== 'undefined') {
+//  Masqué avec les comptes de groupe : `AFFICHER_COMPTES_GROUPE` rouvre
+//  à la fois le bouton 🔑 et cet accès.
+if (typeof window !== 'undefined' && AFFICHER_COMPTES_GROUPE) {
     window.epsArenaCompte = { ouvrir: ouvrirPanneauCompte };
 }
 

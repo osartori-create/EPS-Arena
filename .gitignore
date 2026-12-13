@@ -58,3 +58,5 @@ bodychart.jpg
 *.jpeg
 # Exception : mascottes du module Contrats escalade (utilisées par l'app)
 !assets/contrats/*.png
+# Exception : vignettes de niveaux du module Gym – Contrats (découpées des posters)
+!assets/gym/niveaux/*.jpg

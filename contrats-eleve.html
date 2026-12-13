@@ -7,13 +7,18 @@
     <link rel="icon" href="hub-icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="hub-icon.svg">
     <script>
-        // Lien de session (QR) : contrats-eleve.html?owner=<uid>&classe=306
+        // Deux façons d'ouvrir ce kiosk sur la bonne classe :
+        //   - lien de SESSION (recommandé) : contrats-eleve.html?s=<jeton>
+        //     → la classe et l'espace sont lus dans sessions/<jeton>, et le
+        //       kiosk se verrouille dès que le professeur termine la session ;
+        //   - lien historique : contrats-eleve.html?owner=<uid>&classe=306
+        //     (`prof` reste accepté, des QR déjà imprimés circulent).
         // L'espace doit être posé AVANT le chargement des modules Firebase, qui
-        // le lisent au moment de construire les chemins de données.
+        // le lisent au moment de construire les chemins de données. Un lien de
+        // session n'en porte aucun : il sera complété par le module élève.
         (function () {
             try {
                 const params = new URLSearchParams(location.search);
-                // `prof` reste accepté : des QR déjà imprimés circulent encore.
                 const espace = (params.get('owner') || params.get('prof') || '').trim();
                 if (espace) localStorage.setItem('eps_arena_profCode', espace);
             } catch (e) { /* noop */ }
@@ -114,8 +119,9 @@
 
             <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 text-xs text-slate-500 leading-snug">
                 <p class="font-black uppercase text-slate-400 mb-1">Astuce</p>
-                <p>Scanne le QR code affiché par ton professeur : il ouvre directement le bon kiosk
-                (<span class="font-mono">contrats-eleve.html?owner=…&amp;classe=…</span>).</p>
+                <p>Scanne le <b>QR code de session</b> affiché par ton professeur : il ouvre directement
+                la bonne classe (<span class="font-mono">contrats-eleve.html?s=…</span>) et se ferme
+                tout seul quand la séance est terminée.</p>
             </div>
         </section>
 
@@ -130,10 +136,34 @@
                     ← Changer
                 </button>
             </div>
+            <!-- Bandeau de session : visible seulement quand l'iPad a été ouvert
+                 par le QR de session. Il rappelle que c'est le professeur qui
+                 pilote l'ouverture et la fermeture. -->
+            <p id="session-bandeau" class="hidden text-[11px] font-black uppercase text-center mb-3 px-3 py-2 rounded-xl bg-emerald-50 border-2 border-emerald-500 text-emerald-700">
+                📡 Session de la classe <span data-session-classe>—</span> — pilotée par le professeur
+            </p>
+
             <!-- État réel du lien Firebase : en ligne = envoi direct,
                  hors ligne = passage par le QR code scanné par le veilleur. -->
             <p id="contrats-reseau" class="text-[11px] font-black uppercase text-emerald-600 text-center mb-3">🟢 En ligne</p>
             <div id="contrats-module" class="space-y-4 hidden"></div>
+        </section>
+
+        <!-- ÉCRAN DE FIN DE SESSION : le professeur a cliqué « Terminer ».
+             Le kiosk ne propose plus rien : c'est volontaire, un élève ne
+             doit pas pouvoir relancer une séance close. -->
+        <section id="session-finie" class="hidden">
+            <div class="bg-white p-6 rounded-3xl border-2 border-red-400 text-center">
+                <div class="text-5xl mb-3">⏹</div>
+                <h2 class="text-2xl font-black mb-1">Session terminée</h2>
+                <p data-session-message class="text-sm text-slate-600 mb-4">
+                    Le professeur a terminé la session.
+                </p>
+                <p class="text-xs text-slate-500 leading-snug">
+                    Rends l’iPad. Scanne le nouveau QR code quand ton professeur
+                    affiche la session suivante.
+                </p>
+            </div>
         </section>
     </main>
 

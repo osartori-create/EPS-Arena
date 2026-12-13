@@ -475,6 +475,14 @@ nouvelle réussite **remplace** l'ancienne et le bandeau disparaît de lui-même
   n'a jamais été enregistrée, c'est la **config par défaut** qui est publiée
   (avant, la transmission ne faisait rien : le kiosk affichait un module vide).
   Une erreur d'écriture est remontée à l'appelant (bouton global « Transmettre »).
+- **Publier la classe / session** (version autonome `contrats.html`) : le même
+  geste, renommé pour ce qu'il fait, **plus** l'ouverture d'une session —
+  `sessions/<jeton> = { proprio, espace, classe, active, createdAt, expireAt }`.
+  Le QR affiché ouvre `contrats-eleve.html?s=<jeton>` : ni uid, ni classe, ni
+  mot de passe dans le lien. **⏹ Terminer la session** passe `active` à `false`
+  et retire la classe de `active_classes` : les kiosks branchés sur le QR se
+  verrouillent en temps réel, et ceux ouverts par un ancien lien
+  `?owner=…&classe=…` ne peuvent plus choisir la classe. Détail au §9.
 
 ### Live / TV
 - **Mur des badges** (`escalade-contrats-live.js`) : une carte par élève avec,
@@ -538,12 +546,16 @@ circule ; les données nominatives restent en **localStorage** (appareil du prof
 
 Deux pages autonomes permettent de partager le module sans exposer tout EPS-Arena :
 
-- `contrats.html` — espace professeur minimal :
+- `contrats.html` — espace professeur minimal, organisé en quatre tuiles dans
+  l'onglet **🏫 Classe** : **📡 Session** (ouverte par défaut), **🏫 Classe**
+  (compte enseignant + identité de l'espace), **👥 Élèves**, **💾 Sauvegarde**.
+  Un bandeau rappelle les trois temps : choisir la classe, publier, faire
+  scanner le QR.
   - Admin réduit : import **SIECLE / INE**, import **ZIP photos iDoceo**,
     import **CSV iDoceo**, **export Excel** (élèves + résultats), sauvegarde /
     restauration JSON locale, **classe fictive** de test ;
-  - classes + code prof, bouton **Transmettre**, panneau Contrats existant,
-    **Live** (mur des badges) et **TV** (répartition par couleurs).
+  - classes + code prof, bouton **📡 Publier la classe**, panneau Contrats
+    existant, **Live** (mur des badges) et **TV** (répartition par couleurs).
 - `contrats-eleve.html` — kiosk minimal : choix de la classe puis pavé du code
   personnel, avec le kiosk Contrats existant.
 
@@ -551,6 +563,8 @@ Coques JavaScript : `src/js/contrats/prof.js` et `src/js/contrats/eleve.js`.
 Elles réutilisent **sans modification** `escalade-contrats-prof.js`,
 `escalade-contrats-kiosk.js`, `escalade-contrats-live.js`,
 `escalade-contrats-tv.js` et les services `admin / import / export / sync`.
+La session, elle, vit dans deux modules dédiés : `session-contrats.js`
+(pur, testé) et `session-firebase.js`.
 
 **Transport nominal** : Firebase, comme le projet principal. Le code prof par
 défaut est `CONTRATS` (données de démonstration isolées) ; saisir son code
@@ -558,9 +572,17 @@ habituel retrouve les classes et configurations déjà transmises.
 Le **transport de secours** (QR + veilleur) est décrit au §8.
 
 **Lien de session (QR / favori)** :
-`contrats-eleve.html?rne=<RNE>&prof=<code>&classe=<classe>` — le RNE est posé
-dans `localStorage` avant le chargement des modules Firebase, le kiosk démarre
-directement sur la classe indiquée.
+`contrats-eleve.html?s=<jeton>` — le jeton (`s` + 20 caractères non ambigus,
+~100 bits) désigne une entrée de `sessions/<jeton>` qui porte la classe et
+l'espace de données. Le kiosk lit cette entrée une fois, mémorise le jeton
+(`eps_arena_contrats_session`), puis **écoute** la session : dès que le
+professeur clique « ⏹ Terminer », l'écran « Session terminée » remplace le
+kiosk, et le jeton est oublié.
+
+**Ancien lien conservé** : `contrats-eleve.html?owner=<uid>&classe=<classe>`
+(`prof` reste accepté). Il fonctionne toujours pour un kiosk jumelé à un compte
+de groupe, mais ne se verrouille que par le retrait de `active_classes` — donc
+lui aussi à « Terminer ».
 
 **Classe fictive** : bouton `🧪 Classe fictive` (prof) → crée `Démo-Contrats`
 (ou `Démo-Contrats-2`, …) avec des élèves fictifs, des codes 1..N, publie
@@ -702,4 +724,97 @@ masquer (proxy d'API) ; en attendant, ne jamais versionner de jeton.
   **ressourcethèque** (bouton ambre au-dessus des cartes de « Tes rôles », vue
   tous rôles groupée, aide d'un autre rôle ouvrable, retours vers l'écran
   d'origine et vue limitée au rôle).
+
+
+## 9. Session de classe : un geste pour ouvrir, un geste pour fermer
+
+### Le problème
+
+« Transmettre » publiait la config et `active_classes`, mais rien ne disait
+**quand la séance était finie**. Les iPads restaient sur la classe jusqu'à ce
+qu'un élève clique « Changer », et le lien distribué (`?owner=<uid>&classe=…`)
+était devinable : n'importe qui pouvait saisir un autre uid ou une autre classe.
+
+### Le modèle
+
+```
+sessions/<jeton> = {
+  proprio:   <uid Firebase du professeur>   ← seul autorisé à écrire
+  espace:    <uid de l'espace de données>   ← ce que le kiosk lit
+  classe:    "306"
+  active:    true | false
+  createdAt: <ms>
+  closedAt:  <ms>     (à la fermeture)
+  expireAt:  <ms>     (filet de sécurité : 8 h)
+}
+```
+
+- Le jeton vaut `s` + 20 caractères d'un alphabet sans ambiguïté
+  (`l/I/1`, `O/o/0` exclus) : ~100 bits, impossible à deviner par balayage.
+- Le lien ne transporte **que** le jeton : `contrats-eleve.html?s=<jeton>`.
+  Un QR photographié de loin ne donne accès qu'à cette séance, et seulement
+  tant qu'elle est ouverte.
+- Le nœud vit à la **racine** (`sessions/…`), pas sous `data/profs/<uid>` :
+  c'est la seule façon d'accorder au kiosk une **lecture** ciblée sans lui
+  ouvrir l'écriture de l'espace du professeur.
+
+### Les gestes
+
+| Geste | Écritures | Effet sur les iPads |
+|---|---|---|
+| **📡 Publier la classe** | `escalade-contrats/config`, `<classe>/config`, `active_classes/<classe> = true`, puis `sessions/<jeton>` | Le QR de session apparaît ; un iPad qui le scanne entre directement dans la classe |
+| **⏹ Terminer la session** | `sessions/<jeton>.active = false`, `active_classes/<classe>` **supprimé** | Écran « Session terminée » sur les kiosks branchés sur le QR ; les anciens liens ne trouvent plus la classe |
+
+Pourquoi les deux écritures à la fermeture : `active = false` verrouille les
+kiosks **en temps réel** (le nœud est écouté), tandis que la suppression de
+`active_classes` ferme la porte aux kiosks ouverts **avant** l'existence des
+sessions. Une seule des deux laisserait un trou.
+
+Une seule session à la fois : **republier ferme la précédente** avant d'en
+ouvrir une nouvelle. Sans cela, l'ancien QR resterait valide jusqu'à
+l'expiration (8 h) alors que « ⏹ Terminer » ne verrouillerait que la nouvelle,
+et des iPads resteraient ouverts sur la session abandonnée.
+
+### Côté kiosk (`contrats-eleve.html`)
+
+1. `?s=<jeton>` → jeton validé (`estTokenSessionValide`), puis mémorisé dans
+   `localStorage['eps_arena_contrats_session']` (un rechargement en pleine
+   séance ne renvoie pas l'élève au sélecteur de classe).
+2. Lecture du nœud `sessions/<jeton>` avec un **délai de garde** (5 s) : hors
+   ligne, la page reprend son cours normal au lieu de rester bloquée.
+3. Écoute permanente de la session : `active` passe à `false` → `cleanupContratsKiosk()`,
+   écran « Session terminée », jeton oublié.
+4. Écoute de `active_classes/<classe>` : la classe disparaît **après avoir été
+   vue publiée** → même verrou (secours des anciens liens).
+5. Le sélecteur de classe, le bouton « Changer » et le lien « Professeur » sont
+   masqués : sur un iPad de session, c'est le professeur qui décide.
+
+### Côté professeur (`contrats.html`)
+
+Tuile **📡 Session** ouverte par défaut : badge d'état, boutons, QR (qrcodejs),
+lien copiable, ouverture directe du kiosk. La session affichée est mémorisée
+dans `localStorage['eps_arena_contrats_session_prof']` : un F5 sur le poste du
+professeur ne fait pas disparaître le QR.
+
+### Règles Firebase
+
+```json
+"sessions": {
+  "$token": {
+    ".read": "auth != null",
+    ".write": "auth != null && (newData.exists() ? newData.child('proprio').val() === auth.uid : (data.exists() && data.child('proprio').val() === auth.uid))"
+  }
+}
+```
+
+Lecture : tout compte authentifié, **mais seulement s'il connaît le jeton**
+(le nœud parent `sessions` n'a pas de `.read`, donc aucune énumération).
+Écriture : réservée au propriétaire qui a créé la session.
+
+### Tests
+
+`tests/session-contrats.test.js` (20 cas) : forme du jeton, refus des
+séparateurs de chemin Firebase, lien absolu/relatif, nettoyage de la query,
+session terminée/expirée/inconnue, texte de session. Aucun réseau, aucun DOM :
+`node --test tests/session-contrats.test.js`.
 

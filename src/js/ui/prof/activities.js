@@ -36,6 +36,9 @@ import { db, ref, set, remove, onValue } from '../../core/firebase-service.js';
 import { getModule, getAllModules } from '../../modules/registry.js';
 import { normaliserGenerique, aplanirCollections, archiver } from '../../services/archive-service.js';
 
+// ─── Panneau « Session de classe » (Publier la classe + QR + Terminer) ─
+import { initPanneauSession } from './session-panneau.js';
+
 // ─── Modules "prof" (enregistrement + side effects) ─────────
 import '../../modules/escalade/escalade-prof.js';
 import '../../modules/danse/danse-prof.js';
@@ -718,11 +721,20 @@ window.switchDiscipline = async function(disc) {
     };
 
     // ============================================================
-    // TRANSMISSION FIREBASE
+    // TRANSMISSION FIREBASE (« 📡 Publier la classe »)
     // ============================================================
-    window.transmettreConfig = async function() {
-        const activeClasse = document.getElementById('selectClasse').value;
-        if (!activeClasse) return alert("Sélectionnez une classe.");
+    // Cette fonction ne montre AUCUNE alerte de succès : c'est
+    // ui/prof/session-panneau.js qui enchaîne sur l'ouverture de la
+    // session et affiche le QR code. Ses deux obligations :
+    //   - LÈVER une erreur quand rien n'a été écrit (sinon une session
+    //     s'ouvrirait sur une classe sans activité) ;
+    //   - écrire `active_classes/<classe>` même quand le module métier
+    //     l'oublie (l'écriture est idempotente).
+    window.transmettreDisciplineCourante = async function() {
+        const select = document.getElementById('selectClasse');
+        const activeClasse = select ? String(select.value || '').trim() : '';
+        if (!activeClasse) throw new Error('Sélectionne une classe.');
+
         const baseProf = getBaseProf();
 
         const handlers = {
@@ -732,54 +744,47 @@ window.switchDiscipline = async function(disc) {
             },
             'escalade': async () => {
                 const escaladeModule = getModule('escalade');
-                if (escaladeModule?.transmettre) {
-                    try {
-                        await escaladeModule.transmettre(activeClasse);
-                        // L'alerte récap est gérée par escaladeModule.transmettre().
-                        return;
-                    } catch (err) {
-                        console.error('Erreur transmission escalade :', err);
-                        alert('❌ Erreur lors de la transmission.\nVérifie la console (F12) pour plus de détails.');
-                        return;
-                    }
+                if (!escaladeModule?.transmettre) {
+                    // Le module escalade est toujours enregistré : aucun repli local.
+                    throw new Error('Module Escalade indisponible : recharge la page puis réessaie.');
                 }
-                // Le module escalade est toujours enregistré : aucun repli local.
-                alert('❌ Module Escalade indisponible : recharge la page puis réessaie.');
+                // L'alerte récap est gérée par escaladeModule.transmettre().
+                await escaladeModule.transmettre(activeClasse);
             },
             'bloccontest': async () => {
-                if (window.transmettreConfigBloc) {
-                    await window.transmettreConfigBloc(activeClasse);
-                    // (le transmetteur bloc gère son alerte de succès)
+                if (typeof window.transmettreConfigBloc !== 'function') {
+                    throw new Error('Module Bloc Contest indisponible : recharge la page puis réessaie.');
                 }
+                // (le transmetteur bloc gère son alerte de succès)
+                await window.transmettreConfigBloc(activeClasse);
             },
             'acrosport': async () => {
                 const acrosportModule = getModule('acrosport');
-                if (acrosportModule?.transmettre) {
-                    await acrosportModule.transmettre(activeClasse);
+                if (!acrosportModule?.transmettre) {
+                    throw new Error('Module Acrosport non chargé.');
                 }
+                await acrosportModule.transmettre(activeClasse);
             },
             'danse': async () => {
                 const danseModule = getModule('danse');
-                if (danseModule?.transmettre) {
-                    await danseModule.transmettre(activeClasse);
-                    alert('✅ Configuration Danse transmise aux iPads !');
-                } else {
-                    alert('❌ Module Danse non chargé.');
+                if (!danseModule?.transmettre) {
+                    throw new Error('Module Danse non chargé.');
                 }
+                await danseModule.transmettre(activeClasse);
             },
             'multi': async () => {
                 const multiModule = getModule('multi');
-                if (multiModule?.transmettre) {
-                    await multiModule.transmettre(activeClasse);
-                    alert("✅ Configuration Multi transmise aux iPads !");
+                if (!multiModule?.transmettre) {
+                    throw new Error('Module Multi non chargé.');
                 }
+                await multiModule.transmettre(activeClasse);
             },
             'co': async () => {
                 const coModule = getModule('co');
-                if (coModule?.transmettre) {
-                    await coModule.transmettre(activeClasse);
-                    alert("✅ Configuration CO transmise aux iPads !");
+                if (!coModule?.transmettre) {
+                    throw new Error('Module CO non chargé.');
                 }
+                await coModule.transmettre(activeClasse);
             },
             'badminton': async () => {
                 await transmettreBadmintonConfig();
@@ -802,16 +807,23 @@ window.switchDiscipline = async function(disc) {
     alert(`✅ Module Tournoi (variante "${mode}") activé pour les iPads !`);
 },
             'demi-fond': async () => {
-    const sousModule = localStorage.getItem('eps_arena_demifond_sous_module') || '3x5min';
-    if (sousModule === 'enchainement') {
-        if (window.enchainementTransmettre) await window.enchainementTransmettre();
-        return;
-    }
-    const m = await import('../../modules/demi-fond/variantes/trois-cinq-min/trois-cinq-min-interface.js');
-    // La transmission est gérée par le bouton dédié dans l'interface
-    // (on passe par window.troisCinqMinTransmettre)
-    if (window.troisCinqMinTransmettre) window.troisCinqMinTransmettre();
-},
+                const sousModule = localStorage.getItem('eps_arena_demifond_sous_module') || '3x5min';
+                if (sousModule === 'enchainement') {
+                    if (typeof window.enchainementTransmettre !== 'function') {
+                        throw new Error('Module 1/2 Fond (enchaînement) indisponible : ouvre son onglet Réglages puis réessaie.');
+                    }
+                    // AWAIT indispensable : sans lui, la session s'ouvrait
+                    // avant que la configuration ne soit écrite.
+                    await window.enchainementTransmettre();
+                    return;
+                }
+                // L'import charge l'interface, qui publie `troisCinqMinTransmettre`.
+                await import('../../modules/demi-fond/variantes/trois-cinq-min/trois-cinq-min-interface.js');
+                if (typeof window.troisCinqMinTransmettre !== 'function') {
+                    throw new Error('Module 1/2 Fond indisponible : ouvre son onglet Réglages puis réessaie.');
+                }
+                await window.troisCinqMinTransmettre();
+            },
 'ppg': async () => {
     // Le PPG n'a pas besoin de transmission complexe : la séance du jour est déjà dans Firebase.
     // On publie juste l'activité en cours pour que le kiosk élève route correctement.
@@ -820,7 +832,10 @@ window.switchDiscipline = async function(disc) {
     const snap = await new Promise(resolve => onValue(seanceRef, resolve, { onlyOnce: true }));
     const seance = snap.val();
     if (!seance || !seance.ateliers || seance.ateliers.length === 0) {
-        return alert('⚠️ Aucune séance configurée pour aujourd\'hui.\nConfigure d\'abord les ateliers dans l\'onglet PPG (Réglages).');
+        // `throw` et non `alert` + `return` : sans cela, l'appelant croirait
+        // la publication réussie et ouvrirait une session sur une classe
+        // dont le kiosk n'a aucune séance à proposer.
+        throw new Error("Aucune séance configurée pour aujourd'hui.\nConfigure d'abord les ateliers dans l'onglet PPG (Réglages).");
     }
     await set(ref(db, `${baseProf}/${activeClasse}/config`), { activite: 'ppg' });
     await set(ref(db, `${baseProf}/active_classes/${activeClasse}`), true);
@@ -833,12 +848,43 @@ window.switchDiscipline = async function(disc) {
                 await handlers[currentDiscipline]();
             } catch (e) {
                 console.error("Erreur transmission :", e);
-                alert("❌ Erreur lors de la transmission.\nVérifie la console (F12) pour plus de détails.");
+                // On ne masque pas l'échec : sans ce `throw`, une session
+                // s'ouvrirait sur une classe dont la config n'a pas été écrite.
+                throw e;
             }
         } else {
-            alert("❌ Aucune transmission définie pour cette discipline.");
+            throw new Error(`Aucune transmission définie pour « ${currentDiscipline} ».`);
         }
+
+        // 1. Publication de la classe. Idempotente : plusieurs modules
+        //    l'écrivent déjà, et ceux qui l'oublient (ppg, suivi) en ont
+        //    besoin pour apparaître dans la liste du kiosk.
+        await set(ref(db, `${baseProf}/active_classes/${activeClasse}`), true);
+
+        // 2. Contrôle : sans `config.activite`, le kiosk resterait bloqué
+        //    sur « En attente de l'activité du professeur… ». Mieux vaut
+        //    refuser d'ouvrir une session dans le vide.
+        const configData = await new Promise((resolve) => {
+            onValue(
+                ref(db, `${baseProf}/${activeClasse}/config`),
+                (snap) => resolve(snap.val() || {}),
+                { onlyOnce: true }
+            );
+        });
+        if (!configData || !configData.activite) {
+            throw new Error("La configuration de l'activité n'a pas été écrite.");
+        }
+
+        return configData.activite;
     };
+
+    // Ancien nom conservé : des consoles ouvertes ou des favoris peuvent
+    // encore appeler `transmettreConfig()`.
+    window.transmettreConfig = window.transmettreDisciplineCourante;
+
+    // Panneau « Session de classe » (QR + Terminer). Branché ici pour être
+    // sûr que `transmettreDisciplineCourante` existe déjà au premier clic.
+    initPanneauSession();
 
     // ============================================================
     // MODAL DE PURGE

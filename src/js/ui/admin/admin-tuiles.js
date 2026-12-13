@@ -229,7 +229,11 @@ export function etatCompte(identite) {
         return { etat: 'a-completer', sousTitre: 'non connecté' };
     }
     if (identite.grant && !identite.proprietaire) {
-        return { etat: 'a-completer', sousTitre: `compte de groupe · ${identite.email}` };
+        // Cas historique (iPad connecté avec un compte de groupe) : la tuile
+        // s'affiche comme pour un navigateur neuf. Aucun jargon technique
+        // (adresse `@gym.invalid`, uid, révocation) n'est montré ; le panneau
+        // ouvert par la tuile propose l'écran de connexion standard.
+        return { etat: 'a-completer', sousTitre: 'non connecté' };
     }
     if (!identite.proprietaire) {
         return { etat: 'a-completer', sousTitre: 'espace non ouvert' };

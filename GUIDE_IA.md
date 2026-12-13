@@ -88,11 +88,46 @@ ES6 modules natifs, pas de bundler, pas de TypeScript.
 - **Ne jamais mettre un uid en majuscules** : Firebase distingue la casse.
   Ce piège a été retiré de `layout.js`, `contrats/prof.js`,
   `contrats/eleve.js` et `contrats/veilleur.js` — ne pas le réintroduire.
-- Les iPads de kiosk utilisent un **compte de groupe** (compte dérivé
+- **Comptes de groupe (masqués par défaut)** : `AFFICHER_COMPTES_GROUPE`
+  (`config/constants.js`) vaut `false`. Les sessions de classe
+  (« Publier la classe » → `?s=…` → « Terminer ») remplacent le jumelage :
+  le bloc « 📱 Comptes de groupe » de `ui/prof/compte-enseignant.js` et le
+  bouton 🔑 de `core/groupe-session.js` ne sont plus rendus. Quand le drapeau
+  est vrai, les iPads de kiosk utilisent un **compte de groupe** (compte dérivé
   `<gid>@gym.invalid`, créé via l'API REST `accounts:signUp` pour ne pas
   déconnecter le professeur). Son droit est `grants/<uid> = { proprio }` : le
   kiosk vise toujours l'espace de son propriétaire, jamais le sien. Le panneau
   de jumelage est `core/groupe-session.js`.
+- **Aucun écran « compte de groupe »** : un navigateur encore connecté avec un
+  tel compte (`identite.grant && !identite.proprietaire`) est rendu comme un
+  navigateur neuf. `compte-enseignant.js:rendre()` route ce cas vers
+  `rendreAnonyme()` et l'écran `rendreCompteGroupe()` a été **supprimé** ;
+  côté tuile, `ui/admin/admin-tuiles.js:etatCompte()` renvoie « non connecté ».
+  Ne pas réintroduire de texte technique visible (adresse `@gym.invalid`, uid,
+  « révoquer ») : c'est une rareté, l'utilisateur doit simplement voir
+  « Se connecter ». Le stockage `grants` et le drapeau restent en place pour les
+  iPads déjà connectés — on ne supprime que l'affichage.
+- **Session de classe (TOUTES les activités)** : la logique vit dans
+  `core/session-classe.js` (jeton `s` + 20 caractères, lien, état) et
+  `core/session-firebase.js` (nœud racine `sessions/<jeton>`, lecture du kiosk,
+  `active_classes`). `contrats/session-*.js` n'en sont que des **re-exports** —
+  ne pas y remettre de logique. Côté professeur, `ui/prof/session-panneau.js`
+  (maitre.html) ; côté élève, `ui/eleve/eleve-app.js` (`?s=…`, verrouillage
+  temps réel). Deux invariants à ne pas casser : le lien ne transporte **que**
+  le jeton (ni uid, ni classe), et la clé de mémorisation diffère par page
+  (`eps_arena_contrats_session` pour `contrats-eleve.html`,
+  `eps_arena_session_kiosk` pour `eleve.html` — même origine, même
+  `localStorage`).
+- **Un seul bouton dans l'en-tête de `maitre.html`** :
+  « 📡 Publier la classe » ⇄ « ⏹ Terminer la séance », choisi par
+  `rendre()` selon l'état. `session-panneau.js` publie cet état dans
+  `window.epsArenaSessionActive` et émet `session-etat-change` ;
+  `layout.js:majVisibiliteTransmettre()` garde alors le bouton visible sur
+  **tous** les onglets — une session ouverte doit pouvoir être terminée même
+  après avoir refermé le QR (✖). La pastille `#btnRouvrirSession`
+  (« 🔗 Session en cours ») rouvre le panneau sans créer de session. Ne pas
+  réintroduire deux boutons distincts : c'est ce trou d'UX qui laissait une
+  séance impossible à clore.
 - `firebase-service.js` **restaure la session persistée avant** de tenter un
   `signInAnonymously` : sans cet ordre, chaque chargement écraserait le compte
   du professeur par une session anonyme.

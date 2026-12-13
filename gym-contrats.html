@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
+    <title>Gym – Contrats | Professeur</title>
+    <link rel="icon" href="hub-icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="hub-icon.svg">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="./libs/xlsx.full.min.js"></script>
+    <!-- QR : la MÊME librairie que le hub (maitre.html). Elle sert au QR de
+         session (« Publier la classe »). Facultative : sans elle, le panneau
+         fonctionne quand même (le QR est simplement absent, le lien reste
+         copiable). -->
+    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <script src="./src/js/config/config.local.js"></script>
+    <style>
+        body { background: #f1f5f9; color: #0f172a; font-family: sans-serif; }
+        .tab-active { border-bottom: 4px solid #3b82f6; color: #3b82f6 !important; font-weight: 900; }
+        .btn { padding: 10px 16px; border-radius: 12px; font-weight: 800; border: none; cursor: pointer; transition: transform 0.1s; }
+        .btn:active { transform: scale(0.97); }
+        .btn-primary { background: #3b82f6; color: white; }
+
+        /* ==== THÈME CLAIR — lisibilité plein soleil (aligné sur maitre.html) ==== */
+        html { font-size: 17px; }
+        [class*="bg-slate-900"] { background-color: #f1f5f9 !important; }
+        [class*="bg-slate-800"] { background-color: #ffffff !important; }
+        [class*="bg-slate-700"] { background-color: #e2e8f0 !important; }
+        [class*="bg-slate-600"] { background-color: #cbd5e1 !important; }
+        [class*="bg-slate-950"].text-white,
+        [class*="bg-slate-950"] .text-white { color: #ffffff !important; }
+        .text-white { color: #0f172a !important; }
+        .text-slate-100, .text-slate-200 { color: #0f172a !important; }
+        .text-slate-300 { color: #1e293b !important; }
+        .text-slate-400 { color: #475569 !important; }
+        [class*="bg-blue-"].text-white,
+        [class*="bg-emerald-"].text-white,
+        [class*="bg-green-"].text-white,
+        [class*="bg-red-"].text-white,
+        [class*="bg-indigo-"].text-white,
+        [class*="bg-amber-"].text-white,
+        [class*="bg-orange-"].text-white,
+        [class*="bg-rose-"].text-white,
+        [class*="bg-pink-"].text-white,
+        [class*="bg-cyan-"].text-white,
+        [class*="bg-purple-"].text-white,
+        [class*="bg-teal-"].text-white,
+        [class*="bg-lime-"].text-white,
+        [class*="bg-fuchsia-"].text-white,
+        [class*="bg-sky-"].text-white,
+        [class*="bg-violet-"].text-white,
+        [class*="bg-yellow-"].text-white { color: #ffffff !important; }
+        .border-slate-600, .border-slate-700, .border-slate-800, .border-slate-900 { border-color: #e2e8f0 !important; }
+        .border-slate-500 { border-color: #cbd5e1 !important; }
+
+        /* ==== PANNEAU « COMPTE ENSEIGNANT » (compte-enseignant.js) ====
+           Ses couleurs sont écrites pour un fond sombre (maitre.html). Sur ce
+           thème clair, l'adresse du compte, l'uid et les avertissements
+           seraient blancs sur blanc : on les fonce, comme le fait déjà
+           contrats-eleve.html pour l'ambre. */
+        .text-emerald-300 { color: #047857 !important; }
+        .text-amber-300, .text-amber-200, .text-amber-100 { color: #92400e !important; }
+        .text-red-300 { color: #b91c1c !important; }
+        .text-sky-300 { color: #0369a1 !important; }
+        .text-fuchsia-300 { color: #a21caf !important; }
+        [class*="bg-amber-950"] { background-color: #fef3c7 !important; }
+        [class*="bg-emerald-900"] { background-color: #d1fae5 !important; }
+        /* Champs de formulaire : le panneau les dessine en `border-slate-600`,
+           que le thème clair rendait invisibles sur le fond des cartes. */
+        .border-slate-600 { border-color: #cbd5e1 !important; }
+        .text-\[9px\], .text-\[10px\], .text-\[11px\] { font-size: 12px !important; line-height: 1rem !important; }
+    </style>
+</head>
+<body class="min-h-screen">
+
+    <header class="flex flex-wrap justify-between items-center gap-3 border-b border-slate-700 px-4 py-3 bg-white">
+        <div class="flex items-center gap-3">
+            <h1 class="text-xl font-black text-blue-500 italic">🤸 Gym – Contrats</h1>
+            <span class="text-[11px] font-bold uppercase text-slate-400">Version autonome · professeur</span>
+        </div>
+        <div class="flex items-center gap-3 flex-wrap">
+            <span id="contratsEspaceEtat" class="text-[11px] font-bold text-slate-500">Espace : —</span>
+            <span id="connDot" class="w-3 h-3 rounded-full bg-slate-400"></span>
+            <span id="connLabel" class="text-[11px] font-bold uppercase text-slate-500">Connexion…</span>
+            <a href="gym-contrats-eleve.html" target="_blank" rel="noopener"
+               class="bg-indigo-600 text-xs uppercase font-black px-3 py-2 rounded-xl text-white">📱 Ouvrir le kiosk</a>
+        </div>
+    </header>
+
+    <div class="px-4 py-3 bg-white border-b border-slate-700 flex flex-wrap items-end gap-3">
+        <div>
+            <label for="contratsProfCode" class="block text-[10px] font-black uppercase text-slate-500 mb-1">Espace (uid)</label>
+            <input type="text" id="contratsProfCode" placeholder="uid"
+                   class="bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-mono font-black text-white w-56">
+        </div>
+        <div>
+            <label for="selectClasse" class="block text-[10px] font-black uppercase text-slate-500 mb-1">Classe</label>
+            <select id="selectClasse" class="bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-sm font-black text-blue-500 outline-none min-w-[11rem]">
+                <option value="">-- Choisir la classe --</option>
+            </select>
+        </div>
+        <div class="flex items-end gap-2 flex-wrap">
+            <input type="text" id="inputNouvelleClasse" placeholder="ex : 306"
+                   class="bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-bold text-white w-28">
+            <button id="btnAddClasse" class="btn btn-primary text-xs uppercase">+ Classe</button>
+            <button id="btnClasseFictive" class="bg-fuchsia-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-fuchsia-400">🧪 Classe fictive</button>
+            <button id="btnTransmettre" class="bg-emerald-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-emerald-400">📡 Publier la classe</button>
+            <button id="btnArchiverGrist" class="bg-slate-700 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-slate-500">🗄️ Archiver (Grist)</button>
+        </div>
+        <span id="adminStatut" class="text-xs font-bold text-slate-500 ml-auto"></span>
+    </div>
+
+    <nav class="px-4 bg-white border-b border-slate-700 flex gap-1 flex-wrap">
+        <button data-contrats-tab="admin" class="px-4 py-3 text-xs font-black uppercase text-slate-600">🏫 Classe</button>
+        <button data-contrats-tab="contrats" class="px-4 py-3 text-xs font-black uppercase text-slate-600">⚙️ Contrats</button>
+        <button data-contrats-tab="live" class="px-4 py-3 text-xs font-black uppercase text-slate-600">📊 Live</button>
+        <button data-contrats-tab="tv" class="px-4 py-3 text-xs font-black uppercase text-slate-600">📺 TV</button>
+    </nav>
+
+
+    <main class="p-4 space-y-4">
+
+        <!-- ONGLET CLASSE : admin minimal -->
+        <section id="tab-admin" class="space-y-4">
+            <!-- Parcours en trois temps : c'est tout ce qu'un professeur doit
+                 retenir. Le détail vit dans les tuiles ci-dessous. -->
+            <div class="grid gap-2 md:grid-cols-3 text-xs">
+                <div class="bg-slate-800 border border-slate-700 rounded-2xl px-3 py-2">
+                    <p class="font-black text-emerald-600 uppercase text-[11px]">1 · Choisir la classe</p>
+                    <p class="text-slate-400">Sélecteur en haut de la page.</p>
+                </div>
+                <div class="bg-slate-800 border border-slate-700 rounded-2xl px-3 py-2">
+                    <p class="font-black text-emerald-600 uppercase text-[11px]">2 · Publier la classe</p>
+                    <p class="text-slate-400">« 📡 Publier la classe » ouvre la session.</p>
+                </div>
+                <div class="bg-slate-800 border border-slate-700 rounded-2xl px-3 py-2">
+                    <p class="font-black text-emerald-600 uppercase text-[11px]">3 · Faire scanner le QR</p>
+                    <p class="text-slate-400">Les iPads tombent sur la bonne classe.</p>
+                </div>
+            </div>
+
+            <!-- Tuiles : même principe que l'onglet Administration de maitre.html.
+                 Une seule section ouverte à la fois, « Session » par défaut. -->
+            <div id="contrats-session-tuiles" class="grid grid-cols-2 md:grid-cols-4 gap-2">
+                <button type="button" data-contrats-tuile="classe"
+                        class="bg-slate-800 border-2 border-slate-700 rounded-2xl p-3 text-left flex flex-col gap-1 active:scale-95 transition-all">
+                    <span class="flex items-start justify-between gap-1">
+                        <span class="text-2xl leading-none" aria-hidden="true">🏫</span>
+                        <span class="text-base leading-none" data-badge aria-hidden="true">⬜</span>
+                    </span>
+                    <span class="font-black text-[11px] uppercase text-slate-300 leading-tight">Classe</span>
+                    <span class="text-[10px] text-slate-400 truncate" data-sous-titre>—</span>
+                </button>
+                <button type="button" data-contrats-tuile="session"
+                        class="bg-slate-800 border-2 border-slate-700 rounded-2xl p-3 text-left flex flex-col gap-1 active:scale-95 transition-all">
+                    <span class="flex items-start justify-between gap-1">
+                        <span class="text-2xl leading-none" aria-hidden="true">📡</span>
+                        <span class="text-base leading-none" data-badge aria-hidden="true">⬜</span>
+                    </span>
+                    <span class="font-black text-[11px] uppercase text-slate-300 leading-tight">Session</span>
+                    <span class="text-[10px] text-slate-400 truncate" data-sous-titre>—</span>
+                </button>
+                <button type="button" data-contrats-tuile="eleves"
+                        class="bg-slate-800 border-2 border-slate-700 rounded-2xl p-3 text-left flex flex-col gap-1 active:scale-95 transition-all">
+                    <span class="flex items-start justify-between gap-1">
+                        <span class="text-2xl leading-none" aria-hidden="true">👥</span>
+                        <span class="text-base leading-none" data-badge aria-hidden="true">⬜</span>
+                    </span>
+                    <span class="font-black text-[11px] uppercase text-slate-300 leading-tight">Élèves</span>
+                    <span class="text-[10px] text-slate-400 truncate" data-sous-titre>—</span>
+                </button>
+                <button type="button" data-contrats-tuile="sauvegarde"
+                        class="bg-slate-800 border-2 border-slate-700 rounded-2xl p-3 text-left flex flex-col gap-1 active:scale-95 transition-all">
+                    <span class="flex items-start justify-between gap-1">
+                        <span class="text-2xl leading-none" aria-hidden="true">💾</span>
+                        <span class="text-base leading-none" data-badge aria-hidden="true">⬜</span>
+                    </span>
+                    <span class="font-black text-[11px] uppercase text-slate-300 leading-tight">Sauvegarde</span>
+                    <span class="text-[10px] text-slate-400 truncate" data-sous-titre>export / import</span>
+                </button>
+            </div>
+
+            <!-- ══════════════════════════════════════════════════════
+                 PANNEAU SESSION (ouvert par défaut)
+                 Un seul geste publie la classe et ouvre la session ;
+                 un seul geste la referme pour tous les kiosks.
+                 ══════════════════════════════════════════════════════ -->
+            <div data-contrats-section="session" id="panneau-session"
+                 class="bg-slate-800 p-5 rounded-2xl border-2 border-emerald-600 space-y-3">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h3 class="font-black text-emerald-600 uppercase text-sm">📡 Session de classe</h3>
+                        <p class="text-xs text-slate-400">
+                            Ouvre la classe sur les iPads d’un geste, et referme-la d’un geste.
+                        </p>
+                    </div>
+                    <span id="sessionBadge"
+                          class="text-[11px] font-black uppercase px-3 py-1 rounded-full bg-slate-700 text-slate-300">
+                        Aucune session
+                    </span>
+                </div>
+
+                <div class="flex flex-wrap gap-2">
+                    <button id="btnPublierClasse"
+                            class="bg-emerald-600 px-4 py-3 rounded-xl font-black text-xs uppercase text-white border-2 border-emerald-400 active:scale-95">
+                        📡 Publier la classe
+                    </button>
+                    <button id="btnTerminerSession" disabled
+                            class="bg-red-600 px-4 py-3 rounded-xl font-black text-xs uppercase text-white border-2 border-red-400 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed">
+                        ⏹ Terminer la session
+                    </button>
+                </div>
+
+                <!-- Aucune session : le mode d'emploi tient en trois lignes. -->
+                <div id="session-vide" class="text-xs text-slate-400 leading-snug space-y-1">
+                    <p>1. Choisis la classe dans le sélecteur en haut de la page.</p>
+                    <p>2. Clique sur <b>📡 Publier la classe</b> : la config part et une session s’ouvre.</p>
+                    <p>3. Fais scanner le <b>QR code</b> affiché ici par les iPads des élèves.</p>
+                    <p class="text-slate-500">
+                        Aucun compte n’est nécessaire : le QR suffit, et
+                        <b>⏹ Terminer la session</b> libère tous les iPads d’un coup.
+                    </p>
+                </div>
+
+                <!-- Session ouverte : QR + lien + fermeture. -->
+                <div id="session-active" class="hidden">
+                    <div class="flex flex-wrap gap-4 items-start">
+                        <div id="session-qr" class="bg-white p-2 rounded-xl shrink-0"></div>
+                        <div class="min-w-0 flex-1 space-y-2">
+                            <p class="text-sm font-black text-slate-200">
+                                Classe <span data-session-classe>—</span>
+                            </p>
+                            <p class="text-[11px] text-slate-400">
+                                Lien élève (à recopier si le QR ne passe pas) :
+                            </p>
+                            <p id="session-lien"
+                               class="text-[11px] font-mono break-all bg-slate-900 border border-slate-600 rounded-lg px-2 py-1 text-slate-300"></p>
+                            <div class="flex flex-wrap gap-2">
+                                <button id="btnCopierLienSession"
+                                        class="bg-slate-700 px-3 py-2 rounded-xl font-black text-[11px] uppercase text-white border border-slate-500">
+                                    📋 Copier le lien
+                                </button>
+                                <button id="btnOuvrirKioskSession"
+                                        class="bg-indigo-600 px-3 py-2 rounded-xl font-black text-[11px] uppercase text-white">
+                                    📱 Ouvrir le kiosk
+                                </button>
+                            </div>
+                            <p class="text-[10px] text-slate-500">
+                                Ouverte à <span data-session-heure>—</span>. Fermeture automatique
+                                après 8 h, ou immédiate avec ⏹ Terminer.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ══════════════════════════════════════════════════════
+                 TUILE CLASSE : compte enseignant + identité de l'espace
+                 ══════════════════════════════════════════════════════ -->
+            <div data-contrats-section="classe" class="hidden space-y-4">
+            <!-- Compte : c'est LUI qui décide de l'espace de travail ci-dessous.
+                 On monte ici le panneau déjà utilisé dans maitre.html
+                 (compte-enseignant.js) : adresse du compte et état de
+                 vérification. Les comptes de groupe ne sont plus ni gérés ni
+                 affichés (AFFICHER_COMPTES_GROUPE = false) : un navigateur
+                 encore connecté avec un compte technique d'iPad voit l'écran
+                 de connexion standard, jamais un diagnostic technique. -->
+            <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+                <h3 class="font-black text-emerald-600 uppercase text-sm mb-1">🔐 Compte enseignant</h3>
+                <p class="text-xs text-slate-400 mb-3">
+                    Cette tuile affiche ton adresse et l’espace qu’elle ouvre. Tes séances
+                    sont rangées sous cet espace (un numéro d’identifiant), jamais sous ton
+                    adresse : tu peux changer d’adresse sans perdre tes séances.
+                </p>
+                <div id="compte-enseignant-corps">
+                    <p class="text-xs text-slate-400">Lecture du compte…</p>
+                </div>
+            </div>
+
+            <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+                <h3 class="font-black text-amber-500 uppercase text-sm mb-1">⚙️ Identité de l’espace</h3>
+                <p class="text-xs text-slate-400 mb-3">
+                    L’espace de données (<span class="font-mono">data/profs/&lt;uid&gt;</span>) est
+                    posé automatiquement à la connexion : c’est celui du compte enseignant
+                    ci-dessus. <b>Sans compte</b>, la page travaille en <b>démonstration</b> dans
+                    l’espace <b>CONTRATS</b> — idéal pour essayer sans mélanger les essais aux
+                    vraies séances.
+                </p>
+                <div class="flex flex-wrap items-center gap-3">
+                    <label for="espaceAffichage" class="text-xs font-bold uppercase text-slate-500">Espace utilisé (uid)</label>
+                    <input type="text" id="espaceAffichage" disabled placeholder="uid"
+                           class="bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-xs font-mono font-bold text-slate-400 w-64 cursor-not-allowed">
+                </div>
+            </div>
+
+            </div>
+
+            <!-- ══════════════════════════════════════════════════════
+                 TUILE ÉLÈVES : liste, photos, codes
+                 ══════════════════════════════════════════════════════ -->
+            <div data-contrats-section="eleves" class="hidden space-y-4">
+            <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+                <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+                    <div>
+                        <h3 class="font-black text-blue-500 uppercase text-sm">👥 Élèves</h3>
+                        <p class="text-xs text-slate-400">Noms, photos et codes restent sur cet appareil (localStorage + IndexedDB).</p>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button id="btnImportINE" class="btn btn-primary text-xs uppercase">📋 Liste élèves (SIECLE / INE)</button>
+                        <button id="btnImportZIP" class="btn btn-primary text-xs uppercase">📸 Import ZIP photos</button>
+                        <input type="file" id="contratsZipFile" accept=".zip" class="hidden">
+                        <button id="btnImportIDoceo" class="btn btn-primary text-xs uppercase">📥 Import iDoceo (CSV)</button>
+                        <button id="btnExportExcel" class="bg-emerald-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-emerald-400">📊 Export Excel</button>
+                        <button id="btnRefreshEleves" class="bg-slate-700 px-4 py-2 rounded-xl font-black text-xs uppercase text-white">🔄 Actualiser</button>
+                        <button id="btnPurgeEleves" class="bg-red-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-red-400">🗑 Vider la classe</button>
+                    </div>
+                </div>
+                <p id="contratsEleveCount" class="text-xs font-black uppercase text-slate-500 mb-3"></p>
+                <div id="contratsEleveList" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3"></div>
+            </div>
+
+            </div>
+
+            <!-- ══════════════════════════════════════════════════════
+                 TUILE SAUVEGARDE : export / import local
+                 ══════════════════════════════════════════════════════ -->
+            <div data-contrats-section="sauvegarde" class="hidden space-y-4">
+            <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+                <h3 class="font-black text-indigo-500 uppercase text-sm mb-1">💾 Sauvegarde locale</h3>
+                <p class="text-xs text-slate-400 mb-3">
+                    Exporte toutes les données locales (classes, élèves, codes, résultats) dans un fichier JSON.
+                    Les <b>photos</b> (IndexedDB) ne sont pas incluses : réimporte le ZIP si besoin.
+                </p>
+                <div class="flex flex-wrap gap-2">
+                    <button id="btnExportBackup" class="bg-indigo-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-indigo-400">📤 Télécharger la sauvegarde</button>
+                    <button id="btnImportBackup" class="bg-amber-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-amber-400">📥 Restaurer une sauvegarde</button>
+                    <input type="file" id="contratsBackupFile" accept=".json" class="hidden">
+                </div>
+            </div>
+            </div><!-- /tuile Sauvegarde -->
+        </section>
+
+        <!-- ONGLET CONTRATS : panneau prof existant -->
+        <section id="tab-contrats" class="hidden">
+            <div id="viewEscaladeSettings">
+                <div id="contrats-prof-container" class="space-y-4"></div>
+            </div>
+        </section>
+
+        <!-- ONGLET LIVE -->
+        <section id="tab-live" class="hidden">
+            <div id="contrats-live-container"></div>
+        </section>
+
+        <!-- ONGLET TV -->
+        <section id="tab-tv" class="hidden">
+            <div class="flex justify-end mb-3">
+                <button id="btnTvFullscreen" class="bg-slate-800 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border border-slate-600">⛶ Plein écran</button>
+            </div>
+            <div id="contrats-tv-container" class="bg-white rounded-2xl border border-slate-300 p-4 min-h-[70vh]"></div>
+        </section>
+    </main>
+
+    <script type="module">
+        import { initGymPage } from './src/js/gym/prof.js';
+        initGymPage();
+    </script>
+</body>
+</html>
+

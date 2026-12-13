@@ -31,12 +31,25 @@ import { identiteCourante } from '../core/auth-service.js';
 import { lireEspaceLocal, alignerEspaceLocal } from '../core/espace-local.js';
 import { initCompteEnseignant } from '../ui/prof/compte-enseignant.js';
 import { etatEspace } from './espace-prof.js';
+import { construireLienSession, etatSession, texteLienSession } from './session-contrats.js';
+import {
+    demarrerSessionFirebase,
+    terminerSessionFirebase,
+    depublierClasseFirebase,
+    ecouterSessionFirebase
+} from './session-firebase.js';
 
 const KEY_CLASSES = 'eps_arena_classes';
 const KEY_PROF = 'eps_arena_profCode';
 const KEY_SELECTED = 'eps_arena_contrats_classe';
+// Session affichée par la page professeur : { token, classe }. Elle survit
+// à un rechargement, sinon le QR affiché serait perdu au premier F5.
+const KEY_SESSION = 'eps_arena_contrats_session_prof';
 const STORAGE_RESULTATS = 'eps_arena_escalade_contrats_resultats';
 const DEFAULT_PROF_CODE = 'CONTRATS';
+
+/** Onglets internes de la tuile « Classe » : une seule section ouverte. */
+const SECTIONS_SESSION = ['classe', 'session', 'eleves', 'sauvegarde'];
 
 let selectedClasse = '';
 let contratsInitializedFor = '';
@@ -48,12 +61,22 @@ let statutTimer = null;
 // classe) ne doivent pas empiler deux fois les cartes élèves.
 let renduElevesToken = 0;
 
+// ---- Session de classe -------------------------------------------
+let sessionCourante = null;   // { token, classe, espace, active, createdAt… }
+let sessionUnsub = null;
+let sectionSession = 'session'; // « Session » ouverte par défaut
+// Deux clics rapides sur « Publier » créeraient DEUX sessions : la seconde
+// remplacerait le QR affiché et l'autre resterait ouverte dans le vide.
+let publicationEnCours = false;
+
+
 // ============================================================
 // POINT D'ENTRÉE
 // ============================================================
 export function initContratsPage() {
     initProfCode();
     initClasses();
+    initSession();
     initTabs();
     initAdminActions();
     initConnection();
@@ -265,6 +288,7 @@ function setSelectedClasse(classe, options = {}) {
     else localStorage.removeItem(KEY_SELECTED);
 
     majBoutonsClasse();
+    majTuilesSession();
 
     if (changee || options.forcer) {
         contratsInitializedFor = '';
@@ -324,6 +348,8 @@ function switchTab(nom) {
     if (nom === 'admin') {
         renderClasses();
         renderEleves();
+        appliquerSectionsSession();
+        majTuilesSession();
     }
     if (nom === 'contrats') ouvrirContrats();
     if (nom === 'live') ouvrirLive();
@@ -415,6 +441,7 @@ async function renderEleves() {
     if (!selectedClasse) {
         conteneur.innerHTML = '';
         if (compteur) compteur.textContent = '';
+        majTuilesSession();
         return;
     }
 
@@ -438,6 +465,7 @@ async function renderEleves() {
                     ou clique sur <b>🧪 Classe fictive</b> pour tester immédiatement.
                 </p>
             </div>`;
+        majTuilesSession();
         return;
     }
 
@@ -459,6 +487,8 @@ async function renderEleves() {
         if (token !== renduElevesToken) return;
         conteneur.appendChild(carte);
     }
+
+    majTuilesSession();
 }
 
 
@@ -547,23 +577,379 @@ function initAdminActions() {
     const btnFictive = document.getElementById('btnClasseFictive');
     if (btnFictive) btnFictive.addEventListener('click', creerClasseFictive);
 
+    // « Publier la classe » = l'ancien « Transmettre » + ouverture de la
+    // session. Les deux partent ensemble : publier sans session laisserait
+    // les iPads sans moyen de se verrouiller à la fin de la séance.
     const btnTransmettre = document.getElementById('btnTransmettre');
-    if (btnTransmettre) {
-        btnTransmettre.addEventListener('click', async () => {
-            if (!selectedClasse) return alert('Sélectionne une classe d’abord.');
-            if (typeof window.contratsTransmettre !== 'function') {
-                return alert('Le module Contrats n’est pas chargé.');
-            }
-            try {
-                await window.contratsTransmettre(selectedClasse);
-                statut(`Contrats transmis pour « ${selectedClasse} ».`);
-            } catch (e) {
-                statut('Transmission impossible : ' + e.message, true);
-            }
-        });
-    }
+    if (btnTransmettre) btnTransmettre.addEventListener('click', publierClasse);
 
     initBackupActions();
+}
+
+// ============================================================
+// SESSION DE CLASSE (tuile « 📡 Session »)
+// ============================================================
+//  Un seul geste publie la classe ET ouvre une session : la config part
+//  vers le kiosk, `active_classes` est publié, et un jeton est créé dans
+//  `sessions/<jeton>`. Le QR affiché ici ouvre `contrats-eleve.html?s=…`.
+//
+//  « ⏹ Terminer » ferme la session (le kiosk se verrouille en temps réel)
+//  ET retire la classe de `active_classes` : même un iPad ouvert par un
+//  ancien lien `?owner=…&classe=…` ne peut plus la choisir.
+//
+//  Le lien ne transporte que le jeton — ni uid, ni classe, ni mot de passe.
+//  Un QR photographié de loin ne donne donc accès à rien d'autre qu'à
+//  cette séance, et seulement tant qu'elle est ouverte.
+function initSession() {
+    document.querySelectorAll('[data-contrats-tuile]').forEach((bouton) => {
+        bouton.addEventListener('click', () => ouvrirSectionSession(bouton.dataset.contratsTuile));
+    });
+
+    const btnPublier = document.getElementById('btnPublierClasse');
+    if (btnPublier) btnPublier.addEventListener('click', publierClasse);
+
+    const btnTerminer = document.getElementById('btnTerminerSession');
+    if (btnTerminer) btnTerminer.addEventListener('click', terminerSession);
+
+    const btnCopier = document.getElementById('btnCopierLienSession');
+    if (btnCopier) btnCopier.addEventListener('click', copierLienSession);
+
+    const btnOuvrir = document.getElementById('btnOuvrirKioskSession');
+    if (btnOuvrir) btnOuvrir.addEventListener('click', ouvrirKioskSession);
+
+    appliquerSectionsSession();
+    restaurerSession();
+    rendreSession();
+}
+
+/** Ouvre une section de la tuile (ou la referme si elle est déjà ouverte). */
+function ouvrirSectionSession(id) {
+    const cible = SECTIONS_SESSION.includes(id) ? id : '';
+    sectionSession = sectionSession === cible ? '' : cible;
+    appliquerSectionsSession();
+}
+
+function appliquerSectionsSession() {
+    document.querySelectorAll('[data-contrats-section]').forEach((section) => {
+        section.classList.toggle('hidden', section.dataset.contratsSection !== sectionSession);
+    });
+    document.querySelectorAll('#contrats-session-tuiles [data-contrats-tuile]').forEach((bouton) => {
+        const actif = bouton.dataset.contratsTuile === sectionSession;
+        bouton.classList.toggle('border-blue-500', actif);
+        bouton.classList.toggle('border-slate-700', !actif);
+        bouton.setAttribute('aria-expanded', actif ? 'true' : 'false');
+    });
+}
+
+// ---- Mémoire de la session affichée -------------------------------
+function lireSessionMemorisee() {
+    try {
+        const valeur = JSON.parse(localStorage.getItem(KEY_SESSION) || 'null');
+        if (!valeur || typeof valeur !== 'object') return null;
+        const token = String(valeur.token || '').trim();
+        return token ? { token, classe: String(valeur.classe || '') } : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+function memoriserSession(token, classe) {
+    try {
+        localStorage.setItem(KEY_SESSION, JSON.stringify({ token, classe }));
+    } catch (e) { /* stockage refusé : la session reste affichée jusqu'au rechargement */ }
+}
+
+function oublierSessionMemorisee() {
+    try { localStorage.removeItem(KEY_SESSION); } catch (e) { /* noop */ }
+}
+
+// ---- Ouvrir / fermer la session -----------------------------------
+/**
+ * « 📡 Publier la classe » : publie la config puis ouvre la session.
+ * L'ordre compte — un kiosk qui ouvrirait la session avant la publication
+ * afficherait la config par défaut le temps d'un aller-retour.
+ */
+async function publierClasse() {
+    if (publicationEnCours) return;
+    if (!selectedClasse) {
+        alert('Sélectionne une classe d’abord.');
+        return;
+    }
+
+    publicationEnCours = true;
+    const espace = localStorage.getItem(KEY_PROF) || DEFAULT_PROF_CODE;
+    const bouton = document.getElementById('btnPublierClasse');
+    const boutonBarre = document.getElementById('btnTransmettre');
+
+    if (bouton) {
+        bouton.disabled = true;
+        bouton.textContent = 'Publication…';
+    }
+    if (boutonBarre) boutonBarre.disabled = true;
+    statut(`Publication de « ${selectedClasse} »…`);
+
+    try {
+        if (typeof window.contratsTransmettre !== 'function') {
+            throw new Error('Le module Contrats n’est pas chargé.');
+        }
+
+        // 1. Config + activité + active_classes (geste historique).
+        await window.contratsTransmettre(selectedClasse, { silencieux: true });
+
+        // 2. Une seule session à la fois : republier ferme la précédente.
+        //    Sans cela, son QR resterait valide jusqu'à l'expiration (8 h) et
+        //    « ⏹ Terminer » ne verrouillerait que la nouvelle session.
+        if (sessionCourante && sessionCourante.token) {
+            await terminerSessionFirebase(sessionCourante.token).catch(() => null);
+        }
+
+        // 3. Session : c'est elle qui porte le lien et le verrouillage.
+        //    Écriture VOLONTAIREMENT séparée : une règle Firebase refusant
+        //    `sessions/…` ne doit pas se cacher derrière un message générique
+        //    — la configuration, elle, est bien partie et les iPads la lisent.
+        let token = '';
+        try {
+            ({ token } = await demarrerSessionFirebase({ classe: selectedClasse, espace }));
+        } catch (erreurSession) {
+            console.error('[Contrats] Ouverture de session impossible :', erreurSession);
+            throw new Error(
+                'La classe est publiée, mais la session n’a pas pu être ouverte ('
+                + erreurSession.message
+                + '). Vérifie la règle Firebase du nœud « sessions ».'
+            );
+        }
+
+        memoriserSession(token, selectedClasse);
+        ecouterSession(token);
+
+        sectionSession = 'session';
+        appliquerSectionsSession();
+        statut(`Classe « ${selectedClasse} » publiée : session ouverte.`);
+    } catch (erreur) {
+        console.error('[Contrats] Publication impossible :', erreur);
+        statut('Publication impossible : ' + erreur.message, true);
+        alert('❌ Publication impossible : ' + erreur.message);
+    } finally {
+        publicationEnCours = false;
+        if (bouton) {
+            bouton.disabled = false;
+            bouton.textContent = '📡 Publier la classe';
+        }
+        if (boutonBarre) boutonBarre.disabled = !selectedClasse;
+    }
+}
+
+/**
+ * « ⏹ Terminer la session » : ferme la session PUIS dépublie la classe.
+ * Fermer d'abord est volontaire : le kiosk se verrouille sur le nœud de
+ * session, sans attendre que la dépublication arrive.
+ */
+async function terminerSession() {
+    if (!sessionCourante || !sessionCourante.token) return;
+
+    const classe = String(sessionCourante.classe || selectedClasse || '');
+    const question = classe
+        ? `Terminer la session de « ${classe} » ?\n\nLes iPads branchés sur le QR seront bloqués immédiatement.`
+        : 'Terminer la session ?\n\nLes iPads branchés sur le QR seront bloqués immédiatement.';
+    if (!confirm(question)) return;
+
+    const espace = String(sessionCourante.espace || localStorage.getItem(KEY_PROF) || DEFAULT_PROF_CODE);
+    const bouton = document.getElementById('btnTerminerSession');
+    if (bouton) bouton.disabled = true;
+    statut('Fermeture de la session…');
+
+    try {
+        await terminerSessionFirebase(sessionCourante.token);
+        if (classe) await depublierClasseFirebase(espace, classe);
+        oublierSessionMemorisee();
+        statut('Session terminée : les kiosks sont bloqués.');
+    } catch (erreur) {
+        console.error('[Contrats] Fermeture impossible :', erreur);
+        statut('Fermeture impossible : ' + erreur.message, true);
+    }
+
+    // L'écouteur met l'affichage à jour ; on force un rendu même hors réseau.
+    rendreSession();
+}
+
+/** Suit la session en temps réel (elle peut expirer ou être fermée ailleurs). */
+function ecouterSession(token) {
+    if (sessionUnsub) { sessionUnsub(); sessionUnsub = null; }
+
+    const memorisee = lireSessionMemorisee();
+    sessionCourante = {
+        token,
+        classe: memorisee && memorisee.classe ? memorisee.classe : selectedClasse
+    };
+    rendreSession();
+
+    sessionUnsub = ecouterSessionFirebase(token, (session) => {
+        sessionCourante = session ? { token, ...session } : null;
+        if (!session) oublierSessionMemorisee();
+        rendreSession();
+        if (session && !etatSession(session).active) oublierSessionMemorisee();
+    }, (erreur) => {
+        console.warn('[Contrats] Suivi de session indisponible :', erreur);
+    });
+}
+
+/** Rouvre le panneau sur la session en cours après un rechargement. */
+function restaurerSession() {
+    const memorisee = lireSessionMemorisee();
+    if (!memorisee) return;
+    ecouterSession(memorisee.token);
+}
+
+// ---- Lien, QR, actions --------------------------------------------
+function lienSessionCourant() {
+    if (!sessionCourante || !sessionCourante.token) return '';
+    return construireLienSession({
+        base: 'contrats-eleve.html',
+        token: sessionCourante.token,
+        urlCourante: window.location.href
+    });
+}
+
+async function copierLienSession() {
+    const lien = lienSessionCourant();
+    if (!lien) return;
+    try {
+        await navigator.clipboard.writeText(lien);
+        statut('Lien de session copié.');
+    } catch (erreur) {
+        alert(`Copie impossible. Lien à recopier :\n\n${lien}`);
+    }
+}
+
+function ouvrirKioskSession() {
+    const lien = lienSessionCourant();
+    if (!lien) return;
+    window.open(lien, '_blank', 'noopener');
+}
+
+// ---- Rendu ---------------------------------------------------------
+/**
+ * Reflète l'état de la session : badge, boutons, mode d'emploi ou QR.
+ * Appelé à chaque mise à jour Firebase, donc aussi quand la session
+ * expire ou est fermée depuis un autre appareil.
+ */
+function rendreSession() {
+    const etat = etatSession(sessionCourante);
+
+    const badge = document.getElementById('sessionBadge');
+    if (badge) {
+        badge.textContent = etat.existe ? etat.libelle : 'Aucune session';
+        badge.className = 'text-[11px] font-black uppercase px-3 py-1 rounded-full '
+            + (etat.active
+                ? 'bg-emerald-600 text-white'
+                : (etat.existe ? 'bg-amber-500 text-white' : 'bg-slate-700 text-slate-300'));
+    }
+
+    const vide = document.getElementById('session-vide');
+    const bloc = document.getElementById('session-active');
+    if (vide) vide.classList.toggle('hidden', etat.active);
+    if (bloc) bloc.classList.toggle('hidden', !etat.active);
+
+    const btnTerminer = document.getElementById('btnTerminerSession');
+    if (btnTerminer) btnTerminer.disabled = !etat.active;
+
+    const classeEl = document.querySelector('#panneau-session [data-session-classe]');
+    if (classeEl && etat.classe) classeEl.textContent = etat.classe;
+
+    const heureEl = document.querySelector('#panneau-session [data-session-heure]');
+    if (heureEl) {
+        const debut = Number(sessionCourante && sessionCourante.createdAt);
+        heureEl.textContent = Number.isFinite(debut) && debut > 0
+            ? new Date(debut).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+            : '—';
+    }
+
+    if (etat.active) afficherQrSession();
+    else viderQrSession();
+
+    majTuilesSession();
+}
+
+function afficherQrSession() {
+    const lien = lienSessionCourant();
+    const champ = document.getElementById('session-lien');
+    if (champ) champ.textContent = lien;
+
+    const zone = document.getElementById('session-qr');
+    if (!zone || !lien) return;
+
+    // Le QR n'est régénéré que si le lien change : chaque rendu Firebase
+    // ne doit pas faire clignoter l'image sous les yeux du professeur.
+    if (zone.dataset.signature === lien) return;
+    zone.dataset.signature = lien;
+    zone.innerHTML = '';
+
+    if (typeof window.QRCode === 'function') {
+        try {
+            new window.QRCode(zone, {
+                text: lien,
+                width: 208,
+                height: 208,
+                correctLevel: window.QRCode.CorrectLevel.M
+            });
+        } catch (erreur) {
+            zone.textContent = 'QR indisponible';
+        }
+    } else {
+        zone.innerHTML = '<p class="text-[10px] text-slate-500 p-2 text-center">QR indisponible<br>(librairie absente)</p>';
+    }
+
+    zone.title = texteLienSession({
+        classe: sessionCourante && sessionCourante.classe,
+        lien,
+        expireLe: sessionCourante && sessionCourante.expireAt
+            ? new Date(sessionCourante.expireAt).toLocaleString('fr-FR')
+            : ''
+    });
+}
+
+function viderQrSession() {
+    const zone = document.getElementById('session-qr');
+    if (zone) {
+        zone.innerHTML = '';
+        delete zone.dataset.signature;
+    }
+    const champ = document.getElementById('session-lien');
+    if (champ) champ.textContent = '';
+}
+
+// ---- Tuiles --------------------------------------------------------
+function ecrireTuile(id, sousTitre, etat) {
+    const bouton = document.querySelector(`#contrats-session-tuiles [data-contrats-tuile="${id}"]`);
+    if (!bouton) return;
+
+    const sous = bouton.querySelector('[data-sous-titre]');
+    if (sous) sous.textContent = sousTitre;
+
+    const badge = bouton.querySelector('[data-badge]');
+    if (badge) badge.textContent = etat === 'ok' ? '✅' : (etat === 'a-completer' ? '🟡' : '⬜');
+
+    bouton.title = sousTitre;
+}
+
+/** Sous-titres et badges des quatre tuiles (aucun accès réseau). */
+function majTuilesSession() {
+    const classes = lireClasses();
+    const nbEleves = selectedClasse ? getExistingEleves(selectedClasse).length : 0;
+    const etat = etatSession(sessionCourante);
+
+    ecrireTuile(
+        'classe',
+        selectedClasse ? `${selectedClasse} · ${classes.length} classe(s)` : 'choisir une classe',
+        selectedClasse ? 'ok' : 'a-completer'
+    );
+    ecrireTuile('session', etat.libelle, etat.active ? 'ok' : 'a-completer');
+    ecrireTuile(
+        'eleves',
+        selectedClasse ? `${nbEleves} élève(s) · ${selectedClasse}` : 'choisir une classe',
+        selectedClasse && nbEleves > 0 ? 'ok' : 'a-completer'
+    );
+    ecrireTuile('sauvegarde', 'export / import', 'outil');
 }
 
 

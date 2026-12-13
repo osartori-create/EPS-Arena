@@ -30,3 +30,16 @@ export const PALIER_VMA = {
     18: 22.3,
     19: 23.0
 };
+
+// ------------------------------------------------------------------
+// COMPTES DE GROUPE (iPads) — masqués
+// ------------------------------------------------------------------
+//  Un iPad n'a plus besoin d'un compte technique : « Publier la classe »
+//  (lien/QR de session `?s=…`) puis « Terminer » suffisent, et ne laissent
+//  aucun identifiant sur la tablette.
+//
+//  Ce drapeau ne supprime rien : il masque le bloc « 📱 Comptes de groupe »
+//  de l'administration (compte-enseignant.js) ET le bouton 🔑 des pages
+//  kiosk (groupe-session.js). Les comptes existants et le code de jumelage
+//  restent en place : repasser à `true` les rouvre, sans autre changement.
+export const AFFICHER_COMPTES_GROUPE = false;

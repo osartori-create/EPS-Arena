@@ -7,7 +7,15 @@
 //  Trois états, un seul conteneur (#compte-enseignant-corps) :
 //    1. anonyme      → se connecter OU créer un compte ;
 //    2. sans espace  → la fiche `owners/<uid>` manque (cas rare) : la créer ;
-//    3. propriétaire → résumé + comptes de groupe pour les iPads.
+//    3. propriétaire → résumé (+ comptes de groupe pour les iPads si le
+//      drapeau `AFFICHER_COMPTES_GROUPE` est vrai ; masqué par défaut, les
+//      sessions de classe remplaçant le compte de groupe sur un iPad).
+//
+//  PAS d'écran « compte de groupe ». Un navigateur encore connecté avec un
+//  compte technique d'iPad (`grants/<uid>`, adresse `@gym.invalid`) est rendu
+//  comme un navigateur neuf : l'écran de connexion de l'état 1. Ce cas rare ne
+//  doit laisser filtrer aucun jargon (adresse technique, uid, révocation) —
+//  se reconnecter avec sa propre adresse suffit à reprendre la main.
 //
 //  Deux blocs transversaux sont insérés dans les états 2 et 3 :
 //    - `blocVerification` : état de l'adresse + « Renvoyer le mail » +
@@ -45,6 +53,7 @@ import {
     ecrireBaseJumelage
 } from '../../core/groupe-identifiants.js';
 import { alignerEspaceLocal } from '../../core/espace-local.js';
+import { AFFICHER_COMPTES_GROUPE } from '../../config/constants.js';
 
 let conteneur = null;
 let dernierGroupe = null;
@@ -286,7 +295,13 @@ async function rendre() {
     }
 
     if (identite.estAnonyme || !identite.email) { rendreAnonyme(); return; }
-    if (identite.grant && !identite.proprietaire) { rendreCompteGroupe(identite); return; }
+    //  Un poste encore connecté avec un compte de groupe (iPads d'avant les
+    //  sessions de classe) n'a plus d'écran propre : il voit l'écran de
+    //  connexion standard, exactement comme un navigateur neuf. C'est
+    //  volontaire — ce cas rare ne doit laisser filtrer aucun jargon (adresse
+    //  technique, uid, révocation). Se connecter avec sa propre adresse
+    //  remplace la session et reprend la main.
+    if (identite.grant && !identite.proprietaire) { rendreAnonyme(); return; }
     if (!identite.proprietaire) { rendreSansCode(identite); return; }
 
     // ── Réalignement de l'appareil sur l'espace du compte ──────────────
@@ -494,32 +509,8 @@ function rendreSansCode(identite) {
 }
 
 // ------------------------------------------------------------------
-// ÉTAT 2 bis : LE POSTE EST CONNECTÉ AVEC UN COMPTE DE GROUPE
+// DÉCONNEXION (partagée par les états 2 et 3)
 // ------------------------------------------------------------------
-function rendreCompteGroupe(identite) {
-    conteneur.innerHTML = `
-        <p class="text-xs text-amber-300 mb-2">
-            Ce navigateur est connecté avec un <strong>compte de groupe</strong>
-            (${echapper(identite.email)}), pas avec ton compte enseignant.
-        </p>
-        <p class="text-xs text-slate-400">
-            Espace actif : <strong>${echapper(uidCourt(identite.grant.proprio))}</strong>.
-            Déconnecte-toi puis reconnecte-toi avec ton adresse personnelle pour gérer les comptes de groupe.
-        </p>
-        <p class="text-[10px] text-slate-500 mt-2">
-            Compte technique : son adresse <code class="bg-slate-800 px-1 rounded">@gym.invalid</code>
-            ne reçoit aucun courriel — ni vérification, ni réinitialisation. Le mot de passe perdu
-            se remplace en révoquant le groupe.
-        </p>
-        <button type="button" id="btn-deconnexion"
-                class="mt-3 ${CLASSES_BOUTON} bg-slate-700 text-white border border-slate-500">
-            Se déconnecter
-        </button>
-        ${rendreStatut()}
-    `;
-    brancherDeconnexion();
-}
-
 function brancherDeconnexion() {
     const bouton = conteneur.querySelector('#btn-deconnexion');
     if (!bouton) return;
@@ -567,32 +558,23 @@ function blocEspaceBloque(alignement, identite) {
     `;
 }
 
-function rendreProprietaire(identite) {
-    conteneur.innerHTML = `
-        ${avertissementEspace}
-        <div class="flex flex-wrap items-center gap-3">
-            <p class="text-xs text-emerald-300">Connecté : <strong>${echapper(identite.email)}</strong></p>
-            <span class="px-3 py-1 rounded-lg bg-emerald-900/40 border border-emerald-600 text-emerald-300 text-xs font-black"
-                  title="Espaces de données : data/profs/${echapper(identite.uid)}">
-                espace ${echapper(uidCourt(identite.uid))}
-            </span>
-            <span class="text-[10px] font-black uppercase ${identite.emailVerifie ? 'text-emerald-300' : 'text-amber-300'}">
-                ${identite.emailVerifie ? '✅ adresse vérifiée' : '⚠️ adresse non vérifiée'}
-            </span>
-        </div>
-        <div class="flex flex-wrap gap-2 mt-3">
-            <button type="button" id="btn-appliquer"
-                    class="${CLASSES_BOUTON} bg-slate-700 text-white border border-slate-500">
-                ↻ Réappliquer à cet appareil
-            </button>
-            <button type="button" id="btn-deconnexion"
-                    class="${CLASSES_BOUTON} bg-slate-700 text-white border border-slate-500">
-                Se déconnecter
-            </button>
-        </div>
-        ${blocVerification(identite)}
-        ${blocSecurite(identite)}
-
+// ------------------------------------------------------------------
+// COMPTES DE GROUPE (masqués par défaut → AFFICHER_COMPTES_GROUPE)
+// ------------------------------------------------------------------
+/**
+ * Bloc « 📱 Comptes de groupe (iPads) » du rendu propriétaire.
+ *
+ * Depuis les sessions de classe (« Publier la classe » → lien/QR `?s=…` →
+ * « Terminer »), un iPad rejoint une séance sans aucun compte : le bloc est
+ * donc masqué par défaut. Son câblage vit dans `brancherComptesGroupe()`,
+ * appelé seulement si le drapeau est vrai.
+ *
+ * Rien n'est supprimé : repasser `AFFICHER_COMPTES_GROUPE` à `true` suffit
+ * à rouvrir l'ensemble (formulaire, QR, liste, révocation).
+ */
+function blocComptesGroupe() {
+    if (!AFFICHER_COMPTES_GROUPE) return '';
+    return `
         <div class="mt-5 pt-4 border-t border-slate-700">
             <h4 class="font-black text-fuchsia-400 uppercase text-xs mb-2">📱 Comptes de groupe (iPads)</h4>
             <p class="text-xs text-slate-400 mb-3">
@@ -624,6 +606,36 @@ function rendreProprietaire(identite) {
             <div id="groupes-nouveau" class="mt-4"></div>
             <div id="groupes-liste" class="mt-4"></div>
         </div>
+    `;
+}
+
+function rendreProprietaire(identite) {
+    conteneur.innerHTML = `
+        ${avertissementEspace}
+        <div class="flex flex-wrap items-center gap-3">
+            <p class="text-xs text-emerald-300">Connecté : <strong>${echapper(identite.email)}</strong></p>
+            <span class="px-3 py-1 rounded-lg bg-emerald-900/40 border border-emerald-600 text-emerald-300 text-xs font-black"
+                  title="Espaces de données : data/profs/${echapper(identite.uid)}">
+                espace ${echapper(uidCourt(identite.uid))}
+            </span>
+            <span class="text-[10px] font-black uppercase ${identite.emailVerifie ? 'text-emerald-300' : 'text-amber-300'}">
+                ${identite.emailVerifie ? '✅ adresse vérifiée' : '⚠️ adresse non vérifiée'}
+            </span>
+        </div>
+        <div class="flex flex-wrap gap-2 mt-3">
+            <button type="button" id="btn-appliquer"
+                    class="${CLASSES_BOUTON} bg-slate-700 text-white border border-slate-500">
+                ↻ Réappliquer à cet appareil
+            </button>
+            <button type="button" id="btn-deconnexion"
+                    class="${CLASSES_BOUTON} bg-slate-700 text-white border border-slate-500">
+                Se déconnecter
+            </button>
+        </div>
+        ${blocVerification(identite)}
+        ${blocSecurite(identite)}
+
+        ${blocComptesGroupe()}
         ${rendreStatut()}
     `;
 
@@ -635,40 +647,8 @@ function rendreProprietaire(identite) {
     brancherVerification(identite);
     brancherSecurite();
 
-    const formulaire = conteneur.querySelector('#form-groupe');
-    if (formulaire) {
-        formulaire.addEventListener('submit', async (evenement) => {
-            evenement.preventDefault();
-            const libelle = conteneur.querySelector('#groupe-libelle').value;
-            statut('Création du compte de groupe…');
-            try {
-                const groupe = await creerCompteGroupe(libelle);
-                dernierGroupe = groupe;
-                statut('Compte de groupe créé.', 'ok');
-                conteneur.querySelector('#groupe-libelle').value = '';
-                afficherNouveauGroupe(groupe);
-                rafraichirGroupes();
-            } catch (erreur) {
-                statut(messageErreurAuth(erreur), 'erreur');
-            }
-        });
-    }
-
-    // Page que les liens de jumelage ouvriront : le professeur la choisit une
-    // fois (iPad d'une autre activité, téléphone veilleur…).
-    const selectPage = conteneur.querySelector('#groupe-page');
-    if (selectPage) {
-        selectPage.value = lireBaseJumelage();
-        selectPage.addEventListener('change', () => {
-            const page = ecrireBaseJumelage(selectPage.value);
-            selectPage.value = page;
-            // Le lien déjà affiché suit le choix : pas besoin de recréer un groupe.
-            if (dernierGroupe) afficherNouveauGroupe(dernierGroupe);
-            statut(`Les prochains liens de jumelage ouvriront « ${page} ».`, 'ok');
-        });
-    }
-
-    rafraichirGroupes();
+    // Comptes de groupe : masqués par défaut (AFFICHER_COMPTES_GROUPE).
+    if (AFFICHER_COMPTES_GROUPE) brancherComptesGroupe();
 }
 
 // ------------------------------------------------------------------
@@ -774,6 +754,51 @@ function afficherNouveauGroupe(groupe) {
     } else if (cibleQr) {
         cibleQr.remove();
     }
+}
+
+/**
+ * Câblage du bloc « Comptes de groupe » : formulaire de création, choix de la
+ * page ouverte par les liens, affichage du lien + QR, liste et révocation.
+ *
+ * Séparé de `rendreProprietaire` pour rester inerte tant que
+ * `AFFICHER_COMPTES_GROUPE` est faux (aucun `getElementById` sur des nœuds
+ * absents, aucun appel réseau).
+ */
+function brancherComptesGroupe() {
+    const formulaire = conteneur.querySelector('#form-groupe');
+    if (formulaire) {
+        formulaire.addEventListener('submit', async (evenement) => {
+            evenement.preventDefault();
+            const libelle = conteneur.querySelector('#groupe-libelle').value;
+            statut('Création du compte de groupe…');
+            try {
+                const groupe = await creerCompteGroupe(libelle);
+                dernierGroupe = groupe;
+                statut('Compte de groupe créé.', 'ok');
+                conteneur.querySelector('#groupe-libelle').value = '';
+                afficherNouveauGroupe(groupe);
+                rafraichirGroupes();
+            } catch (erreur) {
+                statut(messageErreurAuth(erreur), 'erreur');
+            }
+        });
+    }
+
+    // Page que les liens de jumelage ouvriront : le professeur la choisit une
+    // fois (iPad d'une autre activité, téléphone veilleur…).
+    const selectPage = conteneur.querySelector('#groupe-page');
+    if (selectPage) {
+        selectPage.value = lireBaseJumelage();
+        selectPage.addEventListener('change', () => {
+            const page = ecrireBaseJumelage(selectPage.value);
+            selectPage.value = page;
+            // Le lien déjà affiché suit le choix : pas besoin de recréer un groupe.
+            if (dernierGroupe) afficherNouveauGroupe(dernierGroupe);
+            statut(`Les prochains liens de jumelage ouvriront « ${page} ».`, 'ok');
+        });
+    }
+
+    rafraichirGroupes();
 }
 
 // ------------------------------------------------------------------

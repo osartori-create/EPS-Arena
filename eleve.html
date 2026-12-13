@@ -70,6 +70,11 @@
         </select>
     </div>
 </div>
+    <!-- Bandeau de session : visible uniquement quand l'iPad a été ouvert
+         par le QR du professeur (`eleve.html?s=<jeton>`). -->
+    <p id="session-bandeau" class="hidden text-[11px] font-black uppercase text-center mb-3 px-3 py-2 rounded-xl bg-emerald-50 border-2 border-emerald-500 text-emerald-700">
+        📡 Session de la classe <span data-session-classe>—</span> — pilotée par le professeur
+    </p>
     <div id="main-container" class="max-w-md mx-auto">
         <div id="waiting-screen" class="text-center py-20">
             <div class="text-6xl mb-6">⏳</div>
@@ -166,6 +171,19 @@
 
         </div> <!-- Fin de activity-screen -->
     </div> <!-- Fin du conteneur principal -->
+    <!-- SESSION TERMINÉE : écran de verrouillage.
+         Le kiosk ne propose plus rien : c'est volontaire, un élève ne doit
+         pas pouvoir relancer une séance close par le professeur. -->
+    <section id="session-finie" class="hidden max-w-md mx-auto">
+        <div class="bg-white p-6 rounded-3xl border-2 border-red-400 text-center">
+            <div class="text-5xl mb-3">⏹</div>
+            <h2 class="text-xl font-black text-slate-900 mb-2">Session terminée</h2>
+            <p data-session-message class="text-sm font-bold text-slate-600">Le professeur a terminé la séance.</p>
+            <p class="text-xs text-slate-500 mt-4">
+                Rends l’iPad. Il rouvrira à la prochaine séance, avec le nouveau QR code.
+            </p>
+        </div>
+    </section>
     <!-- Zone de débogage (visible uniquement en développement) -->
 <div id="debug-console" style="position: fixed; bottom: 0; left: 0; right: 0; max-height: 200px; overflow-y: auto; background: rgba(0,0,0,0.9); color: #0f0; font-size: 12px; padding: 8px; z-index: 9999; display: none; pointer-events: none; font-family: monospace; border-top: 2px solid #333;">
     <div style="display: flex; justify-content: space-between; pointer-events: auto;">

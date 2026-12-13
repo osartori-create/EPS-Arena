@@ -118,7 +118,10 @@
             <select id="selectClasse" class="bg-slate-800 border border-slate-600 rounded px-3 py-1 text-xs font-bold text-white outline-none">
                 <option value="">-- Classe --</option>
             </select>
-            <button id="btnTransmettre" onclick="transmettreConfig()" class="hidden bg-emerald-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-emerald-400">📡 Transmettre aux iPads</button>
+            <button id="btnTransmettre" class="hidden bg-emerald-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-emerald-400">📡 Publier la classe</button>
+            <!-- Pastille « session en cours » : rouvre le QR après un ✖, sans
+                 créer de nouvelle session. Libellé/visibilité : session-panneau.js. -->
+            <button id="btnRouvrirSession" class="hidden bg-blue-600 px-3 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-blue-400" title="Rouvrir le QR de la session en cours">🔗 Session en cours</button>
         </div>
     </header>
 
@@ -738,6 +741,58 @@
     </div> <!-- Fin space-y-6 -->
     </main>
     </div> <!-- Fin contenu -->
+
+    <!-- ===== PANNEAU « SESSION DE CLASSE » ===== -->
+    <!-- Ouvert par « 📡 Publier la classe ». Le QR mène à eleve.html?s=<jeton>;
+         « ⏹ Terminer » verrouille tous les iPads branchés sur ce lien.
+         Rendu et câblage : src/js/ui/prof/session-panneau.js -->
+    <div id="panneau-session" class="hidden fixed inset-0 z-40 bg-black/80 flex items-center justify-center p-4">
+        <div class="bg-slate-900 border-2 border-slate-700 rounded-3xl w-full max-w-md max-h-[92vh] overflow-y-auto p-5 space-y-4">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <h2 class="text-lg font-black text-blue-400 uppercase leading-tight">📡 Session de classe</h2>
+                    <p class="text-[11px] text-slate-500 mt-1">Le QR ouvre le kiosk sur la bonne classe.</p>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <span id="sessionBadge" class="text-[11px] font-black uppercase px-3 py-1 rounded-full bg-slate-700 text-slate-300">Aucune session</span>
+                    <button id="btnFermerPanneauSession" class="bg-slate-700 hover:bg-slate-600 px-3 py-1 rounded-lg font-black text-sm text-white" title="Fermer le panneau">✖</button>
+                </div>
+            </div>
+
+            <div id="session-vide" class="bg-slate-800 border border-slate-700 rounded-2xl p-4 space-y-3">
+                <p class="text-sm text-slate-300 font-bold">Aucune session ouverte.</p>
+                <p class="text-xs text-slate-400">
+                    Vérifie la classe choisie en haut de la page, puis clique sur
+                    <b>📡 Publier la classe</b> : la configuration de l’activité part
+                    vers les iPads et le QR code apparaît ici.
+                </p>
+                <button id="btnPublierClasseSession" class="w-full bg-emerald-600 hover:bg-emerald-500 py-3 rounded-xl font-black text-sm uppercase text-white border-2 border-emerald-400">
+                    📡 Publier la classe
+                </button>
+            </div>
+
+            <div id="session-active" class="hidden space-y-3">
+                <div class="bg-slate-800 border border-emerald-700 rounded-2xl p-4 space-y-3">
+                    <p class="text-sm text-slate-200 font-bold text-center">
+                        Classe <span data-session-classe class="text-emerald-400">—</span>
+                        <span class="text-slate-500 font-normal">· ouverte à <span data-session-heure>—</span></span>
+                    </p>
+                    <div id="session-qr" class="bg-white p-2 rounded-xl w-fit mx-auto"></div>
+                    <p id="session-lien" class="text-[10px] text-slate-400 break-all text-center font-mono"></p>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button id="btnCopierLienSession" class="bg-slate-700 hover:bg-slate-600 py-2 rounded-xl font-black text-[11px] uppercase text-white">🔗 Copier le lien</button>
+                        <button id="btnOuvrirKioskSession" class="bg-blue-600 hover:bg-blue-500 py-2 rounded-xl font-black text-[11px] uppercase text-white">📱 Ouvrir le kiosk</button>
+                    </div>
+                    <button id="btnTerminerSession" class="w-full bg-red-600 hover:bg-red-500 py-3 rounded-xl font-black text-sm uppercase text-white border-2 border-red-400">
+                        ⏹ Terminer la session
+                    </button>
+                </div>
+                <p id="session-finie-message" class="text-xs text-amber-400 font-bold text-center"></p>
+            </div>
+
+            <p id="sessionStatut" class="text-xs font-bold text-slate-400"></p>
+        </div>
+    </div>
 
     <script src="./src/js/config/config.local.js"></script>
     <script type="module">

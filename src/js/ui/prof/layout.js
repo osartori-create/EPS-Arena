@@ -129,11 +129,21 @@ export function initLayout() {
     // 1. Gestion des onglets (CORRIGÉ : on n'utilise plus el.style.display pour les vues standard)
     let currentTab = '';
 
+    // Le bouton d'en-tête (« 📡 Publier la classe » / « ⏹ Terminer la séance »)
+    // reste visible tant qu'une session court, même depuis un autre onglet :
+    // sinon, un professeur qui referme le QR puis change d'onglet n'a plus
+    // aucun moyen de terminer la séance. `session-panneau.js` publie cet
+    // état dans `window.epsArenaSessionActive` et prévient par l'événement
+    // `session-etat-change`.
     function majVisibiliteTransmettre() {
         const btn = document.getElementById('btnTransmettre');
-        if (!btn) return;
+        const btnRouvrir = document.getElementById('btnRouvrirSession');
         const classe = document.getElementById('selectClasse')?.value || '';
-        btn.classList.toggle('hidden', !(currentTab === 'activities' && classe));
+        const session = window.epsArenaSessionActive === true;
+        const afficher = session || (currentTab === 'activities' && !!classe);
+        if (btn) btn.classList.toggle('hidden', !afficher);
+        // La pastille ne sert qu'à retrouver le QR d'une session en cours.
+        if (btnRouvrir) btnRouvrir.classList.toggle('hidden', !session);
     }
 
     window.switchTab = function(tabName) {
@@ -258,6 +268,12 @@ if (tabName === 'admin') rafraichirTuilesAdmin();
     initClassesSelect();
     const selectClasseEl = document.getElementById('selectClasse');
     if (selectClasseEl) selectClasseEl.addEventListener('change', majVisibiliteTransmettre);
+
+    // `session-panneau.js` émet cet événement dès que la session s'ouvre ou
+    // se ferme : le bouton d'en-tête apparaît/disparaît sans attendre un
+    // changement d'onglet.
+    document.addEventListener('session-etat-change', majVisibiliteTransmettre);
+    majVisibiliteTransmettre();
 
     window.addClasse = function() {
         const input = document.getElementById('inputNouvelleClasse');

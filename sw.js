@@ -27,28 +27,57 @@
 // interceptées en navigation ; tout le reste vient du réseau, ou échoue
 // franchement. Plus aucune page d'une session précédente ne peut se faire
 // passer pour la version courante. Le cache v4 est purgé à l'activation.
-const CACHE = 'eps-arena-contrats-v5';
-const COQUE_KIOSK = './contrats-eleve.html';
+// v6 : session de classe (contrats/session-contrats.js + session-firebase.js)
+// — le QR ouvre `contrats-eleve.html?s=<jeton>` et « ⏹ Terminer » verrouille
+// les kiosks. Un cache v5 resservirait un eleve.js SANS session : le kiosk
+// resterait ouvert après la fin de la séance.
+// v8 : la session de classe est GÉNÉRALISÉE (core/session-classe.js +
+// core/session-firebase.js). maitre.html publie désormais le QR et
+// `eleve.html?s=<jeton>` se verrouille à « ⏹ Terminer ». Un cache v7
+// resservirait un maitre.html sans bouton « Publier la classe » et un
+// eleve.html sans verrou : les iPads resteraient ouverts après la séance.
+// v9 : le bouton d'en-tête de maitre.html devient UN SEUL bouton
+// (« 📡 Publier la classe » ⇄ « ⏹ Terminer la séance ») et une pastille
+// « 🔗 Session en cours » rouvre le QR. Un cache v8 resservirait une page
+// dont le bouton ne sait pas terminer la séance : impossible de verrouiller
+// les kiosks après avoir refermé le panneau.
+// v10 : le panneau « Compte enseignant » n'affiche plus le diagnostic
+// « compte de groupe » (contrats.html, ui/prof/compte-enseignant.js,
+// ui/admin/admin-tuiles.js, contrats/espace-prof.js). Un cache v9 resservirait
+// l'ancien écran, avec son adresse technique @gym.invalid et son vocabulaire
+// de révocation.
+// v11 : module « Gym – Contrats » — page kiosk `gym-contrats-eleve.html`,
+// coque par page, et vignettes `assets/gym/niveaux` précachées. Un cache v10
+// ne connaîtrait pas la page Gym : elle ne s'ouvrirait jamais hors ligne.
+const CACHE = 'eps-arena-contrats-v11';
+// Coque de secours par page kiosk : la page elle-même, rejouée hors ligne.
+// `eleve.html` n'a pas de coque dédiée (il a sa propre page).
+const COQUE_PAR_PAGE = {
+    'contrats-eleve.html': './contrats-eleve.html',
+    'contrats-veilleur.html': './contrats-veilleur.html',
+    'gym-contrats-eleve.html': './gym-contrats-eleve.html'
+};
 
 // Pages kiosk : les seules interceptées en navigation, donc les seules à
 // pouvoir se rouvrir hors ligne. `eleve.html` en fait partie (c'est la page
 // élève, proposée par les liens de jumelage) : il n'enregistre pas lui-même
 // le service worker, il comptait donc sur celui-ci pour tenir sans réseau.
-// contrats.html, maitre.html et index.html n'y figurent pas exprès : ce sont
-// des postes de travail, ils exigent le réseau et ne doivent jamais être
-// remplacés par une copie de secours.
-const PAGES_KIOSK = ['contrats-eleve.html', 'contrats-veilleur.html', 'eleve.html'];
+// contrats.html, maitre.html, index.html et gym-contrats.html n'y figurent pas
+// exprès : ce sont des postes de travail, ils exigent le réseau.
+const PAGES_KIOSK = ['contrats-eleve.html', 'contrats-veilleur.html', 'gym-contrats-eleve.html', 'eleve.html'];
 
-// Pages qui acceptent la coque du kiosk en dernier recours. `eleve.html` a sa
-// propre page : lui servir la coque Contrats afficherait le mauvais écran.
-const PAGES_AVEC_COQUE = ['contrats-eleve.html', 'contrats-veilleur.html'];
+// Vignettes du module Gym – Contrats : précachées pour que le gymnase soit
+// utilisable hors ligne dès la première séance (un élève doit voir l'élément
+// à réaliser même sans réseau).
+const VIGNETTES_GYM = ['roulade_avt', 'roulade_arr', 'sauter', 'sauter_tourner', 'roue', 'equilibre']
+    .flatMap(f => [1, 2, 3, 4].map(n => `./assets/gym/niveaux/${f}-${n}.jpg`));
 
 self.addEventListener('install', (event) => {
     event.waitUntil((async () => {
         const cache = await caches.open(CACHE);
         // Précache « au mieux » : un fichier absent ne doit pas empêcher
         // l'installation du service worker.
-        const pages = [...new Set([COQUE_KIOSK, ...PAGES_KIOSK.map((page) => `./${page}`)])];
+        const pages = [...new Set([...Object.values(COQUE_PAR_PAGE), ...PAGES_KIOSK.map((page) => `./${page}`), ...VIGNETTES_GYM])];
         await Promise.allSettled(pages.map((url) => cache.add(url)));
         await self.skipWaiting();
     })());
@@ -74,7 +103,7 @@ function estPageKiosk(url) {
 
 /** Vrai si cette page accepte la coque du kiosk comme dernier recours. */
 function accepteCoque(url) {
-    return PAGES_AVEC_COQUE.includes(nomDeFichier(url));
+    return COQUE_PAR_PAGE[nomDeFichier(url)] || null;
 }
 
 async function reseauPuisCache(requete, url) {
@@ -100,11 +129,11 @@ async function reseauPuisCache(requete, url) {
         const cachee = await cache.match(requete, { ignoreSearch: requete.mode === 'navigate' });
         if (cachee) return cachee;
 
-        // Dernier recours, pour les pages Contrats SEULEMENT : la coque du
-        // kiosk, qui sait reconstruire son état depuis localStorage (espace,
-        // classe).
-        if (requete.mode === 'navigate' && accepteCoque(url)) {
-            const coque = await cache.match(COQUE_KIOSK, { ignoreSearch: true });
+        // Dernier recours, pour les pages kiosk SEULEMENT : la coque de la
+        // page (elle-même), qui sait reconstruire son état depuis localStorage.
+        const coqueCible = requete.mode === 'navigate' ? accepteCoque(url) : null;
+        if (coqueCible) {
+            const coque = await cache.match(coqueCible, { ignoreSearch: true });
             if (coque) return coque;
         }
         throw erreur;

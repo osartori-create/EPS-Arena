@@ -57,7 +57,7 @@ Les photos s'affichent maintenant sur les cartes élèves (et plus tard dans le 
    - **🏝️ Koh Lanta** ← à choisir
 4. Le titre devient **« 🏝️ Natation – Koh Lanta »** et les options propres à l'indice de nage (distance, barème, organisation, export iDoceo) sont masquées.
 5. Sélectionner la bonne classe en haut de page.
-6. Cliquer sur **« 📡 Transmettre »** (bouton dans l'en-tête du module Natation, ou bouton global **« 📡 Transmettre aux iPads »**).
+6. Cliquer sur **« 📡 Transmettre »** (bouton dans l'en-tête du module Natation, ou sur le bouton global **« 📡 Publier la classe »** en haut de page).
 7. Une confirmation indique que le mode est activé pour les iPads.
 
 ---

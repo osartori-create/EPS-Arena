@@ -19,7 +19,7 @@ function initKiosk(classe, code) {
 }
 
 async function transmettre(classe) {
-    transmettreNatationConfig();
+    await transmettreNatationConfig();
 }
 
 function renderLive(classe) {

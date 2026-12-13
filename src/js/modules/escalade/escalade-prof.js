@@ -219,7 +219,8 @@ export function initKiosk(classe, code) {
 // ============================================================
 
 export async function transmettre(classe) {
-    // Bouton global « Transmettre aux iPads » : contextuel.
+    // Bouton global « 📡 Publier la classe » (onglet Activités, en haut de
+    // page) : contextuel.
     // - En mode Contrats / Suivi / Bloc (vue de configuration ①), on transmet
     //   uniquement l'atelier affiché (l'utilisateur voit ce qu'il transmet).
     // - En mode classique, on transmet les ateliers cochés dans ② (multi-ateliers).

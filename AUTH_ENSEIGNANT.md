@@ -8,6 +8,26 @@ Chaque professeur écrit dans `data/profs/<son uid>`. Deux collègues qui se
 partagent un iPad ne peuvent donc plus viser le même dossier : changer de
 professeur, c'est changer d'uid.
 
+> ### ⚠️ Comptes de groupe : masqués
+>
+> Depuis les **sessions de classe** (« Publier la classe » → lien/QR `?s=…` →
+> « Terminer », voir `TUTORIEL_CONTRATS_KIOSK.md`), un iPad rejoint une séance
+> **sans aucun compte**. Le bloc d'administration **📱 Comptes de groupe
+> (iPads)** et le bouton **🔑** des pages kiosk sont donc **masqués** :
+> `AFFICHER_COMPTES_GROUPE = false` dans `src/js/config/constants.js`.
+>
+> - Usage courant : ne rien jumeler, publier une session.
+> - Pour rouvrir le jumelage : passer ce drapeau à `true`. Aucun autre
+>   changement — les comptes existants, leurs `grants` et les liens déjà
+>   distribués restent valides.
+>
+> La session n'est pas propre aux Contrats : `maitre.html` propose le même
+> bouton **📡 Publier la classe** pour toutes les activités, et son QR ouvre
+> `eleve.html?s=<jeton>` (verrou « ⏹ Terminer » compris). Le code partagé est
+> `src/js/core/session-classe.js` + `src/js/core/session-firebase.js`.
+>
+> Les sections ci-dessous décrivent le mécanisme complet, conservé tel quel.
+
 ---
 
 ## 1. Ce que ça change, ce que ça ne change pas
@@ -157,6 +177,12 @@ Ce que ces règles garantissent :
   - aux **sessions anonymes** (`auth.token.email` absent) — ce sont les iPads
     élèves, qui n'ont pas de compte et doivent envoyer montées, temps et
     passages.
+- `sessions/<jeton>` est **lisible par tout compte authentifié** — le jeton
+  (~100 bits) est le secret — mais **écrit uniquement par son propriétaire**
+  (`newData.proprio === auth.uid`). C'est ce nœud qui porte le lien de session
+  « Escalade – Contrats » (`contrats-eleve.html?s=…`) et son verrouillage.
+  Aucun `.read` n'existe sur le nœud parent `sessions` : impossible d'énumérer
+  les sessions ouvertes.
 
 Conséquence utile : **révoquer un `grants` coupe réellement l'écriture** d'un
 compte de groupe, même si son iPad garde sa session ouverte. Sans la clause
@@ -168,12 +194,26 @@ n'importe quel `data/profs/<uid>`. C'est le prix des iPads élèves sans compte.
 L'isolation repose donc surtout sur l'**adressage** (chacun écrit dans le
 dossier de son uid, désigné par son lien/QR). Voir § 5, « Limites connues ».
 
+> **Ce fichier n'est pas publié automatiquement.** `.gitlab-ci.yml` déploie les
+> pages, pas les règles : le contenu de `database.rules.json` doit être **collé
+> à la main** dans Console Firebase → Realtime Database → Règles (puis
+> « Publier »). Sans ce copier-coller, `sessions/<jeton>` reste inaccessible et
+> le QR de session affichera un kiosk vide.
+
 > **Avant de publier**, vérifier la règle dans le simulateur de la console
 > (Realtime Database → Règles → Simulateur) sur les trois cas : session
 > anonyme (écriture acceptée), compte enseignant sur son uid (acceptée), compte
 > de groupe avec `grants` (acceptée), compte de groupe sans `grants` (refusée).
 
-### Étape 5 — Jumeler les iPads
+### Étape 5 — Jumeler les iPads *(désactivée par défaut)*
+
+> ⚠️ Cette étape est **masquée** depuis l'arrivée des sessions de classe :
+> `AFFICHER_COMPTES_GROUPE = false` (`src/js/config/constants.js`). Le bloc
+> « 📱 Comptes de groupe (iPads) » de l'administration n'est plus rendu et le
+> bouton 🔑 n'est plus injecté dans les pages kiosk (un lien de jumelage
+> ouvert par erreur est ignoré, ses secrets sont effacés de l'adresse).
+> Le mécanisme reste entier : repasser le drapeau à `true` rouvre tout ce qui
+> est décrit ci-dessous.
 
 1. Sur le poste du professeur : **Administration → 🔐 Compte enseignant →
    📱 Comptes de groupe** → donner un libellé (« iPad 1 — 6eA ») → « Créer ».
@@ -200,6 +240,14 @@ autre dossier par erreur devient impossible. Sans compte, la page travaille en
 démonstration dans l'espace `CONTRATS`. Un iPad jumelé, lui, ne voit plus le
 lien « Professeur » : l'administration de l'espace reste sur le poste du
 professeur.
+
+> **Cas rare, volontairement muet** : ce panneau n'a **pas** d'état « compte de
+> groupe ». Un navigateur encore connecté avec un compte technique d'iPad
+> (`grants/<uid>`, adresse `@gym.invalid`) voit l'écran de connexion ordinaire,
+> comme un navigateur neuf — et le badge de l'espace affiche seulement
+> « espace … · connecté ». Saisir sa propre adresse dans ce formulaire remplace
+> la session et reprend la main. Ne pas réintroduire de texte technique
+> (adresse `@gym.invalid`, uid, « révoquer ») dans cette tuile.
 
 ### ⚠️ Ne pas désactiver la connexion anonyme
 
@@ -315,7 +363,8 @@ Les règles sont versionnées par la console Firebase (**Règles → historique*
   fictive ou perdue — console → Authentication → utilisateurs → réinitialiser
   le mot de passe (ou changer l'adresse). `owners/<uid>` et `data/profs/<uid>`
   restent intacts : l'espace est conservé.
-- **iPad perdu ou prêté** : Administration → Comptes de groupe → **Révoquer**.
+- **iPad perdu ou prêté** : (comptes de groupe seuls) Administration → Comptes
+  de groupe → **Révoquer** ; avec les sessions, « ⏹ Terminer » suffit.
 
 ---
 

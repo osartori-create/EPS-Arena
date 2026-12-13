@@ -14,6 +14,13 @@
       }
     },
 
+    "sessions": {
+      "$token": {
+        ".read": "auth != null",
+        ".write": "auth != null && (newData.exists() ? newData.child('proprio').val() === auth.uid : (data.exists() && data.child('proprio').val() === auth.uid))"
+      }
+    },
+
     "data": {
       "profs": {
         "$uid": {

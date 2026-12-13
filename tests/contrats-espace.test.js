@@ -92,7 +92,11 @@ test('un compte de groupe pointe sur l’espace du propriétaire', () => {
     assert.equal(etat.source, 'groupe');
     assert.equal(etat.valeur, UID);
     assert.equal(etat.verrouille, true);
-    assert.match(etat.libelle, /compte de groupe/);
+    // Badge neutre : ni « compte de groupe » ni l'adresse `@gym.invalid` de
+    // l'iPad ne doivent apparaître — ce cas rare reste invisible à l'écran.
+    assert.doesNotMatch(etat.libelle, /compte de groupe/i);
+    assert.doesNotMatch(etat.libelle, /gym\.invalid/);
+    assert.match(etat.libelle, /connecté/);
 });
 
 // ------------------------------------------------------------------

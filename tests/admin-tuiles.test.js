@@ -232,7 +232,7 @@ test('la météo n’est ✅ qu’avec une ville', () => {
 // ------------------------------------------------------------------
 // COMPTE ENSEIGNANT
 // ------------------------------------------------------------------
-test('compte : anonyme, groupe, espace non ouvert, propriétaire', () => {
+test('compte : anonyme, groupe (rendu anonyme), espace non ouvert, propriétaire', () => {
     assert.deepEqual(etatCompte(null), { etat: 'a-completer', sousTitre: 'état inconnu' });
 
     assert.deepEqual(
@@ -240,9 +240,11 @@ test('compte : anonyme, groupe, espace non ouvert, propriétaire', () => {
         { etat: 'a-completer', sousTitre: 'non connecté' }
     );
 
+    // Compte de groupe (cas historique) : rendu comme un navigateur neuf —
+    // plus aucun jargon technique dans le sous-titre.
     assert.deepEqual(
         etatCompte({ estAnonyme: false, email: 'gabcdefg@gym.invalid', proprietaire: null, grant: { proprio: 'uid123' } }),
-        { etat: 'a-completer', sousTitre: 'compte de groupe · gabcdefg@gym.invalid' }
+        { etat: 'a-completer', sousTitre: 'non connecté' }
     );
 
     assert.deepEqual(

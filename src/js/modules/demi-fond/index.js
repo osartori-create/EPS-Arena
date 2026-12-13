@@ -27,8 +27,10 @@ async function transmettre(classe) {
     if (sousModule === 'enchainement') {
         if (window.enchainementTransmettre) await window.enchainementTransmettre();
     } else {
-        const m = await import('./variantes/trois-cinq-min/trois-cinq-min-interface.js');
-        if (m.transmettreTroisCinqMin) await m.transmettreTroisCinqMin();
+        // L'interface publie `troisCinqMinTransmettre` : c'est elle qu'on
+        // attend (l'ancien nom `transmettreTroisCinqMin` n'existait pas).
+        await import('./variantes/trois-cinq-min/trois-cinq-min-interface.js');
+        if (window.troisCinqMinTransmettre) await window.troisCinqMinTransmettre();
     }
 }
 
