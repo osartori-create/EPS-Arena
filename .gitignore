@@ -42,6 +42,14 @@ export*.json
 migration-chemin-a.json
 
 # ============================================================
+# FICHIERS DE DIAGNOSTIC JETABLES
+# ============================================================
+# Sorties brutes de scripts d'enquête (`git for-each-ref`, `git remote -v`,
+# `git ls-remote`…) : jamais du code, mais déjà versionnées par accident.
+_*.txt
+full-shas.txt
+
+# ============================================================
 # IMAGES DE RÉFÉRENCE (non utilisées par l'app)
 # ============================================================
 bodychart.jpg
