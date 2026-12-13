@@ -17,6 +17,8 @@ function loadLocalEleves() {
     currentEleves = getExistingEleves(activeClasse);
     currentEleves.sort((a, b) => a.nom.localeCompare(b.nom));
     renderEleves();
+    // La tuile « Élèves » de l'administration affiche l'effectif : on la prévient.
+    document.dispatchEvent(new Event('admin-etat-change'));
 }
 
 export function initAdminUI() {
@@ -27,6 +29,8 @@ export function initAdminUI() {
         const input = document.getElementById('meteoVille');
         const ville = input ? input.value.trim() : '';
         enregistrerVille(ville);
+        // La tuile « Météo » de l'administration affiche la ville : on la prévient.
+        document.dispatchEvent(new Event('admin-etat-change'));
         const statut = document.getElementById('meteoStatut');
         if (statut) statut.textContent = ville
             ? "✅ Ville enregistrée. La météo s'affichera dans le calendrier."

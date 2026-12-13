@@ -74,6 +74,17 @@ ES6 modules natifs, pas de bundler, pas de TypeScript.
   réussie la réécrit et recharge la page : aucun module métier n'a besoin de
   connaître l'auth, et les ~130 chemins déjà écrits
   (`` `${getEtab()}/profs/${uid}/…` ``) restent valides.
+- **L'espace de l'appareil est réaligné à chaque chargement** :
+  `core/espace-local.js:alignerEspaceLocal(ownerUid)` compare cette clé à
+  l'espace du compte connecté, la réécrit et recharge la page. Sans cela, une
+  session restaurée par Firebase ne repassait jamais par « Se connecter » :
+  un appareil gardant l'ancien code prof visait un dossier inexistant et tous
+  les modules paraissaient vides, **sans erreur affichée**. L'appel vit dans
+  `compte-enseignant.js:rendre()` et la marque anti-boucle
+  (`eps_arena_espace_aligne`, en sessionStorage) ne doit jamais être retirée :
+  un stockage qui refuse l'écriture boucherait sinon l'onglet. Une session
+  **anonyme** (iPad élève) n'est jamais redirigée — son espace vient de
+  `?owner=` dans l'URL.
 - **Ne jamais mettre un uid en majuscules** : Firebase distingue la casse.
   Ce piège a été retiré de `layout.js`, `contrats/prof.js`,
   `contrats/eleve.js` et `contrats/veilleur.js` — ne pas le réintroduire.
@@ -113,6 +124,32 @@ ES6 modules natifs, pas de bundler, pas de TypeScript.
   `tests/groupe-identifiants.test.js`.
 - Contrôles locaux : `npm run verify` (syntaxe de tous les modules) et
   `npm test` (tests unitaires). Aucune dépendance npm, aucun build.
+
+### 2.6 Onglet Administration — tuiles d'état
+
+L'onglet Administration de `maitre.html` est une **grille de cinq tuiles**
+(`src/js/ui/admin/admin-tuiles.js`) : Identité & classes, Compte enseignant,
+Météo, Élèves, Synchronisation. Chaque tuile porte un badge (✅ à jour,
+🟡 à compléter, ⬜ outil) et un sous-titre qui dit la valeur courante ;
+cliquer ouvre SON panneau (`<section data-admin-section="…">`), une seule à
+la fois. La page ne défile plus pour atteindre la dernière carte.
+
+- Le HTML des panneaux **reste dans `maitre.html`**, ids compris
+  (`profCode`, `compte-enseignant-corps`, `meteoVille`, `eleveList`,
+  `sync-resume-local`) : les modules métier n'ont pas eu à bouger.
+- `#viewSync` n'est pas dans `#viewAdmin` : `appliquerSections()` referme
+  tout dès qu'on quitte l'onglet, sinon la synchronisation s'afficherait
+  aussi sous Activités (bug corrigé dans la foulée).
+- Les états se calculent dans des fonctions **pures** (stockage injecté),
+  couvertes par `tests/admin-tuiles.test.js`. Firebase n'est importé que
+  **paresseusement** (`await import(...)`) pour la tuile « Compte » : un
+  import statique rendrait le module inimportable sous Node, donc
+  intestable là où les états se calculent.
+- Pour rafraîchir les badges, un écran émet
+  `document.dispatchEvent(new Event('admin-etat-change'))` — **jamais** un
+  import du module d'administration. Émetteurs actuels : `addClasse()`
+  (`layout.js`), import d'élèves et enregistrement de la ville
+  (`dashboard-ui.js`).
 
 3. Architecture
 3.1 Arborescence

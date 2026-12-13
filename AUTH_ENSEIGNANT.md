@@ -28,6 +28,12 @@ professeur, c'est changer d'uid.
 - L'application continue de lire **une seule clé** dans le navigateur
   (`eps_arena_profCode`, qui contient désormais l'uid) : après connexion elle
   la réécrit et recharge, exactement comme avant.
+- Cette clé est **vérifiée à chaque chargement** (`core/espace-local.js`) : si
+  l'appareil adresse encore un autre espace — ancien code prof conservé après
+  la migration, autre compte sur le même iPad — elle est réécrite et la page
+  recharge, une seule fois. Sans ce contrôle, une session restaurée par
+  Firebase ne repassait jamais par la connexion : l'appareil visait un dossier
+  inexistant et **tous les modules paraissaient vides**, sans aucune erreur.
 - Aucun module métier n'a été modifié. Les 130 chemins déjà écrits dans les
   modules (`${getEtab()}/profs/${uid}/…`) restent valides tels quels.
 - Élèves, évaluations, photos, groupes, carnet restent **locaux** (localStorage

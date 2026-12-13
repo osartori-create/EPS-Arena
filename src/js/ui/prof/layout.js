@@ -14,6 +14,9 @@ import { initCalculateur } from '../../modules/commun/calculateur.js';
 import '../../services/sync-service.js';
 import { MENU } from './menu.js';
 import { initCompteEnseignant } from './compte-enseignant.js';
+import { identiteCourante } from '../../core/auth-service.js';
+import { alignerEspaceLocal } from '../../core/espace-local.js';
+import { initTuilesAdmin, rafraichirTuilesAdmin } from '../admin/admin-tuiles.js';
 
 let sidebarCollapsed = localStorage.getItem('eps_arena_sidebar_collapsed') === '1';
 const sectionsSauvees = JSON.parse(localStorage.getItem('eps_arena_sidebar_sections') || 'null');
@@ -135,6 +138,9 @@ export function initLayout() {
 
     window.switchTab = function(tabName) {
         currentTab = tabName;
+    // 'sync' figure dans la liste : le panneau Synchronisation n'est visible
+    // que sur l'onglet Administration, et seulement si sa tuile est ouverte
+    // (c'est admin-tuiles.js qui le décide, jamais switchTab).
     ['admin', 'activities', 'live', 'tools', 'evaluations', 'carnet', 'inaptitudes', 'sync', 'cross', 'scancamera', 'presences', 'planner', 'calendrier', 'groupes', 'plan', 'unss'].forEach(t => {
         const viewId = 'view' + t.charAt(0).toUpperCase() + t.slice(1);
         const el = document.getElementById(viewId);
@@ -227,18 +233,12 @@ if (tabName === 'inaptitudes') {
         m.initBilanInaptitudes();
     }).catch(err => console.error('Erreur init Inaptitudes :', err));
 }
-// 🔁 La synchronisation entre appareils est rattachée à l'onglet Administration :
-// on affiche la section Sync sous la vue Admin (elle reste masquée avec les autres vues sinon).
-const syncView = document.getElementById('viewSync');
-if (syncView) {
-    if (tabName === 'admin') {
-        syncView.classList.remove('hidden');
-        syncView.style.display = '';
-        setTimeout(() => {
-            if (window.syncAfficherResume) window.syncAfficherResume();
-        }, 50);
-    }
-}
+// 🔁 La synchronisation entre appareils est devenue une TUILE de l'onglet
+// Administration : sa visibilité appartient à `ui/admin/admin-tuiles.js`
+// (`ouvrirSectionAdmin('sync')`), pas à `switchTab`. On se contente ici de
+// rafraîchir les badges à chaque retour sur l'onglet — classes, élèves et
+// météo ont pu changer depuis un autre onglet.
+if (tabName === 'admin') rafraichirTuilesAdmin();
     majVisibiliteTransmettre();
 };
 
@@ -279,6 +279,8 @@ if (syncView) {
             }
             if (input) input.value = '';
             alert("Classe ajoutée !");
+            // La tuile « Identité & classes » compte les classes : on la prévient.
+            document.dispatchEvent(new Event('admin-etat-change'));
         } else {
             alert("Cette classe existe déjà.");
             const select = document.getElementById('selectClasse');
@@ -314,6 +316,12 @@ if (syncView) {
 
     renderSidebar();
 
+    // Grille de tuiles de l'onglet Administration. Sans `#admin-tuiles`
+    // (autres pages), l'init ne fait rien : inutile de tester sa présence.
+    // Elle branche aussi l'écoute de `admin-etat-change`, l'événement émis
+    // par les écrans qui modifient une donnée lue par les badges.
+    initTuilesAdmin();
+
     // Bloc « Compte enseignant » de l'onglet Administration.
     // Il ne fait rien si son conteneur est absent (pages sans onglet admin).
     try {
@@ -321,4 +329,24 @@ if (syncView) {
     } catch (err) {
         console.error('Erreur init Compte enseignant :', err);
     }
+
+    // L'espace adressé par l'appareil est vérifié sur TOUTES les pages qui
+    // passent par ici, y compris celles sans bloc Administration (poste
+    // élève). Firebase restaure la session sans repasser par « Se
+    // connecter » : sans cette vérification, un appareil resté sur un
+    // ancien code prof viserait `data/profs/<ancien code>`, un dossier
+    // inexistant — et tous les modules paraîtraient vides, sans erreur.
+    // `alignerEspaceLocal` recharge la page une seule fois (marque en
+    // sessionStorage), et ne fait jamais rien pour une session anonyme.
+    identiteCourante()
+        .then((identite) => {
+            const alignement = alignerEspaceLocal(identite.ownerUid);
+            if (alignement.action === 'bloque') {
+                console.warn(
+                    '[Espace] Réalignement impossible (' + alignement.raison + ') :',
+                    alignement.actuel || '(vide)', '→', alignement.cible
+                );
+            }
+        })
+        .catch((erreur) => console.warn('[Espace] Vérification impossible :', erreur));
 }

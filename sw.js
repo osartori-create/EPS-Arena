@@ -13,7 +13,13 @@
 
 // v2 : changement de racine des données (data/profs/<uid>) — un cache v1
 // resservirait les anciens modules, qui écriraient dans l'ancien nœud.
-const CACHE = 'eps-arena-contrats-v2';
+// v3 : réalignement automatique de l'espace de l'appareil au chargement
+// (core/espace-local.js) — un kiosk encore réglé sur un ancien code prof
+// doit repartir sur les modules corrigés, pas sur le cache v2.
+// v4 : onglet Administration en grille de tuiles (ui/admin/admin-tuiles.js)
+// et maitre.html restructuré — un cache v3 resservirait l'ancienne page,
+// dont les panneaux empilés ne correspondent plus au nouveau JS.
+const CACHE = 'eps-arena-contrats-v4';
 const COQUE_KIOSK = './contrats-eleve.html';
 
 self.addEventListener('install', (event) => {

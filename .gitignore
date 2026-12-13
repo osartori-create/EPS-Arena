@@ -34,6 +34,14 @@ build/
 *.log
 
 # ============================================================
+# EXPORTS DE LA BASE — CONTIENNENT DES DONNÉES PERSONNELLES
+# ============================================================
+# Un export Realtime Database contient les adresses des comptes et les
+# données des classes : il ne doit jamais être versionné.
+export*.json
+migration-chemin-a.json
+
+# ============================================================
 # IMAGES DE RÉFÉRENCE (non utilisées par l'app)
 # ============================================================
 bodychart.jpg

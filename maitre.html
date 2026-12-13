@@ -146,9 +146,21 @@
         <input type="file" id="calendrierFileInput" accept=".ics,text/calendar" style="position:fixed; left:-9999px; top:0; width:1px; height:1px; opacity:0;" onchange="window.calendrierTraiterImport(event)">
    
         <!-- ONGLET ADMINISTRATION -->
+        <!-- Grille de tuiles : chaque tuile ouvre SON panneau (un seul à la
+             fois) et porte un badge d'état. Le rendu est fait par
+             src/js/ui/admin/admin-tuiles.js, qui lit localStorage et pose
+             ✅ / 🟡 / ⬜. Tout le HTML des panneaux est inchangé, ids
+             compris : les modules métier ne voient aucune différence. -->
         <div id="viewAdmin" class="space-y-4">
+            <div class="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 class="font-black text-amber-400 uppercase text-sm">⚙️ Administration</h3>
+                <p class="text-[10px] text-slate-500">Clique une tuile pour ouvrir son panneau.</p>
+            </div>
+            <div id="admin-tuiles" class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3"></div>
+
+            <section data-admin-section="identite" class="hidden">
             <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-wrap items-center gap-4">
-                <h3 class="font-black text-amber-400 uppercase text-sm w-full">⚙️ Identité & classes</h3>
+                <h3 class="font-black text-amber-400 uppercase text-sm w-full">🪪 Identité & classes</h3>
                 <p class="text-xs text-slate-400 w-full">Espace de travail (identifiant de compte) et gestion de la liste des classes.</p>
                 <div class="flex gap-2 flex-wrap items-center">
                     <label for="profCode" class="text-xs font-bold uppercase text-slate-400">Espace (uid)</label>
@@ -163,12 +175,18 @@
                     <button onclick="openPurgeModal()" class="bg-red-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-red-400">🗑️ Purge</button>
                 </div>
             </div>
+            </section>
+
+            <section data-admin-section="compte" class="hidden">
             <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-wrap items-center gap-4">
                 <h3 class="font-black text-emerald-400 uppercase text-sm w-full">🔐 Compte enseignant</h3>
                 <div id="compte-enseignant-corps" class="w-full">
                     <p class="text-xs text-slate-400">Lecture du compte…</p>
                 </div>
             </div>
+            </section>
+
+            <section data-admin-section="meteo" class="hidden">
             <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-wrap items-center gap-4">
                 <h3 class="font-black text-sky-400 uppercase text-sm w-full">🌦️ Météo du calendrier</h3>
                 <p class="text-xs text-slate-400 w-full">Affiche la météo (Open-Meteo, gratuit) dans le calendrier. Renseigne la ville de l'établissement.</p>
@@ -179,6 +197,9 @@
                     <span id="meteoStatut" class="text-[10px] text-slate-500"></span>
                 </div>
             </div>
+            </section>
+
+            <section data-admin-section="eleves" class="hidden">
             <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700 flex flex-wrap items-center gap-4">
                 <h3 class="font-black text-blue-400 uppercase text-sm w-full">Gestion des classes (RGPD)</h3>
                 <p class="text-xs text-slate-400 w-full">Les noms et photos restent sur cet appareil (IndexedDB).</p>
@@ -196,6 +217,7 @@
 </div>
             </div>
             <div id="eleveList" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4"></div>
+            </section>
         </div>
 
         <!-- ONGLET 2 : ACTIVITÉS -->
@@ -630,8 +652,11 @@
 <div id="viewEvaluations" class="hidden space-y-4">
     <!-- Rempli dynamiquement -->
 </div>
-<!-- SYNCHRONISATION (rattachée à l'onglet Administration) -->
-<div id="viewSync" class="space-y-4">
+<!-- SYNCHRONISATION (tuile « Synchronisation » de l'onglet Administration).
+     Repliée par défaut, comme les autres panneaux : c'est
+     src/js/ui/admin/admin-tuiles.js qui l'ouvre, et qui la referme dès qu'on
+     quitte l'onglet Administration. -->
+<div id="viewSync" data-admin-section="sync" class="hidden space-y-4">
     <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
         <h3 class="font-black text-blue-400 uppercase text-sm mb-4">🔁 Synchronisation entre appareils</h3>
         <p class="text-xs text-slate-400 mb-4">

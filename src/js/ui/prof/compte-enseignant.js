@@ -41,9 +41,13 @@ import {
     construireLienJumelage,
     texteIdentifiantsGroupe
 } from '../../core/groupe-identifiants.js';
+import { alignerEspaceLocal } from '../../core/espace-local.js';
 
 let conteneur = null;
 let dernierGroupe = null;
+// Bloc d'alerte inséré en tête de l'état « propriétaire » quand l'appareil
+// n'a pas pu être réaligné sur l'espace du compte (voir `rendre`).
+let avertissementEspace = '';
 
 const CLASSES_CHAMP = 'w-full bg-slate-900 border border-slate-600 rounded-xl px-3 py-2 text-sm text-white';
 const CLASSES_BOUTON = 'px-4 py-2 rounded-xl font-black text-xs uppercase active:scale-95 transition-transform';
@@ -281,6 +285,19 @@ async function rendre() {
     if (identite.estAnonyme || !identite.email) { rendreAnonyme(); return; }
     if (identite.grant && !identite.proprietaire) { rendreCompteGroupe(identite); return; }
     if (!identite.proprietaire) { rendreSansCode(identite); return; }
+
+    // ── Réalignement de l'appareil sur l'espace du compte ──────────────
+    //  Firebase restaure la session sans repasser par « Se connecter » :
+    //  sans ce contrôle, un appareil ayant gardé l'ancien code prof (ou
+    //  l'espace d'un autre compte) continuait de viser un dossier qui
+    //  n'existe plus — modules vides, sans aucune erreur affichée.
+    //  La correction passe par `location.reload()` : on ne rend donc rien.
+    const alignement = alignerEspaceLocal(identite.ownerUid);
+    if (alignement.action === 'recharge') return;
+    avertissementEspace = alignement.action === 'bloque'
+        ? blocEspaceBloque(alignement, identite)
+        : '';
+
     rendreProprietaire(identite);
 }
 
@@ -517,8 +534,39 @@ function brancherDeconnexion() {
 // ------------------------------------------------------------------
 // ÉTAT 3 : PROPRIÉTAIRE D'UN ESPACE
 // ------------------------------------------------------------------
+/**
+ * Avertissement affiché quand le réalignement automatique a échoué.
+ *
+ * Sans ce bloc, l'utilisateur verrait un espace VIDE sans savoir pourquoi :
+ * c'est précisément le symptôme qui a coûté une soirée après la migration.
+ * On y montre les deux valeurs, parce que la comparaison suffit à comprendre.
+ */
+function blocEspaceBloque(alignement, identite) {
+    const raison = alignement.raison === 'echec-ecriture'
+        ? 'La correction a déjà été tentée mais n’a pas tenu : le navigateur réécrit la valeur.'
+        : 'Le navigateur a refusé d’enregistrer la correction (navigation privée ou stockage plein).';
+    return `
+        <div class="bg-red-950/60 border-2 border-red-500 rounded-2xl p-3 mb-4">
+            <p class="text-[11px] font-black text-red-300 uppercase">⚠️ Espace non aligné</p>
+            <p class="text-[11px] text-red-100 mt-1">
+                Cet appareil adresse encore
+                <code class="bg-slate-900 px-1 rounded break-all">${echapper(alignement.actuel || '(vide)')}</code>
+                alors que ton compte est
+                <code class="bg-slate-900 px-1 rounded break-all">${echapper(identite.ownerUid || '')}</code> :
+                les séances affichées ne sont donc pas les tiennes.
+            </p>
+            <p class="text-[11px] text-red-100 mt-2">${echapper(raison)}</p>
+            <p class="text-[11px] text-red-100 mt-2">
+                Ouvre EPS-Arena dans une fenêtre normale, puis clique
+                « ↻ Réappliquer à cet appareil ».
+            </p>
+        </div>
+    `;
+}
+
 function rendreProprietaire(identite) {
     conteneur.innerHTML = `
+        ${avertissementEspace}
         <div class="flex flex-wrap items-center gap-3">
             <p class="text-xs text-emerald-300">Connecté : <strong>${echapper(identite.email)}</strong></p>
             <span class="px-3 py-1 rounded-lg bg-emerald-900/40 border border-emerald-600 text-emerald-300 text-xs font-black"
