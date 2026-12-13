@@ -6,6 +6,7 @@
 import { db, ref, onValue, getEtab } from '../core/firebase-service.js';
 import { initContratsKiosk, cleanupContratsKiosk } from '../modules/escalade/escalade-contrats-kiosk.js';
 import { preparerSessionGroupe } from '../core/groupe-session.js';
+import { identiteCourante } from '../core/auth-service.js';
 
 const KEY_PROF = 'eps_arena_profCode';
 const KEY_CLASSES = 'eps_arena_classes';
@@ -71,6 +72,11 @@ export async function initContratsElevePage() {
 
     ecouterClasses();
 
+    // Un iPad jumelé (compte de groupe) ne doit pas proposer « Professeur » :
+    // ce lien mène à l'administration de l'espace, sur un appareil qui n'est
+    // pas celui du professeur. Un kiosk non jumelé le garde (dépannage).
+    masquerLienProfesseurSiJumelle();
+
     // Lien direct (QR / favori) : contrats-eleve.html?prof=XXX&classe=306
     const classeParam = (params.get('classe') || '').trim();
     if (classeParam) {
@@ -87,6 +93,29 @@ export async function initContratsElevePage() {
             majBoutonStart();
             demarrer(classeParam);
         }, 150);
+    }
+}
+
+// ============================================================
+// LIEN « PROFESSEUR » (masqué sur un kiosk jumelé)
+// ============================================================
+/**
+ * Cache le lien vers contrats.html quand cet iPad est jumelé.
+ *
+ * Un compte de groupe (`grants/<uid>`) n'est pas le compte du professeur :
+ * la page d'administration lui est inutile, et elle exposerait l'espace
+ * entier sur un appareil qui circule entre les mains des élèves.
+ * Un kiosk sans jumelage garde le lien : c'est le chemin de dépannage.
+ */
+async function masquerLienProfesseurSiJumelle() {
+    const lien = document.getElementById('lienProfesseur');
+    if (!lien) return;
+    try {
+        const identite = await identiteCourante();
+        if (identite && identite.grant) lien.classList.add('hidden');
+    } catch (err) {
+        // Session illisible : on ne cache rien, le lien reste le dépannage.
+        console.warn('[Contrats] État du compte illisible :', err);
     }
 }
 

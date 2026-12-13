@@ -39,7 +39,10 @@ import {
 } from '../../core/auth-service.js';
 import {
     construireLienJumelage,
-    texteIdentifiantsGroupe
+    texteIdentifiantsGroupe,
+    PAGES_JUMELAGE,
+    lireBaseJumelage,
+    ecrireBaseJumelage
 } from '../../core/groupe-identifiants.js';
 import { alignerEspaceLocal } from '../../core/espace-local.js';
 
@@ -602,6 +605,14 @@ function rendreProprietaire(identite) {
                     <label class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Libellé (facultatif)</label>
                     <input id="groupe-libelle" maxlength="40" placeholder="ex : iPad 1 – 6eA" class="${CLASSES_CHAMP}">
                 </div>
+                <div class="min-w-[12rem]">
+                    <label for="groupe-page" class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Page ouverte par le lien</label>
+                    <select id="groupe-page" class="${CLASSES_CHAMP}">
+                        ${PAGES_JUMELAGE.map(page =>
+                            `<option value="${echapper(page.valeur)}">${echapper(page.libelle)}</option>`
+                        ).join('')}
+                    </select>
+                </div>
                 <button type="submit" class="${CLASSES_BOUTON} bg-fuchsia-600 text-white border-2 border-fuchsia-400">
                     Créer un compte de groupe
                 </button>
@@ -643,6 +654,20 @@ function rendreProprietaire(identite) {
         });
     }
 
+    // Page que les liens de jumelage ouvriront : le professeur la choisit une
+    // fois (iPad d'une autre activité, téléphone veilleur…).
+    const selectPage = conteneur.querySelector('#groupe-page');
+    if (selectPage) {
+        selectPage.value = lireBaseJumelage();
+        selectPage.addEventListener('change', () => {
+            const page = ecrireBaseJumelage(selectPage.value);
+            selectPage.value = page;
+            // Le lien déjà affiché suit le choix : pas besoin de recréer un groupe.
+            if (dernierGroupe) afficherNouveauGroupe(dernierGroupe);
+            statut(`Les prochains liens de jumelage ouvriront « ${page} ».`, 'ok');
+        });
+    }
+
     rafraichirGroupes();
 }
 
@@ -657,7 +682,10 @@ function rendreProprietaire(identite) {
  * espace. Le droit lui-même vient de `grants/<uid>/proprio`, côté serveur.
  */
 function lienJumelage(groupe) {
-    const base = new URL('contrats-eleve.html', window.location.href).href;
+    // Page choisie dans le panneau (défaut : contrats-eleve.html). Le choix
+    // est mémorisé sur l'appareil du professeur : tous les liens suivants
+    // ouvrent la même page.
+    const base = new URL(lireBaseJumelage(), window.location.href).href;
     return construireLienJumelage({
         base,
         ownerUid: groupe.ownerUid,

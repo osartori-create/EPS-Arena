@@ -19,15 +19,37 @@
 // v4 : onglet Administration en grille de tuiles (ui/admin/admin-tuiles.js)
 // et maitre.html restructuré — un cache v3 resservirait l'ancienne page,
 // dont les panneaux empilés ne correspondent plus au nouveau JS.
-const CACHE = 'eps-arena-contrats-v4';
+// v5 : le secours hors ligne ne sert plus la coque du kiosk à N'IMPORTE QUELLE
+// navigation. Serveur arrêté, ouvrir contrats.html (poste du professeur)
+// rendait la coque du kiosk — ou une copie mise en cache avant l'ajout du
+// panneau « Compte enseignant » : la page paraissait périmée alors que le
+// fichier livré, lui, était bon. Désormais seules les pages kiosk sont
+// interceptées en navigation ; tout le reste vient du réseau, ou échoue
+// franchement. Plus aucune page d'une session précédente ne peut se faire
+// passer pour la version courante. Le cache v4 est purgé à l'activation.
+const CACHE = 'eps-arena-contrats-v5';
 const COQUE_KIOSK = './contrats-eleve.html';
+
+// Pages kiosk : les seules interceptées en navigation, donc les seules à
+// pouvoir se rouvrir hors ligne. `eleve.html` en fait partie (c'est la page
+// élève, proposée par les liens de jumelage) : il n'enregistre pas lui-même
+// le service worker, il comptait donc sur celui-ci pour tenir sans réseau.
+// contrats.html, maitre.html et index.html n'y figurent pas exprès : ce sont
+// des postes de travail, ils exigent le réseau et ne doivent jamais être
+// remplacés par une copie de secours.
+const PAGES_KIOSK = ['contrats-eleve.html', 'contrats-veilleur.html', 'eleve.html'];
+
+// Pages qui acceptent la coque du kiosk en dernier recours. `eleve.html` a sa
+// propre page : lui servir la coque Contrats afficherait le mauvais écran.
+const PAGES_AVEC_COQUE = ['contrats-eleve.html', 'contrats-veilleur.html'];
 
 self.addEventListener('install', (event) => {
     event.waitUntil((async () => {
         const cache = await caches.open(CACHE);
         // Précache « au mieux » : un fichier absent ne doit pas empêcher
         // l'installation du service worker.
-        await Promise.allSettled([COQUE_KIOSK].map((url) => cache.add(url)));
+        const pages = [...new Set([COQUE_KIOSK, ...PAGES_KIOSK.map((page) => `./${page}`)])];
+        await Promise.allSettled(pages.map((url) => cache.add(url)));
         await self.skipWaiting();
     })());
 });
@@ -40,11 +62,31 @@ self.addEventListener('activate', (event) => {
     })());
 });
 
-async function reseauPuisCache(requete) {
+function nomDeFichier(url) {
+    const morceaux = String(url.pathname || '').split('/');
+    return (morceaux[morceaux.length - 1] || 'index.html').toLowerCase();
+}
+
+/** Vrai si l'URL est une page kiosk, seule à pouvoir s'ouvrir hors ligne. */
+function estPageKiosk(url) {
+    return PAGES_KIOSK.includes(nomDeFichier(url));
+}
+
+/** Vrai si cette page accepte la coque du kiosk comme dernier recours. */
+function accepteCoque(url) {
+    return PAGES_AVEC_COQUE.includes(nomDeFichier(url));
+}
+
+async function reseauPuisCache(requete, url) {
     const cache = await caches.open(CACHE);
 
     try {
-        const reponse = await fetch(requete);
+        // Une navigation relit TOUJOURS le serveur (ETag → 304). Sans cela le
+        // cache HTTP du navigateur peut figer une page d'une session
+        // précédente : on croit alors à un bug invisible côté code.
+        const reponse = requete.mode === 'navigate'
+            ? await fetch(requete, { cache: 'no-cache' })
+            : await fetch(requete);
         // Les réponses opaques (CDN sans CORS) sont stockables et rejouables
         // telles quelles pour une balise <script>.
         if (reponse && (reponse.ok || reponse.type === 'opaque')) {
@@ -52,12 +94,16 @@ async function reseauPuisCache(requete) {
         }
         return reponse;
     } catch (erreur) {
-        const cachee = await cache.match(requete, { ignoreSearch: false });
+        // Hors ligne : la page demandée, si on l'a déjà vue. `ignoreSearch` en
+        // navigation, parce que `?owner=…&classe=…` ne change pas le fichier
+        // servi : la page lit ses paramètres à l'exécution.
+        const cachee = await cache.match(requete, { ignoreSearch: requete.mode === 'navigate' });
         if (cachee) return cachee;
 
-        // Navigation hors ligne : on ressert la coque du kiosk, qui sait
-        // reconstruire son état depuis localStorage (RNE, code prof, classe).
-        if (requete.mode === 'navigate') {
+        // Dernier recours, pour les pages Contrats SEULEMENT : la coque du
+        // kiosk, qui sait reconstruire son état depuis localStorage (espace,
+        // classe).
+        if (requete.mode === 'navigate' && accepteCoque(url)) {
             const coque = await cache.match(COQUE_KIOSK, { ignoreSearch: true });
             if (coque) return coque;
         }
@@ -77,5 +123,11 @@ self.addEventListener('fetch', (event) => {
     }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
-    event.respondWith(reseauPuisCache(requete));
+    // Navigation vers un poste de travail (contrats.html, maitre.html,
+    // index.html…) : le service worker s'efface complètement. Pas de copie
+    // hors ligne, donc jamais de page périmée, et jamais la coque du kiosk
+    // servie à la place du poste du professeur.
+    if (requete.mode === 'navigate' && !estPageKiosk(url)) return;
+
+    event.respondWith(reseauPuisCache(requete, url));
 });

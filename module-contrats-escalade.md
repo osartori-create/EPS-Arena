@@ -644,9 +644,24 @@ Page à part, ouverte sur le téléphone du professeur, **branché et écran all
 Sans lui, « offline » n'était qu'un mot : chaque rechargement du kiosk exigeait
 le réseau, et le QR ne pouvait même pas s'afficher (librairie QR depuis un CDN).
 `sw.js` (racine, portée `/`, **réseau d'abord, cache en secours**) met en cache
-tout ce qui a été chargé une fois — pages, modules, `qrcodejs`, `jsQR`,
-`tailwind` — sans liste de fichiers à maintenir. En navigation hors ligne il
-ressert la coque du kiosk, qui reconstruit son état depuis `localStorage`.
+tout ce qui a été chargé une fois — modules, `qrcodejs`, `jsQR`, `tailwind` —
+sans liste de fichiers à maintenir.
+
+**Seules les pages kiosk sont interceptées en navigation**
+(`contrats-eleve.html`, `contrats-veilleur.html`, `eleve.html`) : hors ligne,
+elles rouvrent leur copie. La coque Contrats ne sert de dernier recours
+qu'aux deux pages Contrats — `eleve.html` a la sienne, lui servir la coque
+afficherait le mauvais écran. Les **postes de travail** (`contrats.html`,
+`maitre.html`, `index.html`) ne passent jamais par le cache de navigation : ils
+viennent du serveur ou échouent franchement. Servir une vieille copie y faisait
+croire à une régression du code — c'est exactement ce qui a fait
+« disparaître » le panneau **🔐 Compte enseignant** de `contrats.html` alors que
+le fichier livré le contenait déjà.
+
+Incrémenter `CACHE` (`eps-arena-contrats-vN`) est le geste à faire dès qu'un
+module change de forme : l'ancien cache est supprimé à l'activation, et les
+navigateurs déjà munis du service worker prennent la nouvelle version à la
+navigation suivante.
 
 ### Vitesse 3 — Grist (archive de fin de séance)
 

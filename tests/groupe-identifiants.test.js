@@ -25,7 +25,13 @@ import {
     encoderIdentifiants,
     construireLienJumelage,
     texteIdentifiantsGroupe,
-    decoderIdentifiants
+    decoderIdentifiants,
+    BASE_JUMELAGE_DEFAUT,
+    CLE_BASE_JUMELAGE,
+    PAGES_JUMELAGE,
+    normaliserBaseJumelage,
+    lireBaseJumelage,
+    ecrireBaseJumelage
 } from '../src/js/core/groupe-identifiants.js';
 
 // ------------------------------------------------------------------
@@ -213,5 +219,73 @@ test('un texte sans identifiants est refusé', () => {
     assert.equal(decoderIdentifiants('bonjour tout le monde'), null);
     assert.equal(decoderIdentifiants('gabcdefg@gym.invalid'), null); // e-mail seul
     assert.equal(decoderIdentifiants('e=gabcdefg@gym.invalid'), null); // mot de passe absent
+});
+
+// ------------------------------------------------------------------
+// PAGE OUVERTE PAR LE LIEN DE JUMELAGE
+// ------------------------------------------------------------------
+function fauxStockage(donnees = {}) {
+    const table = { ...donnees };
+    return {
+        table,
+        getItem(cle) { return Object.prototype.hasOwnProperty.call(table, cle) ? String(table[cle]) : null; },
+        setItem(cle, valeur) { table[cle] = String(valeur); },
+        removeItem(cle) { delete table[cle]; }
+    };
+}
+
+test('la page par défaut reste contrats-eleve.html', () => {
+    assert.equal(BASE_JUMELAGE_DEFAUT, 'contrats-eleve.html');
+    assert.equal(PAGES_JUMELAGE[0].valeur, BASE_JUMELAGE_DEFAUT);
+    assert.equal(normaliserBaseJumelage(''), BASE_JUMELAGE_DEFAUT);
+    assert.equal(normaliserBaseJumelage(null), BASE_JUMELAGE_DEFAUT);
+    assert.equal(normaliserBaseJumelage('   '), BASE_JUMELAGE_DEFAUT);
+});
+
+test('une page locale est acceptée, nettoyée de sa query et de son ancre', () => {
+    assert.equal(normaliserBaseJumelage('eleve.html'), 'eleve.html');
+    assert.equal(normaliserBaseJumelage('  eleve.html  '), 'eleve.html');
+    assert.equal(normaliserBaseJumelage('eleve.html?owner=x#e=y'), 'eleve.html');
+    assert.equal(normaliserBaseJumelage('contrats-veilleur.html'), 'contrats-veilleur.html');
+});
+
+test('une cible hors du site est refusée : le mot de passe y serait envoyé', () => {
+    // Le secret du groupe voyage dans le lien : aucune sortie de domaine.
+    assert.equal(normaliserBaseJumelage('https://exemple.fr/eleve.html'), BASE_JUMELAGE_DEFAUT);
+    assert.equal(normaliserBaseJumelage('//exemple.fr/eleve.html'), BASE_JUMELAGE_DEFAUT);
+    assert.equal(normaliserBaseJumelage('javascript:alert.html'), BASE_JUMELAGE_DEFAUT);
+    assert.equal(normaliserBaseJumelage('pas-une-page'), BASE_JUMELAGE_DEFAUT);
+    assert.equal(normaliserBaseJumelage('eleve.php'), BASE_JUMELAGE_DEFAUT);
+});
+
+test('la page choisie est mémorisée, et le défaut efface la clé', () => {
+    const stockage = fauxStockage();
+    assert.equal(lireBaseJumelage(stockage), BASE_JUMELAGE_DEFAUT);
+
+    assert.equal(ecrireBaseJumelage('eleve.html', stockage), 'eleve.html');
+    assert.equal(stockage.getItem(CLE_BASE_JUMELAGE), 'eleve.html');
+    assert.equal(lireBaseJumelage(stockage), 'eleve.html');
+
+    // Revenir au défaut retire la clé : rien d'inutile ne reste stocké.
+    assert.equal(ecrireBaseJumelage(BASE_JUMELAGE_DEFAUT, stockage), BASE_JUMELAGE_DEFAUT);
+    assert.equal(stockage.getItem(CLE_BASE_JUMELAGE), null);
+});
+
+test('un stockage absent ou cassé retombe sur le défaut, sans lever', () => {
+    assert.equal(lireBaseJumelage(null), BASE_JUMELAGE_DEFAUT);
+    assert.equal(ecrireBaseJumelage('eleve.html', null), 'eleve.html');
+
+    const casse = {
+        getItem() { throw new Error('SecurityError'); },
+        setItem() { throw new Error('SecurityError'); },
+        removeItem() { throw new Error('SecurityError'); }
+    };
+    assert.equal(lireBaseJumelage(casse), BASE_JUMELAGE_DEFAUT);
+    assert.equal(ecrireBaseJumelage('eleve.html', casse), 'eleve.html');
+});
+
+test('une base mémorisée invalide ne peut pas détourner un lien', () => {
+    const stockage = fauxStockage({ [CLE_BASE_JUMELAGE]: 'https://exemple.fr/x.html' });
+    assert.equal(lireBaseJumelage(stockage), BASE_JUMELAGE_DEFAUT);
 });
 

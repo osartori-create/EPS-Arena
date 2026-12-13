@@ -27,6 +27,10 @@ import { openImportINE } from '../services/ine-import.js';
 import { exporterVersExcel } from '../services/export-service.js';
 import { normaliserContrats, archiver } from '../services/archive-service.js';
 import { exporterToutesLesDonnees, importerFichierSync } from '../services/sync-service.js';
+import { identiteCourante } from '../core/auth-service.js';
+import { lireEspaceLocal, alignerEspaceLocal } from '../core/espace-local.js';
+import { initCompteEnseignant } from '../ui/prof/compte-enseignant.js';
+import { etatEspace } from './espace-prof.js';
 
 const KEY_CLASSES = 'eps_arena_classes';
 const KEY_PROF = 'eps_arena_profCode';
@@ -54,8 +58,16 @@ export function initContratsPage() {
     initAdminActions();
     initConnection();
 
-    const espaceInput = document.getElementById('espaceAffichage');
-    if (espaceInput) espaceInput.value = localStorage.getItem(KEY_PROF) || '';
+    // Panneau « Compte enseignant » : le MÊME bloc que maitre.html (adresse
+    // du compte, uid de l'espace, comptes de groupe pour les iPads).
+    initCompteEnseignant();
+
+    // La session Firebase se restaure toute seule au chargement : c'est donc
+    // elle qui décide de l'espace, juste après le rendu provisoire ci-dessus.
+    // Un échec de lecture ne doit pas empêcher la page de fonctionner.
+    initEspaceCompte().catch((erreur) => {
+        console.warn('[Contrats] Lecture du compte impossible :', erreur);
+    });
 
     const btnFull = document.getElementById('btnTvFullscreen');
     if (btnFull) {
@@ -82,19 +94,98 @@ function initProfCode() {
     const input = document.getElementById('contratsProfCode');
     if (!input) return;
 
-    // Espace = uid du compte enseignant (ou valeur de démonstration).
-    // Aucune mise en majuscules : un uid Firebase y est sensible.
-    const code = String(localStorage.getItem(KEY_PROF) || DEFAULT_PROF_CODE).trim() || DEFAULT_PROF_CODE;
-    localStorage.setItem(KEY_PROF, code);
-    input.value = code;
+    // Valeur provisoire, purement locale : `initEspaceCompte` la remplacera
+    // dès que la session Firebase aura répondu. On n'écrit RIEN ici — le
+    // `setItem(KEY_PROF, 'CONTRATS')` d'autrefois écrasait l'uid du compte,
+    // et les règles Firebase refusaient ensuite chaque écriture, sans la
+    // moindre erreur affichée (module vide, rien à cliquer).
+    const local = lireEspaceLocal();
+    input.value = local || DEFAULT_PROF_CODE;
+    const affichage = document.getElementById('espaceAffichage');
+    if (affichage) affichage.value = input.value;
 
     input.addEventListener('change', () => {
-        const valeur = input.value.trim() || DEFAULT_PROF_CODE;
+        // Saisie explicite : c'est l'appareil qui désigne cet espace.
+        // Aucune mise en majuscules : un uid Firebase y est sensible.
+        const valeur = input.value.trim();
+        if (!valeur) {
+            input.value = local || DEFAULT_PROF_CODE;
+            return;
+        }
         localStorage.setItem(KEY_PROF, valeur);
-        input.value = valeur;
         // Les écouteurs Firebase sont ouverts sur l'ancien chemin : on repart proprement.
         location.reload();
     });
+}
+
+/**
+ * Cale le champ « Espace (uid) » sur la session réellement connectée.
+ *
+ * Les cas sont décidés par `etatEspace` (module pur, testé) :
+ *   - compte enseignant ou compte de groupe → champ VERROUILLÉ sur l'uid de
+ *     l'espace, et appareil réaligné s'il visait encore un ancien code ;
+ *   - appareil déjà jumelé (lien `?owner=…`) → uid affiché, modifiable ;
+ *   - aucun compte → démonstration CONTRATS, modifiable.
+ */
+async function initEspaceCompte() {
+    const input = document.getElementById('contratsProfCode');
+    if (!input) return;
+
+    let identite = null;
+    try {
+        identite = await identiteCourante();
+    } catch (erreur) {
+        console.warn('[Contrats] État du compte illisible :', erreur);
+    }
+
+    // Même geste que les pages maitre.html : un appareil qui visait encore un
+    // autre uid est réécrit sur l'espace du compte, puis la page recharge.
+    // `alignerEspaceLocal` porte la marque anti-boucle : on ne rend rien après.
+    let alerte = '';
+    if (identite && identite.estAnonyme !== true && identite.ownerUid) {
+        const alignement = alignerEspaceLocal(identite.ownerUid);
+        if (alignement.action === 'recharge') return;
+        if (alignement.action === 'bloque') {
+            alerte = ' · appareil non réaligné : recharge la page';
+        }
+    }
+
+    const etat = etatEspace({ espaceLocal: lireEspaceLocal(), identite });
+
+    input.value = etat.valeur;
+    input.readOnly = etat.verrouille;
+    input.title = etat.libelle;
+    input.classList.toggle('opacity-60', etat.verrouille);
+    input.classList.toggle('cursor-not-allowed', etat.verrouille);
+
+    const affichage = document.getElementById('espaceAffichage');
+    if (affichage) affichage.value = etat.valeur;
+
+    // Seule la démonstration a besoin d'être enregistrée : c'est la valeur
+    // affichée qui n'est pas encore dans le stockage. Un compte, lui, vient
+    // d'être réaligné juste au-dessus ; un appareil jumelé l'est déjà.
+    if (etat.persister) {
+        try { localStorage.setItem(KEY_PROF, etat.valeur); } catch (e) { /* stockage refusé */ }
+    }
+
+    afficherEtatEspace(etat, alerte);
+}
+
+/** Badge de l'en-tête : dit d'où vient l'espace, sans ouvrir l'onglet Classe. */
+function afficherEtatEspace(etat, alerte = '') {
+    const badge = document.getElementById('contratsEspaceEtat');
+    if (!badge) return;
+    const couleurs = {
+        compte: 'text-emerald-600',
+        groupe: 'text-fuchsia-600',
+        appareil: 'text-slate-600',
+        demo: 'text-amber-600',
+        aucun: 'text-red-600'
+    };
+    const couleur = alerte ? 'text-red-600' : (couleurs[etat.source] || 'text-slate-500');
+    badge.className = `text-[11px] font-bold ${couleur}`;
+    badge.textContent = etat.libelle + alerte;
+    badge.title = etat.valeur ? `data/profs/${etat.valeur}` : '';
 }
 
 // ============================================================

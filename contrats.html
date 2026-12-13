@@ -10,6 +10,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="./libs/xlsx.full.min.js"></script>
+    <!-- QR des comptes de groupe : la MÊME librairie que le hub (maitre.html).
+         Facultative : sans elle, le panneau « Compte enseignant » fonctionne
+         quand même (le QR est simplement absent, le lien reste copiable). -->
+    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
     <script src="./src/js/config/config.local.js"></script>
     <style>
         body { background: #f1f5f9; color: #0f172a; font-family: sans-serif; }
@@ -49,6 +53,22 @@
         [class*="bg-yellow-"].text-white { color: #ffffff !important; }
         .border-slate-600, .border-slate-700, .border-slate-800, .border-slate-900 { border-color: #e2e8f0 !important; }
         .border-slate-500 { border-color: #cbd5e1 !important; }
+
+        /* ==== PANNEAU « COMPTE ENSEIGNANT » (compte-enseignant.js) ====
+           Ses couleurs sont écrites pour un fond sombre (maitre.html). Sur ce
+           thème clair, l'adresse du compte, l'uid et les avertissements
+           seraient blancs sur blanc : on les fonce, comme le fait déjà
+           contrats-eleve.html pour l'ambre. */
+        .text-emerald-300 { color: #047857 !important; }
+        .text-amber-300, .text-amber-200, .text-amber-100 { color: #92400e !important; }
+        .text-red-300 { color: #b91c1c !important; }
+        .text-sky-300 { color: #0369a1 !important; }
+        .text-fuchsia-300 { color: #a21caf !important; }
+        [class*="bg-amber-950"] { background-color: #fef3c7 !important; }
+        [class*="bg-emerald-900"] { background-color: #d1fae5 !important; }
+        /* Champs de formulaire : le panneau les dessine en `border-slate-600`,
+           que le thème clair rendait invisibles sur le fond des cartes. */
+        .border-slate-600 { border-color: #cbd5e1 !important; }
         .text-\[9px\], .text-\[10px\], .text-\[11px\] { font-size: 12px !important; line-height: 1rem !important; }
     </style>
 </head>
@@ -60,6 +80,7 @@
             <span class="text-[11px] font-bold uppercase text-slate-400">Version autonome · professeur</span>
         </div>
         <div class="flex items-center gap-3 flex-wrap">
+            <span id="contratsEspaceEtat" class="text-[11px] font-bold text-slate-500">Espace : —</span>
             <span id="connDot" class="w-3 h-3 rounded-full bg-slate-400"></span>
             <span id="connLabel" class="text-[11px] font-bold uppercase text-slate-500">Connexion…</span>
             <a href="contrats-eleve.html" target="_blank" rel="noopener"
@@ -104,16 +125,33 @@
 
         <!-- ONGLET CLASSE : admin minimal -->
         <section id="tab-admin" class="space-y-4">
+            <!-- Compte : c'est LUI qui décide de l'espace (uid) ci-dessous.
+                 On monte ici le panneau déjà utilisé dans maitre.html
+                 (compte-enseignant.js) : adresse du compte, état de
+                 vérification, et comptes de groupe pour les iPads. -->
             <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
-                <h3 class="font-black text-amber-500 uppercase text-sm mb-1">⚙️ Identité</h3>
+                <h3 class="font-black text-emerald-600 uppercase text-sm mb-1">🔐 Compte enseignant</h3>
                 <p class="text-xs text-slate-400 mb-3">
-                    Cet espace (identifiant de compte) désigne le dossier de données utilisé
-                    (<span class="font-mono">data/profs/&lt;uid&gt;</span>). Recopie-le depuis
-                    Administration → « Espace (uid) » de EPS-Arena. La valeur de démonstration
-                    <b>CONTRATS</b> isole les essais de ton espace habituel.
+                    Ton adresse et l’identifiant (uid) de ton espace s’affichent ici.
+                    Les séances sont rangées sous cet uid, jamais sous l’adresse :
+                    une adresse peut changer, pas l’uid.
+                </p>
+                <div id="compte-enseignant-corps">
+                    <p class="text-xs text-slate-400">Lecture du compte…</p>
+                </div>
+            </div>
+
+            <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
+                <h3 class="font-black text-amber-500 uppercase text-sm mb-1">⚙️ Identité de l’espace</h3>
+                <p class="text-xs text-slate-400 mb-3">
+                    L’espace de données (<span class="font-mono">data/profs/&lt;uid&gt;</span>) est
+                    posé automatiquement à la connexion : c’est l’uid du compte ci-dessus,
+                    ou celui du professeur qui a jumelé cet iPad. <b>Sans compte</b>, la page
+                    travaille en <b>démonstration</b> dans l’espace <b>CONTRATS</b> — idéal pour
+                    essayer sans mélanger les essais aux vraies séances.
                 </p>
                 <div class="flex flex-wrap items-center gap-3">
-                    <label for="espaceAffichage" class="text-xs font-bold uppercase text-slate-500">Espace (uid)</label>
+                    <label for="espaceAffichage" class="text-xs font-bold uppercase text-slate-500">Espace utilisé (uid)</label>
                     <input type="text" id="espaceAffichage" disabled placeholder="uid"
                            class="bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-xs font-mono font-bold text-slate-400 w-64 cursor-not-allowed">
                 </div>

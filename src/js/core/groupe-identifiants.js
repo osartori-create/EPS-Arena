@@ -130,6 +130,88 @@ export function construireLienJumelage({ base = 'contrats-eleve.html', ownerUid,
  * Le format est volontairement très simple : il doit rester lisible
  * et recopiable à la main si l'AirDrop échoue.
  */
+// ------------------------------------------------------------------
+// PAGE OUVERTE PAR LE LIEN DE JUMELAGE
+// ------------------------------------------------------------------
+//  Le lien n'ouvrait jusqu'ici qu'une seule page (contrats-eleve.html). Un
+//  professeur qui jumelle un iPad pour une autre activité — ou un téléphone
+//  comme veilleur — choisit désormais la page une fois pour toutes : les
+//  liens suivants, recopiés ou AirDrop-és, ouvrent la page choisie.
+//
+//  SÉCURITÉ : le mot de passe du groupe voyage dans ce lien. Une base qui
+//  sortirait du site l'enverrait à un tiers — on n'accepte donc qu'un chemin
+//  de page LOCAL (relatif, sans schéma ni `//hôte`).
+
+export const CLE_BASE_JUMELAGE = 'eps_arena_lien_jumelage_base';
+export const BASE_JUMELAGE_DEFAUT = 'contrats-eleve.html';
+
+/** Pages capables de consommer un jumelage (elles appellent preparerSessionGroupe). */
+export const PAGES_JUMELAGE = [
+    { valeur: 'contrats-eleve.html', libelle: 'Kiosk Escalade – Contrats (par défaut)' },
+    { valeur: 'eleve.html', libelle: 'Kiosk EPS-Arena (toutes activités)' },
+    { valeur: 'contrats-veilleur.html', libelle: 'Veilleur (téléphone qui scanne les QR)' }
+];
+
+function stockageLocalParDefaut() {
+    try {
+        const valeur = typeof globalThis !== 'undefined' ? globalThis.localStorage : undefined;
+        return valeur && typeof valeur.getItem === 'function' ? valeur : null;
+    } catch (erreur) {
+        return null;
+    }
+}
+
+/**
+ * Ramène une base proposée à un chemin de page local acceptable.
+ * Tout le reste retombe sur la page par défaut (jamais d'exception).
+ *
+ * @param {string} base
+ * @returns {string}
+ */
+export function normaliserBaseJumelage(base) {
+    const valeur = String(base || '').trim().split(/[?#]/)[0];
+    if (!valeur) return BASE_JUMELAGE_DEFAUT;
+    // `//hôte/…` (protocol-relative) et `https://…` sortent du site.
+    if (valeur.startsWith('//') || valeur.includes(':')) return BASE_JUMELAGE_DEFAUT;
+    if (!/^[\w./-]+\.html$/i.test(valeur)) return BASE_JUMELAGE_DEFAUT;
+    return valeur;
+}
+
+/**
+ * Page de jumelage choisie sur cet appareil (défaut : contrats-eleve.html).
+ *
+ * @param {Storage|null} [stockage] - injecté dans les tests
+ * @returns {string}
+ */
+export function lireBaseJumelage(stockage = stockageLocalParDefaut()) {
+    if (!stockage) return BASE_JUMELAGE_DEFAUT;
+    try {
+        return normaliserBaseJumelage(stockage.getItem(CLE_BASE_JUMELAGE));
+    } catch (erreur) {
+        return BASE_JUMELAGE_DEFAUT;
+    }
+}
+
+/**
+ * Mémorise la page de jumelage et renvoie la valeur réellement retenue
+ * (une base refusée retombe sur le défaut).
+ *
+ * @param {string} base
+ * @param {Storage|null} [stockage]
+ * @returns {string}
+ */
+export function ecrireBaseJumelage(base, stockage = stockageLocalParDefaut()) {
+    const valeur = normaliserBaseJumelage(base);
+    if (!stockage) return valeur;
+    try {
+        if (valeur === BASE_JUMELAGE_DEFAUT) stockage.removeItem(CLE_BASE_JUMELAGE);
+        else stockage.setItem(CLE_BASE_JUMELAGE, valeur);
+    } catch (erreur) {
+        // Stockage refusé (navigation privée) : le défaut s'appliquera.
+    }
+    return valeur;
+}
+
 export function texteIdentifiantsGroupe({ libelle, gid, email, motDePasse, lien }) {
     const lignes = [
         `EPS-Arena — compte de groupe${libelle ? ` « ${libelle} »` : ''}`,

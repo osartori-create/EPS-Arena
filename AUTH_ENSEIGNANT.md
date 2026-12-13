@@ -181,6 +181,9 @@ dossier de son uid, désigné par son lien/QR). Voir § 5, « Limites connues »
    **lien de jumelage** de la forme
    `contrats-eleve.html?owner=<uid>#e=…&p=…`, avec un QR et un bouton
    « 💾 Fichier à AirDrop-er ».
+   La liste **« Page ouverte par le lien »** choisit ce que l'iPad ouvrira :
+   kiosk Contrats (défaut), kiosk EPS-Arena (`eleve.html`) ou veilleur.
+   Le choix est mémorisé sur le poste et s'applique aux liens suivants.
 3. Sur l'iPad : AirDrop du fichier (ou ouverture du lien), puis
    **ouvrir le lien** ou coller son contenu dans le panneau 🔑 du kiosk
    (bouton discret en bas à droite).
@@ -189,6 +192,14 @@ dossier de son uid, désigné par son lien/QR). Voir § 5, « Limites connues »
 
 > Le mot de passe n'est affiché qu'une fois : il n'est jamais écrit dans la
 > base. Perdu ? **Révoque** le groupe et recrée-le (30 secondes).
+
+La page `contrats.html` affiche ce même panneau **« 🔐 Compte enseignant »** :
+on y lit l'adresse du compte et l'uid de l'espace. Tant qu'un compte est
+connecté, le champ « Espace (uid) » y est **verrouillé** sur cet uid — viser un
+autre dossier par erreur devient impossible. Sans compte, la page travaille en
+démonstration dans l'espace `CONTRATS`. Un iPad jumelé, lui, ne voit plus le
+lien « Professeur » : l'administration de l'espace reste sur le poste du
+professeur.
 
 ### ⚠️ Ne pas désactiver la connexion anonyme
 
