@@ -77,6 +77,20 @@ ES6 modules natifs, pas de bundler, pas de TypeScript.
 - `firebase-service.js` **restaure la session persistée avant** de tenter un
   `signInAnonymously` : sans cet ordre, chaque chargement écraserait le compte
   du professeur par une session anonyme.
+- **Vérification de l'adresse** : `createUserWithEmailAndPassword`
+  n'envoie **aucun** mail ; `auth-service.js` appelle explicitement
+  `sendEmailVerification()` à la création, plus `renvoyerVerification()` et
+  `rafraichirUtilisateur()` (relit le profil après le clic sur le lien).
+- **Ne jamais ajouter `emailVerified` dans une règle de base.** Un jeton n'est
+  rafraîchi qu'à intervalles : le contrôle couperait l'accès aux séances d'un
+  professeur déjà installé. La vérification ne bloque que la revendication
+  d'un **nouveau** code, et le contrôle est placé **après** le retour
+  « code déjà revendiqué » (`reclamerCode`), donc aucune régression possible.
+- **Mot de passe / adresse** : `changerMotDePasse` et `changerEmail`
+  réauthentifient toujours par le mot de passe courant. `changerEmail` passe
+  d'abord par `verifyBeforeUpdateEmail` (lien envoyé à la nouvelle adresse,
+  qui ne devient effective qu'une fois ouvert) et ne retombe sur `updateEmail`
+  que sur un refus de configuration.
 - Règles de sécurité : `database.rules.json` (cible) et
   `database.rules.etape1.json` (transition, données encore ouvertes).
   Procédure de mise en service : voir `AUTH_ENSEIGNANT.md`.

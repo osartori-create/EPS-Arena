@@ -9,6 +9,12 @@
 //    2. sans code    → revendiquer (RNE, code prof) ;
 //    3. propriétaire → résumé + comptes de groupe pour les iPads.
 //
+//  Deux blocs transversaux sont insérés dans les états 2 et 3 :
+//    - `blocVerification` : état de l'adresse + « Renvoyer le mail » +
+//      « J'ai ouvert le lien » (relit le profil via rafraichirUtilisateur) ;
+//    - `blocSecurite` : changer le mot de passe / changer d'adresse, avec
+//      réauthentification par le mot de passe courant.
+//
 //  Aucun module métier n'est modifié : une fois le périmètre connu, on
 //  réécrit (RNE, code prof) dans localStorage et la page recharge, comme
 //  le faisait déjà le champ « Code Prof » de l'administration.
@@ -19,6 +25,10 @@ import {
     connecterEnseignant,
     deconnecterEnseignant,
     reinitialiserMotDePasse,
+    renvoyerVerification,
+    rafraichirUtilisateur,
+    changerMotDePasse,
+    changerEmail,
     reclamerCode,
     appliquerIdentite,
     identiteCourante,
@@ -61,6 +71,189 @@ function rendreStatut() {
 }
 
 // ------------------------------------------------------------------
+// BLOCS PARTAGÉS : VÉRIFICATION DE L'ADRESSE ET SÉCURITÉ DU COMPTE
+// ------------------------------------------------------------------
+//  Ces blocs sont insérés dans les états « sans code » et « propriétaire ».
+//  Ils ne dépendent d'aucune règle de la base : la vérification ne bloque que
+//  la revendication d'un NOUVEAU code (voir reclamerCode dans auth-service).
+
+function blocVerification(identite) {
+    if (identite.emailVerifie) {
+        return `
+            <p class="text-[11px] text-emerald-300 mt-2">
+                ✅ Adresse vérifiée — la récupération du mot de passe par courriel fonctionne.
+            </p>
+        `;
+    }
+    return `
+        <div class="bg-amber-950/60 border-2 border-amber-500 rounded-2xl p-3 mt-3">
+            <p class="text-[11px] font-black text-amber-300 uppercase">Adresse non vérifiée</p>
+            <p class="text-[11px] text-amber-100 mt-1">
+                Un lien de vérification a été envoyé à <strong>${echapper(identite.email)}</strong>
+                (regarde aussi les indésirables). Sans cette vérification, impossible de
+                <strong>revendiquer un nouveau code</strong>, et un mot de passe oublié ne pourra
+                pas être récupéré par courriel.
+            </p>
+            <div class="flex flex-wrap gap-2 mt-2">
+                <button type="button" id="btn-renvoyer-verif"
+                        class="${CLASSES_BOUTON} bg-amber-600 text-white border-2 border-amber-400">
+                    📧 Renvoyer le mail
+                </button>
+                <button type="button" id="btn-jai-verifie"
+                        class="${CLASSES_BOUTON} bg-slate-700 text-white border border-slate-500">
+                    ✅ J’ai ouvert le lien
+                </button>
+            </div>
+        </div>
+    `;
+}
+
+function brancherVerification(identite) {
+    const boutonRenvoyer = conteneur.querySelector('#btn-renvoyer-verif');
+    if (boutonRenvoyer) {
+        boutonRenvoyer.addEventListener('click', async () => {
+            statut('Envoi du mail de vérification…');
+            try {
+                const envoye = await renvoyerVerification();
+                if (!envoye) {
+                    await rendre();
+                    statut('Cette adresse est déjà vérifiée.', 'ok');
+                    return;
+                }
+                statut(
+                    `Mail renvoyé à ${identite.email}. Ouvre-le, puis clique sur « J’ai ouvert le lien ».`,
+                    'ok'
+                );
+            } catch (erreur) {
+                statut(
+                    messageErreurAuth(erreur) +
+                    ' — en cas de blocage, la vérification se fait dans la console Firebase.',
+                    'erreur'
+                );
+            }
+        });
+    }
+
+    const boutonVerifie = conteneur.querySelector('#btn-jai-verifie');
+    if (boutonVerifie) {
+        boutonVerifie.addEventListener('click', async () => {
+            statut('Relecture du compte…');
+            try {
+                const etat = await rafraichirUtilisateur();
+                if (etat && etat.emailVerifie) {
+                    await rendre();
+                    statut('Adresse vérifiée.', 'ok');
+                    return;
+                }
+                statut(
+                    'Toujours pas vérifiée : ouvre le lien du dernier mail reçu, puis réessaie.',
+                    'erreur'
+                );
+            } catch (erreur) {
+                statut(messageErreurAuth(erreur), 'erreur');
+            }
+        });
+    }
+}
+
+function blocSecurite(identite) {
+    return `
+        <details class="mt-4 bg-slate-900/60 border border-slate-700 rounded-xl p-3">
+            <summary class="cursor-pointer text-[11px] font-black uppercase text-slate-300">
+                🔧 Sécurité du compte (mot de passe, adresse)
+            </summary>
+            <div class="grid md:grid-cols-2 gap-4 mt-3">
+                <form id="form-mdp" class="space-y-2">
+                    <h5 class="font-black text-sky-400 uppercase text-[10px]">Changer le mot de passe</h5>
+                    <input type="password" id="mdp-actuel" autocomplete="current-password" required
+                           placeholder="Mot de passe actuel" class="${CLASSES_CHAMP}">
+                    <input type="password" id="mdp-nouveau" autocomplete="new-password" required minlength="6"
+                           placeholder="Nouveau mot de passe (6 min.)" class="${CLASSES_CHAMP}">
+                    <input type="password" id="mdp-nouveau2" autocomplete="new-password" required minlength="6"
+                           placeholder="Confirmer le nouveau mot de passe" class="${CLASSES_CHAMP}">
+                    <button type="submit" class="${CLASSES_BOUTON} w-full bg-sky-600 text-white border-2 border-sky-400">
+                        Enregistrer
+                    </button>
+                </form>
+                <form id="form-email" class="space-y-2">
+                    <h5 class="font-black text-sky-400 uppercase text-[10px]">Changer d’adresse e-mail</h5>
+                    <input type="password" id="email-actuel" autocomplete="current-password" required
+                           placeholder="Mot de passe actuel" class="${CLASSES_CHAMP}">
+                    <input type="email" id="email-nouveau" autocomplete="email" required
+                           placeholder="Nouvelle adresse" class="${CLASSES_CHAMP}">
+                    <button type="submit" class="${CLASSES_BOUTON} w-full bg-slate-700 text-white border border-slate-500">
+                        Changer l’adresse
+                    </button>
+                    <p class="text-[10px] text-slate-500">
+                        Un lien de confirmation part vers la nouvelle adresse : elle ne remplace
+                        l’actuelle qu’une fois ce lien ouvert, donc une faute de frappe est sans
+                        danger. Le code prof déjà revendiqué reste acquis.
+                    </p>
+                </form>
+            </div>
+            <p class="text-[10px] text-slate-500 mt-3">
+                Adresse de ce compte : <strong class="text-slate-300">${echapper(identite.email)}</strong>
+                ${identite.emailVerifie ? '· vérifiée' : '· non vérifiée'}
+            </p>
+        </details>
+    `;
+}
+
+function brancherSecurite() {
+    const formulaireMdp = conteneur.querySelector('#form-mdp');
+    if (formulaireMdp) {
+        formulaireMdp.addEventListener('submit', async (evenement) => {
+            evenement.preventDefault();
+            const actuel = conteneur.querySelector('#mdp-actuel').value;
+            const nouveau = conteneur.querySelector('#mdp-nouveau').value;
+            const confirmation = conteneur.querySelector('#mdp-nouveau2').value;
+            if (nouveau !== confirmation) {
+                statut('Les deux nouveaux mots de passe ne correspondent pas.', 'erreur');
+                return;
+            }
+            statut('Changement du mot de passe…');
+            try {
+                await changerMotDePasse(actuel, nouveau);
+                formulaireMdp.reset();
+                statut('Mot de passe changé. Note-le : il n’est stocké nulle part.', 'ok');
+            } catch (erreur) {
+                statut(messageErreurAuth(erreur), 'erreur');
+            }
+        });
+    }
+
+    const formulaireEmail = conteneur.querySelector('#form-email');
+    if (formulaireEmail) {
+        formulaireEmail.addEventListener('submit', async (evenement) => {
+            evenement.preventDefault();
+            const actuel = conteneur.querySelector('#email-actuel').value;
+            const nouveau = conteneur.querySelector('#email-nouveau').value;
+            statut('Changement d’adresse…');
+            try {
+                const resultat = await changerEmail(actuel, nouveau);
+                await rendre();
+                if (resultat.mode === 'confirmation') {
+                    statut(
+                        `Lien de confirmation envoyé à ${resultat.email}. L’adresse du compte ` +
+                        'ne changera qu’une fois ce lien ouvert.',
+                        'ok'
+                    );
+                    return;
+                }
+                statut(
+                    resultat.verificationEnvoyee
+                        ? `Adresse changée pour ${resultat.email} : ouvre le mail de vérification.`
+                        : `Adresse changée pour ${resultat.email} : renvoie le mail de vérification.`,
+                    'ok'
+                );
+            } catch (erreur) {
+                statut(messageErreurAuth(erreur), 'erreur');
+            }
+        });
+    }
+}
+
+// ------------------------------------------------------------------
 // POINT D'ENTRÉE
 // ------------------------------------------------------------------
 export function initCompteEnseignant() {
@@ -95,7 +288,9 @@ function rendreAnonyme() {
         <p class="text-xs text-slate-400 mb-4">
             Le compte enseignant protège <strong>tes</strong> séances : lui seul pourra modifier
             <code class="bg-slate-900 px-1 rounded">etablissements/&lt;RNE&gt;/profs/&lt;code&gt;</code>.
-            L’adresse peut être fictive (elle sert d’identifiant, pas de messagerie).
+            Utilise une <strong>vraie adresse e-mail</strong> : un lien de vérification y sera envoyé
+            (il conditionne la revendication du code) et c’est elle qui permet de récupérer un mot
+            de passe oublié.
         </p>
         <div class="grid md:grid-cols-2 gap-4">
             <form id="form-connexion" class="space-y-2">
@@ -164,9 +359,16 @@ function rendreAnonyme() {
             }
             statut('Création du compte…');
             try {
-                await creerCompteEnseignant(email, motDePasse);
-                statut('Compte créé. Choisis maintenant ton code prof.', 'ok');
-                rendre();
+                const compte = await creerCompteEnseignant(email, motDePasse);
+                await rendre();
+                statut(
+                    compte.verificationEnvoyee
+                        ? `Compte créé. Un lien de vérification part vers ${compte.email} : ` +
+                          'ouvre-le avant de revendiquer ton code.'
+                        : 'Compte créé. Utilise « Renvoyer le mail » ci-dessous : la vérification ' +
+                          'de l’adresse est nécessaire pour revendiquer un code.',
+                    'ok'
+                );
             } catch (erreur) {
                 statut(messageErreurAuth(erreur), 'erreur');
             }
@@ -200,10 +402,11 @@ function rendreSansCode(identite) {
     const codeActuel = localStorage.getItem(CLE_PROF) || '';
 
     conteneur.innerHTML = `
-        <p class="text-xs text-emerald-300 mb-3">
+        <p class="text-xs text-emerald-300 mb-1">
             Connecté : <strong>${echapper(identite.email)}</strong>
         </p>
-        <form id="form-claim" class="grid md:grid-cols-4 gap-2 items-end">
+        ${blocVerification(identite)}
+        <form id="form-claim" class="grid md:grid-cols-4 gap-2 items-end mt-4">
             <div class="md:col-span-1">
                 <label class="block text-[10px] font-bold uppercase text-slate-400 mb-1">RNE</label>
                 <input id="claim-rne" maxlength="8" value="${echapper(rneActuel)}"
@@ -222,6 +425,7 @@ function rendreSansCode(identite) {
             Utilise <strong>le code que tu emploies déjà</strong> : c’est l’adresse de tes données existantes,
             rien n’est déplacé. Un code n’appartient qu’à un seul compte ; en cas de conflit, choisis un autre code.
         </p>
+        ${blocSecurite(identite)}
         <button type="button" id="btn-deconnexion"
                 class="mt-3 text-[10px] text-slate-400 underline hover:text-slate-200">
             Se déconnecter
@@ -251,6 +455,8 @@ function rendreSansCode(identite) {
         });
     }
 
+    brancherVerification(identite);
+    brancherSecurite();
     brancherDeconnexion();
 }
 
@@ -266,6 +472,11 @@ function rendreCompteGroupe(identite) {
         <p class="text-xs text-slate-400">
             Périmètre actif : <strong>${echapper(identite.grant.rne)} / ${echapper(identite.grant.codeProf)}</strong>.
             Déconnecte-toi puis reconnecte-toi avec ton adresse personnelle pour gérer les comptes de groupe.
+        </p>
+        <p class="text-[10px] text-slate-500 mt-2">
+            Compte technique : son adresse <code class="bg-slate-800 px-1 rounded">@gym.invalid</code>
+            ne reçoit aucun courriel — ni vérification, ni réinitialisation. Le mot de passe perdu
+            se remplace en révoquant le groupe.
         </p>
         <button type="button" id="btn-deconnexion"
                 class="mt-3 ${CLASSES_BOUTON} bg-slate-700 text-white border border-slate-500">
@@ -301,6 +512,9 @@ function rendreProprietaire(identite) {
             <span class="px-3 py-1 rounded-lg bg-emerald-900/40 border border-emerald-600 text-emerald-300 text-xs font-black">
                 ${echapper(proprietaire.rne)} / ${echapper(proprietaire.codeProf)}
             </span>
+            <span class="text-[10px] font-black uppercase ${identite.emailVerifie ? 'text-emerald-300' : 'text-amber-300'}">
+                ${identite.emailVerifie ? '✅ adresse vérifiée' : '⚠️ adresse non vérifiée'}
+            </span>
         </div>
         <div class="flex flex-wrap gap-2 mt-3">
             <button type="button" id="btn-appliquer"
@@ -312,6 +526,8 @@ function rendreProprietaire(identite) {
                 Se déconnecter
             </button>
         </div>
+        ${blocVerification(identite)}
+        ${blocSecurite(identite)}
 
         <div class="mt-5 pt-4 border-t border-slate-700">
             <h4 class="font-black text-fuchsia-400 uppercase text-xs mb-2">📱 Comptes de groupe (iPads)</h4>
@@ -344,6 +560,8 @@ function rendreProprietaire(identite) {
         boutonAppliquer.addEventListener('click', () => appliquerIdentite(proprietaire));
     }
     brancherDeconnexion();
+    brancherVerification(identite);
+    brancherSecurite();
 
     const formulaire = conteneur.querySelector('#form-groupe');
     if (formulaire) {

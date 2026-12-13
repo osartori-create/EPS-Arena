@@ -16,6 +16,9 @@ serrure, elle ne change pas la maison.
 - Un professeur crée un **compte** (e-mail + mot de passe) puis **revendique**
   son code prof. À partir de ce moment, lui seul peut écrire dans
   `etablissements/<RNE>/profs/<code>`.
+- L'adresse doit être une **vraie boîte** : Firebase envoie un lien de
+  vérification, exigé avant la revendication du code. C'est aussi ce qui rend
+  la **récupération du mot de passe** possible sans passer par la console.
 - Les iPads de kiosk reçoivent un **compte de groupe** : un compte dédié,
   créé par le professeur, qui n'ouvre que ses propres séances.
 
@@ -47,6 +50,9 @@ etablissements/<RNE>/profs/<code>/…          ← INCHANGÉ
 
 - `owners` : la fiche du professeur. Elle ne donne **aucun** droit sur les
   données ; elle sert à retrouver (RNE, code prof) sur un nouvel appareil.
+  Son champ `email` n'est qu'un **reflet** de l'adresse Firebase (mis à jour
+  lors d'un changement d'adresse) : il ne sert jamais à autoriser quoi que
+  ce soit.
 - `claims` : la serrure. Une écriture y est acceptée **une seule fois**,
   puis figée sur l'uid qui l'a posée.
 - `grants` : le périmètre d'un compte de groupe. Supprimer ce nœud révoque
@@ -56,6 +62,12 @@ Les règles n'accordent l'accès à `profs/<code>` qu'à deux titulaires :
 
 1. `claims/<RNE>/<code> == auth.uid` (le professeur propriétaire) ;
 2. `grants/<auth.uid> == { rne: <RNE>, codeProf: <code> }` (un compte de groupe).
+
+**Aucune règle ne regarde `emailVerified`** — et c'est volontaire. Un jeton
+d'authentification n'est rafraîchi qu'à intervalles : une condition sur
+`emailVerified` dans les règles pourrait couper l'accès aux séances d'un
+professeur déjà installé. La vérification ne bloque donc **qu'une seule
+chose** : la revendication d'un code encore libre (voir la fin du § 3).
 
 ---
 
@@ -85,12 +97,18 @@ peut avancer sans précipitation.
 ### Étape 2 — Créer le compte du professeur et revendiquer le code
 
 1. `maitre.html` → **Administration → 🔐 Compte enseignant** → « Créer un compte ».
-   - L'adresse n'a pas besoin d'être réelle : elle sert d'identifiant.
-   - **Note-la** : c'est elle qui permet de récupérer l'accès depuis un autre
-     appareil.
-2. Le formulaire de revendication s'affiche, prérempli avec le RNE et le code
+   - Utilise une **vraie adresse** (académique ou personnelle) : un lien de
+     vérification y est envoyé immédiatement.
+   - Le mot de passe doit faire **6 caractères minimum**, et il n'est stocké
+     nulle part : note-le.
+2. Ouvre le mail « Vérifie ton adresse » (regarde aussi les indésirables),
+   clique sur le lien, puis reviens au bloc du compte et clique sur
+   **« ✅ J'ai ouvert le lien »**.
+   - Un bandeau orange rappelle l'état tant que l'adresse n'est pas vérifiée.
+   - Mail non reçu ? **« 📧 Renvoyer le mail »**.
+3. Le formulaire de revendication s'affiche, prérempli avec le RNE et le code
    prof déjà utilisés sur cet appareil. Clique sur « Revendiquer ce code ».
-3. La page recharge. **Vérifie que tes classes, tes séances et tes élèves sont
+4. La page recharge. **Vérifie que tes classes, tes séances et tes élèves sont
    toujours là.** Ils doivent l'être : rien n'a été déplacé.
 
 ### Étape 3 — Publier les règles finales
@@ -125,6 +143,23 @@ Sign-in method → Anonyme → Désactiver**.
 Contrôle rapide : dans `maitre.html` (connecté), puis sur chaque iPad,
 vérifier que les séances s'affichent et qu'une évaluation arrive bien.
 
+### Vérification de l'adresse, mot de passe et adresse du compte
+
+Le bloc **🔐 Compte enseignant** ouvre un volet **« 🔧 Sécurité du compte »** :
+
+- **Changer le mot de passe** : mot de passe actuel + nouveau (saisi deux
+  fois). Rien n'est écrit dans la base ni sur l'appareil.
+- **Changer d'adresse** : un lien de confirmation part vers la **nouvelle**
+  adresse ; celle-ci ne remplace l'actuelle qu'une fois le lien ouvert. Une
+  faute de frappe ne peut donc pas fermer l'accès au compte.
+- **Mot de passe oublié** (écran de connexion) : le lien de réinitialisation
+  arrive par courriel — à condition que l'adresse soit vérifiée. Pour un
+  compte de groupe, il n'y a pas de boîte : **révoque** le groupe et recrée-le.
+
+Ce qui reste bloqué sans vérification : **uniquement la revendication d'un
+nouveau code**. Un code déjà revendiqué garde son accès, même si l'adresse
+n'est pas (ou plus) vérifiée.
+
 ---
 
 ## 4. Pannes courantes
@@ -135,7 +170,11 @@ vérifier que les séances s'affichent et qu'une évaluation arrive bien.
 | « Ce code est déjà revendiqué par un autre compte » | Le code a déjà un titulaire | Utiliser un autre code (ou contacter le titulaire) |
 | « Les règles de la base refusent cette opération » | Compte sans `claims` ni `grants` | Se connecter / re-jumeler l'iPad |
 | Le kiosk affiche « Aucune classe publiée » | Session anonyme sous les règles finales | Jumeler l'iPad (étape 4) |
-| Le bloc Compte enseignant reste sur « Lecture du compte… » | `auth` indisponible (réseau, blocage) | Vérifier la connexion, recharger |
+| Le bloc Compte enseignant reste sur « Lecture du compte… » | Aucun RNE enregistré (la modale RNE bloque l'initialisation) ou `auth` indisponible | Renseigner le RNE dans la modale, puis recharger ; sinon vérifier le réseau |
+| « Vérifie d'abord ton adresse e-mail… » | Adresse non vérifiée | Ouvrir le lien reçu, puis « ✅ J'ai ouvert le lien » |
+| Aucun mail de vérification | Indésirables, adresse erronée, quota | « 📧 Renvoyer le mail » ; sinon corriger l'adresse (§ Sécurité) |
+| « Trop de tentatives. Patiente quelques minutes. » | Quota d'envoi de Firebase | Attendre un quart d'heure, puis renvoyer |
+| « Reconnecte-toi avant de refaire cette opération » | Session trop ancienne (mot de passe / adresse) | Se déconnecter, se reconnecter, recommencer |
 
 Le panneau 🔑 du kiosk indique toujours la session en cours
 (`e-mail — périmètre RNE / CODE`) : c'est le premier endroit à consulter.
@@ -164,8 +203,12 @@ Le panneau 🔑 du kiosk indique toujours la session en cours
 - **Pas de suppression de compte depuis le navigateur.** Révoquer supprime
   `grants` (donc tout accès), mais le compte Firebase subsiste ; le nettoyage
   se fait dans la console (Authentication → utilisateurs).
-- **Pas de récupération de mot de passe sans boîte mail réelle.** Si l'adresse
-  du compte est fictive, la réinitialisation se fait dans la console.
+- **La récupération suppose une adresse vérifiée.** Une adresse fictive (compte
+  créé avant cette étape) n'a pas de boîte : utiliser **Sécurité → Changer
+  d'adresse**, ou la console Firebase (Authentication → utilisateurs).
+- **La vérification n'est pas un contrôle d'accès.** Elle ne protège pas les
+  séances — ce sont `claims` et `grants` qui le font. Elle garantit seulement
+  qu'une adresse réelle existe, donc qu'un mot de passe peut être récupéré.
 - **Le kiosk garde (RNE, code prof) en localStorage.** C'est nécessaire au
   fonctionnement hors ligne ; ces deux valeurs ne sont pas des secrets (le
   code prof circule déjà dans le QR élève). Le secret réel est le mot de
@@ -181,9 +224,11 @@ Les règles sont versionnées par la console Firebase (**Règles → historique*
   `database.rules.etape1.json`. Toutes les sessions authentifiées retrouvent
   l'accès ; on peut alors revendiquer le code tranquillement, puis republier
   la version finale.
-- **Compte enseignant inaccessible** (mot de passe perdu, adresse fictive) :
-  console → Authentication → utilisateurs → réinitialiser le mot de passe.
-  `owners/<uid>` et `claims` restent intacts : le périmètre est conservé.
+- **Compte enseignant inaccessible** : si l'adresse est vérifiée,
+  « Mot de passe oublié » suffit (lien reçu par courriel). Sinon — adresse
+  fictive ou perdue — console → Authentication → utilisateurs → réinitialiser
+  le mot de passe (ou changer l'adresse). `owners/<uid>` et `claims` restent
+  intacts : le périmètre est conservé.
 - **iPad perdu ou prêté** : Administration → Comptes de groupe → **Révoquer**.
 
 ---
@@ -192,7 +237,7 @@ Les règles sont versionnées par la console Firebase (**Règles → historique*
 
 | Fichier | Rôle |
 |---|---|
-| `src/js/core/auth-service.js` | Seul module qui parle d'authentification |
+| `src/js/core/auth-service.js` | Seul module qui parle d'authentification : comptes, vérification d'adresse, mot de passe, changement d'adresse, `claims`, `grants` |
 | `src/js/core/groupe-identifiants.js` | Format des identifiants (pur, testé) |
 | `src/js/core/groupe-session.js` | Panneau 🔑 des pages kiosk |
 | `src/js/ui/prof/compte-enseignant.js` | Bloc d'administration |

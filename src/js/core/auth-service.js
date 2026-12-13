@@ -17,6 +17,20 @@
 //
 //  Ce fichier est le SEUL endroit qui parle d'authentification. Les règles
 //  Realtime Database (database.rules.json) s'appuient sur ces mêmes nœuds.
+//
+//  VÉRIFICATION DE L'ADRESSE E-MAIL
+//  ---------------------------------
+//  Un compte créé par `createUserWithEmailAndPassword` n'est PAS vérifié et
+//  aucun courriel n'est envoyé spontanément : il faut appeler explicitement
+//  `sendEmailVerification()` (fait ici, à la création).
+//
+//  La vérification ne conditionne QUE la première revendication d'un code
+//  (voir `reclamerCode`) :
+//    - aucun `emailVerified` dans les règles de la base — un jeton non rafraîchi
+//      y ferait perdre l'accès aux données d'un professeur déjà installé ;
+//    - un code DÉJÀ revendiqué reste accessible même si l'adresse n'est pas
+//      vérifiée (retour anticipé avant le contrôle), donc aucune régression
+//      possible sur une installation existante.
 // ════════════════════════════════════════════════════════════════
 
 import {
@@ -24,7 +38,14 @@ import {
     signInWithEmailAndPassword,
     signOut,
     onAuthStateChanged,
-    sendPasswordResetEmail
+    sendPasswordResetEmail,
+    sendEmailVerification,
+    updatePassword,
+    updateEmail,
+    verifyBeforeUpdateEmail,
+    reauthenticateWithCredential,
+    reload,
+    EmailAuthProvider
 } from "https://www.gstatic.com/firebasejs/9.1.3/firebase-auth.js";
 import { auth, db, ref, onValue, set, update, remove } from './firebase-service.js';
 import { FIREBASE_CONFIG } from '../config/firebase-config.js';
@@ -72,6 +93,10 @@ const MESSAGES = {
     'auth/network-request-failed': 'Réseau indisponible : vérifie la connexion.',
     'auth/operation-not-allowed': 'Le fournisseur « E-mail/Mot de passe » n’est pas activé dans la console Firebase.',
     'auth/requires-recent-login': 'Reconnecte-toi avant de refaire cette opération.',
+    'auth/email-not-verified': 'Vérifie d’abord ton adresse e-mail : ouvre le lien reçu (ou « Renvoyer le mail de vérification »).',
+    'auth/user-disabled': 'Ce compte a été désactivé dans la console Firebase.',
+    'auth/user-token-expired': 'Session expirée : reconnecte-toi, puis recommence.',
+    'auth/provider-already-linked': 'Cette adresse est déjà rattachée à un autre compte.',
     'PERMISSION_DENIED': 'Les règles de la base refusent cette opération (droits insuffisants).'
 };
 
@@ -88,15 +113,24 @@ export function messageErreurAuth(erreur) {
 // ------------------------------------------------------------------
 /**
  * Décrit la session courante : compte, propriétaire éventuel, périmètre.
- * @returns {Promise<{uid: string|null, email: string, estAnonyme: boolean,
- *                    proprietaire: Object|null, grant: Object|null}>}
+ *
+ * `emailVerifie` est la valeur du jeton en mémoire : elle peut être périmée
+ * (l'utilisateur vient de cliquer sur le lien dans un autre onglet). Utiliser
+ * `rafraichirUtilisateur()` avant de s'y fier pour une décision.
+ *
+ * @returns {Promise<{uid: string|null, email: string, emailVerifie: boolean,
+ *                    estAnonyme: boolean, proprietaire: Object|null,
+ *                    grant: Object|null}>}
  */
 export function identiteCourante() {
     return new Promise((resolve) => {
         const desabonner = onAuthStateChanged(auth, async (utilisateur) => {
             desabonner();
             if (!utilisateur) {
-                resolve({ uid: null, email: '', estAnonyme: true, proprietaire: null, grant: null });
+                resolve({
+                    uid: null, email: '', emailVerifie: false, estAnonyme: true,
+                    proprietaire: null, grant: null
+                });
                 return;
             }
             const estAnonyme = !utilisateur.email;
@@ -111,6 +145,7 @@ export function identiteCourante() {
             resolve({
                 uid: utilisateur.uid,
                 email: utilisateur.email || '',
+                emailVerifie: utilisateur.emailVerified === true,
                 estAnonyme,
                 proprietaire,
                 grant
@@ -131,16 +166,25 @@ export function perimetreCourant(identite) {
 // CRÉATION / CONNEXION / DÉCONNEXION
 // ------------------------------------------------------------------
 /**
- * Crée un compte enseignant (e-mail + mot de passe).
- * L'adresse n'a pas à être réelle : elle sert d'identifiant, et le mot de
- * passe peut être réinitialisé sans boîte mail (voir la documentation).
- * @returns {Promise<string>} l'uid Firebase du nouveau compte
+ * Crée un compte enseignant (e-mail + mot de passe) puis envoie le courriel
+ * de vérification.
+ *
+ * L'adresse doit désormais être une **vraie boîte** : c'est elle qui permet
+ * de vérifier le compte (préalable à la revendication d'un code) puis, plus
+ * tard, de retrouver un mot de passe perdu sans passer par la console.
+ *
+ * L'envoi du courriel est tenté sans jamais faire échouer la création :
+ * le compte existe déjà côté Firebase, l'utilisateur peut redemander l'envoi
+ * (quota atteint, réseau capricieux…).
+ *
+ * @returns {Promise<{uid: string, email: string, verificationEnvoyee: boolean}>}
  */
 export async function creerCompteEnseignant(email, motDePasse) {
     const adresse = normaliserEmail(email);
     if (!adresse) throw new Error('Renseigne une adresse e-mail.');
     const identifiants = await createUserWithEmailAndPassword(auth, adresse, String(motDePasse || ''));
-    return identifiants.user.uid;
+    const verificationEnvoyee = await envoyerVerification(identifiants.user);
+    return { uid: identifiants.user.uid, email: adresse, verificationEnvoyee };
 }
 
 export async function connecterEnseignant(email, motDePasse) {
@@ -159,6 +203,129 @@ export async function deconnecterEnseignant() {
 
 export async function reinitialiserMotDePasse(email) {
     await sendPasswordResetEmail(auth, normaliserEmail(email));
+}
+
+// ------------------------------------------------------------------
+// VÉRIFICATION DE L'ADRESSE
+// ------------------------------------------------------------------
+//  `sendEmailVerification` est limité par un quota (Firebase répond
+//  « auth/too-many-requests ») : les erreurs sont donc remontées telles
+//  quelles, sauf pendant la création où elles sont absorbées.
+async function envoyerVerification(utilisateur) {
+    try {
+        await sendEmailVerification(utilisateur);
+        return true;
+    } catch (erreur) {
+        console.warn('[Auth] Envoi du mail de vérification impossible :', erreur);
+        return false;
+    }
+}
+
+/** Renvoie le courriel de vérification au compte connecté (bouton dédié). */
+export async function renvoyerVerification() {
+    const utilisateur = auth.currentUser;
+    if (!utilisateur || !utilisateur.email) {
+        throw new Error('Connecte-toi avec ton compte enseignant.');
+    }
+    if (utilisateur.emailVerified === true) return false; // rien à faire
+    await sendEmailVerification(utilisateur);
+    return true;
+}
+
+/**
+ * Recharge le profil depuis le serveur (`reload`) et renvoie son état.
+ *
+ * Indispensable après avoir cliqué sur le lien de vérification dans un autre
+ * onglet : l'objet `User` en mémoire garde sinon `emailVerified === false`
+ * jusqu'au prochain rechargement de la page.
+ *
+ * @returns {Promise<{uid: string, email: string, emailVerifie: boolean}|null>}
+ */
+export async function rafraichirUtilisateur() {
+    const utilisateur = auth.currentUser;
+    if (!utilisateur) return null;
+    await reload(utilisateur);
+    return {
+        uid: utilisateur.uid,
+        email: utilisateur.email || '',
+        emailVerifie: utilisateur.emailVerified === true
+    };
+}
+
+// ------------------------------------------------------------------
+// ENTRETIEN DU COMPTE (mot de passe / adresse)
+// ------------------------------------------------------------------
+//  Les deux opérations exigent une connexion récente : on redemande donc le
+//  mot de passe courant et on réauthentifie explicitement. C'est aussi la
+//  seule manière d'offrir un secours quand l'adresse est une coquille.
+async function reauthentifier(motDePasseActuel) {
+    const utilisateur = auth.currentUser;
+    if (!utilisateur || !utilisateur.email) {
+        throw new Error('Connecte-toi avec ton compte enseignant.');
+    }
+    if (!motDePasseActuel) throw new Error('Saisis ton mot de passe actuel.');
+    const identifiant = EmailAuthProvider.credential(utilisateur.email, String(motDePasseActuel));
+    await reauthenticateWithCredential(utilisateur, identifiant);
+    return utilisateur;
+}
+
+/** Change le mot de passe du compte connecté (6 caractères minimum). */
+export async function changerMotDePasse(motDePasseActuel, nouveauMotDePasse) {
+    const nouveau = String(nouveauMotDePasse || '');
+    if (nouveau.length < 6) throw new Error('Le nouveau mot de passe doit comporter 6 caractères minimum.');
+    const utilisateur = await reauthentifier(motDePasseActuel);
+    await updatePassword(utilisateur, nouveau);
+}
+
+/**
+ * Change l'adresse du compte connecté, en deux temps.
+ *
+ * 1. `verifyBeforeUpdateEmail` envoie un lien de confirmation à la NOUVELLE
+ *    adresse : celle-ci ne devient celle du compte qu'une fois le lien
+ *    ouvert. Une faute de frappe ne peut donc pas éjecter du compte — sinon
+ *    le mot de passe serait le seul chemin de retour.
+ * 2. Si le projet Firebase refuse ce mode (`accounts:sendOobCode` bloqué),
+ *    repli sur `updateEmail` : changement immédiat, adresse repassée en
+ *    « non vérifiée », courriel de vérification envoyé.
+ *
+ * Dans les deux cas, revendiquer un NOUVEAU code reste bloqué jusqu'à la
+ * vérification ; un code déjà revendiqué n'est pas concerné.
+ *
+ * @returns {Promise<{email: string, mode: 'confirmation'|'applique', verificationEnvoyee: boolean}>}
+ */
+export async function changerEmail(motDePasseActuel, nouvelEmail) {
+    const adresse = normaliserEmail(nouvelEmail);
+    if (!adresse) throw new Error('Renseigne la nouvelle adresse e-mail.');
+    const utilisateur = await reauthentifier(motDePasseActuel);
+    if (adresse === normaliserEmail(utilisateur.email)) {
+        throw new Error('C’est déjà l’adresse de ce compte.');
+    }
+
+    try {
+        await verifyBeforeUpdateEmail(utilisateur, adresse);
+        return { email: adresse, mode: 'confirmation', verificationEnvoyee: true };
+    } catch (erreur) {
+        // Seuls les refus de CONFIGURATION justifient le repli : une adresse
+        // déjà prise ou une session trop ancienne doivent rester visibles.
+        const code = erreur && erreur.code;
+        const reessayerAutrement = code === 'auth/operation-not-allowed'
+            || code === 'auth/unauthorized-continue-uri'
+            || code === 'auth/invalid-continue-uri'
+            || code === 'auth/missing-continue-uri';
+        if (!reessayerAutrement) throw erreur;
+        console.warn('[Auth] verifyBeforeUpdateEmail indisponible, repli sur updateEmail :', erreur);
+    }
+
+    await updateEmail(utilisateur, adresse);
+    const verificationEnvoyee = await envoyerVerification(auth.currentUser || utilisateur);
+    try {
+        await update(ref(db, `owners/${utilisateur.uid}`), { email: adresse });
+    } catch (erreur) {
+        // La fiche `owners` est un confort (retrouver son code), pas un droit :
+        // un échec ici ne doit pas invalider le changement d'adresse réussi.
+        console.warn('[Auth] owners/<uid>/email non mis à jour :', erreur);
+    }
+    return { email: adresse, mode: 'applique', verificationEnvoyee };
 }
 
 /**
@@ -182,8 +349,14 @@ export function appliquerIdentite({ rne, codeProf }, { recharger = true } = {}) 
 //  L'étape 1 est la seule course possible : la règle « !data.exists() »
 //  la rend atomique côté serveur. Si deux professeurs cliquent en même temps,
 //  un seul obtient le code, l'autre reçoit un message clair.
+//
+//  PRÉALABLE : l'adresse du compte doit être vérifiée (lien reçu par
+//  courriel). Ce contrôle est placé APRÈS le retour « déjà revendiqué » :
+//  un professeur installé avant l'introduction de la vérification garde
+//  donc son code, même si son adresse n'est pas vérifiée.
 /**
  * @returns {Promise<{ rne: string, codeProf: string, dejaFait: boolean }>}
+ * @throws {Error} code `auth/email-not-verified` tant que l'adresse n'est pas vérifiée
  */
 export async function reclamerCode(rne, codeProf) {
     const utilisateur = auth.currentUser;
@@ -204,6 +377,22 @@ export async function reclamerCode(rne, codeProf) {
             codeProf: dejaReclame.codeProf,
             dejaFait: true
         };
+    }
+
+    // Vérification de l'adresse : contrôlée ICI, et nulle part ailleurs.
+    // Aucune règle de base ne la mentionne, donc un professeur déjà installé
+    // (retour ci-dessus) ne peut pas perdre l'accès à ses données.
+    try {
+        await reload(utilisateur);
+    } catch (erreur) {
+        // Réseau capricieux : on se fie au jeton en mémoire, qui suffit
+        // largement (l'écriture `claims` reste protégée côté serveur).
+        console.warn('[Auth] reload impossible avant revendication :', erreur);
+    }
+    if (utilisateur.emailVerified !== true) {
+        const erreur = new Error(MESSAGES['auth/email-not-verified']);
+        erreur.code = 'auth/email-not-verified';
+        throw erreur;
     }
 
     const titulaire = await lireUneFois(`claims/${rnePropre}/${codePropre}`);
