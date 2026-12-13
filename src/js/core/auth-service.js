@@ -4,16 +4,20 @@
 //  AUTHENTIFICATION ENSEIGNANT ET COMPTES DE GROUPE
 // ════════════════════════════════════════════════════════════════
 //
-//  Modèle retenu (aucune migration de données) :
+//  Modèle retenu (« Chemin A ») : un espace par COMPTE, pas par établissement.
 //
-//    etablissements/<RNE>/profs/<code>/…     ← données, INCHANGÉES
-//    owners/<uid>   = { rne, codeProf, email, createdAt, groupes }
-//    claims/<RNE>/<code> = <uid>             ← premier arrivé, premier servi
-//    grants/<uid>   = { rne, codeProf, gid } ← compte de groupe → périmètre
+//    data/profs/<uid>/…        ← données d'un professeur
+//    owners/<uid>   = { email, createdAt, groupes }   ← sa fiche
+//    grants/<uid>   = { proprio: <uidProf>, gid }     ← compte de groupe (iPad)
 //
-//  L'application continue d'adresser ses données par (RNE, code prof) dans
-//  localStorage : après connexion, on y réécrit simplement les valeurs du
-//  compte, et la page recharge. Aucun module métier n'est modifié.
+//  Il n'y a plus ni `claims` ni code prof à revendiquer : créer un compte
+//  OUVRE un espace. C'est ce qui supprime le mélange de données sur un iPad
+//  partagé — deux professeurs ne peuvent plus viser le même nœud, puisque le
+//  nœud porte l'uid de l'un ou de l'autre.
+//
+//  L'application continue de lire UNE clé dans localStorage
+//  (`eps_arena_profCode`), qui contient désormais cet uid : après connexion
+//  on l'y réécrit, la page recharge, et aucun module métier ne change.
 //
 //  Ce fichier est le SEUL endroit qui parle d'authentification. Les règles
 //  Realtime Database (database.rules.json) s'appuient sur ces mêmes nœuds.
@@ -24,13 +28,11 @@
 //  aucun courriel n'est envoyé spontanément : il faut appeler explicitement
 //  `sendEmailVerification()` (fait ici, à la création).
 //
-//  La vérification ne conditionne QUE la première revendication d'un code
-//  (voir `reclamerCode`) :
-//    - aucun `emailVerified` dans les règles de la base — un jeton non rafraîchi
-//      y ferait perdre l'accès aux données d'un professeur déjà installé ;
-//    - un code DÉJÀ revendiqué reste accessible même si l'adresse n'est pas
-//      vérifiée (retour anticipé avant le contrôle), donc aucune régression
-//      possible sur une installation existante.
+//  La vérification n'est PLUS une condition d'accès : les règles de la base
+//  ne la regardent jamais (un jeton non rafraîchi y ferait perdre l'accès aux
+//  données d'un professeur déjà installé). Elle reste utile et affichée :
+//  c'est elle qui garantit qu'un mot de passe oublié pourra être récupéré par
+//  courriel. L'interface signale donc l'état, sans jamais bloquer le travail.
 // ════════════════════════════════════════════════════════════════
 
 import {
@@ -53,13 +55,14 @@ import {
     creerGid,
     genererMotDePasse,
     deriverEmailGroupe,
-    normaliserEmail,
-    normaliserRNE,
-    normaliserCodeProf
+    estEmailGroupe,
+    normaliserEmail
 } from './groupe-identifiants.js';
 
-export const CLE_RNE = 'eps_arena_etabCode';
+// Clé historique : elle contient l'UID du propriétaire de l'espace.
 export const CLE_PROF = 'eps_arena_profCode';
+// Conservée pour l'affichage (RNE de l'établissement) : plus aucun chemin.
+export const CLE_RNE = 'eps_arena_etabCode';
 
 // ------------------------------------------------------------------
 // LECTURE PONCTUELLE (indépendante de la version du SDK)
@@ -112,7 +115,12 @@ export function messageErreurAuth(erreur) {
 // ÉTAT COURANT
 // ------------------------------------------------------------------
 /**
- * Décrit la session courante : compte, propriétaire éventuel, périmètre.
+ * Décrit la session courante : compte, espace visé, droits éventuels.
+ *
+ * `ownerUid` est l'uid de l'espace de données que CETTE session peut viser :
+ * le sien si c'est un compte enseignant, celui du professeur qui a délivré le
+ * jumelage si c'est un compte de groupe. C'est la seule valeur dont les
+ * modules ont besoin pour trouver les séances.
  *
  * `emailVerifie` est la valeur du jeton en mémoire : elle peut être périmée
  * (l'utilisateur vient de cliquer sur le lien dans un autre onglet). Utiliser
@@ -120,7 +128,7 @@ export function messageErreurAuth(erreur) {
  *
  * @returns {Promise<{uid: string|null, email: string, emailVerifie: boolean,
  *                    estAnonyme: boolean, proprietaire: Object|null,
- *                    grant: Object|null}>}
+ *                    grant: Object|null, ownerUid: string|null}>}
  */
 export function identiteCourante() {
     return new Promise((resolve) => {
@@ -129,7 +137,7 @@ export function identiteCourante() {
             if (!utilisateur) {
                 resolve({
                     uid: null, email: '', emailVerifie: false, estAnonyme: true,
-                    proprietaire: null, grant: null
+                    proprietaire: null, grant: null, ownerUid: null
                 });
                 return;
             }
@@ -142,24 +150,35 @@ export function identiteCourante() {
                     try { grant = await lireUneFois(`grants/${utilisateur.uid}`); } catch (e) { /* droits absents */ }
                 }
             }
+            const perimetre = perimetreCourant({ uid: utilisateur.uid, proprietaire, grant });
             resolve({
                 uid: utilisateur.uid,
                 email: utilisateur.email || '',
                 emailVerifie: utilisateur.emailVerified === true,
                 estAnonyme,
                 proprietaire,
-                grant
+                grant,
+                ownerUid: perimetre ? perimetre.ownerUid : null
             });
         });
     });
 }
 
-/** Périmètre (RNE, code prof) effectif de la session, ou null. */
+/**
+ * Espace de données visé par la session, ou null si elle n'en a aucun.
+ *
+ * Un compte de groupe n'a pas de fiche `owners` : son droit de lecture porte
+ * sur l'espace de son propriétaire (`grants/<uid>/proprio`). C'est là toute
+ * l'isolation du modèle — un iPad de Dupont ne peut structurellement pas
+ * viser l'espace de Martin.
+ *
+ * @returns {{ownerUid: string}|null}
+ */
 export function perimetreCourant(identite) {
     if (!identite) return null;
-    const source = identite.proprietaire || identite.grant;
-    if (!source || !source.codeProf) return null;
-    return { rne: source.rne || '', codeProf: source.codeProf };
+    if (identite.grant && identite.grant.proprio) return { ownerUid: identite.grant.proprio };
+    if (identite.proprietaire && identite.uid) return { ownerUid: identite.uid };
+    return null;
 }
 
 // ------------------------------------------------------------------
@@ -170,8 +189,8 @@ export function perimetreCourant(identite) {
  * de vérification.
  *
  * L'adresse doit désormais être une **vraie boîte** : c'est elle qui permet
- * de vérifier le compte (préalable à la revendication d'un code) puis, plus
- * tard, de retrouver un mot de passe perdu sans passer par la console.
+ * de retrouver un mot de passe perdu sans passer par la console, et c'est le
+ * seul moyen de prouver que le compte est bien tenu par un humain.
  *
  * L'envoi du courriel est tenté sans jamais faire échouer la création :
  * le compte existe déjà côté Firebase, l'utilisateur peut redemander l'envoi
@@ -184,13 +203,60 @@ export async function creerCompteEnseignant(email, motDePasse) {
     if (!adresse) throw new Error('Renseigne une adresse e-mail.');
     const identifiants = await createUserWithEmailAndPassword(auth, adresse, String(motDePasse || ''));
     const verificationEnvoyee = await envoyerVerification(identifiants.user);
-    return { uid: identifiants.user.uid, email: adresse, verificationEnvoyee };
+    // L'espace est ouvert immédiatement : il n'y a plus de code à revendiquer,
+    // donc plus de fenêtre pendant laquelle le compte existe sans endroit où
+    // écrire. Un échec ici n'annule pas le compte (déjà créé côté Firebase) :
+    // la fiche sera recréée à la prochaine connexion par assurerEspaceProprietaire.
+    let espaceOuvert = true;
+    try {
+        await assurerEspaceProprietaire();
+    } catch (erreur) {
+        espaceOuvert = false;
+        console.warn('[Auth] Espace non créé à l’inscription :', erreur);
+    }
+    return { uid: identifiants.user.uid, email: adresse, verificationEnvoyee, espaceOuvert };
 }
 
 export async function connecterEnseignant(email, motDePasse) {
     const adresse = normaliserEmail(email);
     const identifiants = await signInWithEmailAndPassword(auth, adresse, String(motDePasse || ''));
     return identifiants.user.uid;
+}
+
+/**
+ * Garantit que le compte connecté possède sa fiche `owners/<uid>`.
+ *
+ * C'est cette fiche qui matérialise l'espace : sans elle, l'interface ne sait
+ * pas que le compte est « propriétaire ». Elle est créée à l'inscription ;
+ * cette fonction rattrape les comptes antérieurs (créés du temps où il fallait
+ * revendiquer un code) et une fiche supprimée par erreur.
+ *
+ * `update` plutôt que `set` : on ne doit jamais effacer les comptes de groupe
+ * déjà enregistrés sous `owners/<uid>/groupes`.
+ *
+ * @returns {Promise<{email: string, createdAt?: number}|null>}
+ */
+export async function assurerEspaceProprietaire() {
+    const utilisateur = auth.currentUser;
+    if (!utilisateur || !utilisateur.email) return null;
+
+    const existante = await lireUneFois(`owners/${utilisateur.uid}`).catch(() => null);
+    if (existante) {
+        if (existante.email !== utilisateur.email) {
+            try {
+                await update(ref(db, `owners/${utilisateur.uid}`), { email: utilisateur.email });
+            } catch (erreur) {
+                // Confort d'affichage seulement : ne pas bloquer la connexion.
+                console.warn('[Auth] owners/<uid>/email non mis à jour :', erreur);
+            }
+            return { ...existante, email: utilisateur.email };
+        }
+        return existante;
+    }
+
+    const fiche = { email: utilisateur.email, createdAt: Date.now() };
+    await set(ref(db, `owners/${utilisateur.uid}`), fiche);
+    return fiche;
 }
 
 /**
@@ -288,8 +354,8 @@ export async function changerMotDePasse(motDePasseActuel, nouveauMotDePasse) {
  *    repli sur `updateEmail` : changement immédiat, adresse repassée en
  *    « non vérifiée », courriel de vérification envoyé.
  *
- * Dans les deux cas, revendiquer un NOUVEAU code reste bloqué jusqu'à la
- * vérification ; un code déjà revendiqué n'est pas concerné.
+ * Dans les deux cas l'espace de travail ne bouge pas : il est indexé par
+ * l'uid, donc changer d'adresse ne déplace aucune donnée.
  *
  * @returns {Promise<{email: string, mode: 'confirmation'|'applique', verificationEnvoyee: boolean}>}
  */
@@ -329,103 +395,25 @@ export async function changerEmail(motDePasseActuel, nouvelEmail) {
 }
 
 /**
- * Réécrit l'identité (RNE, code prof) dans localStorage puis recharge.
- * Les modules métier ne lisent que ces deux clés : rien d'autre à propager.
+ * Réécrit l'ESPACE adressé par cet appareil, puis recharge.
+ *
+ * Les modules métier ne lisent qu'une clé (`eps_arena_profCode`) : y poser
+ * l'uid suffit pour que toutes les activités pointent au bon endroit.
+ *
+ * `ownerUid` n'est JAMAIS passé en majuscules : un uid Firebase est sensible
+ * à la casse, et le transformer enverrait les écritures dans un dossier
+ * inexistant — sans erreur visible, ce qui rendrait la panne très coûteuse.
  */
-export function appliquerIdentite({ rne, codeProf }, { recharger = true } = {}) {
-    const rnePropre = normaliserRNE(rne);
-    const codePropre = normaliserCodeProf(codeProf);
-    if (rnePropre) localStorage.setItem(CLE_RNE, rnePropre);
-    if (codePropre) localStorage.setItem(CLE_PROF, codePropre);
-    if (recharger) location.reload();
-}
-
-// ------------------------------------------------------------------
-// REVENDICATION D'UN CODE PROF
-// ------------------------------------------------------------------
-//  Écriture en deux temps, protégée par les règles :
-//    1. claims/<RNE>/<code> = uid   (refusé si déjà occupé par un autre uid)
-//    2. owners/<uid> = { rne, codeProf, … }
-//  L'étape 1 est la seule course possible : la règle « !data.exists() »
-//  la rend atomique côté serveur. Si deux professeurs cliquent en même temps,
-//  un seul obtient le code, l'autre reçoit un message clair.
-//
-//  PRÉALABLE : l'adresse du compte doit être vérifiée (lien reçu par
-//  courriel). Ce contrôle est placé APRÈS le retour « déjà revendiqué » :
-//  un professeur installé avant l'introduction de la vérification garde
-//  donc son code, même si son adresse n'est pas vérifiée.
-/**
- * @returns {Promise<{ rne: string, codeProf: string, dejaFait: boolean }>}
- * @throws {Error} code `auth/email-not-verified` tant que l'adresse n'est pas vérifiée
- */
-export async function reclamerCode(rne, codeProf) {
-    const utilisateur = auth.currentUser;
-    if (!utilisateur) throw new Error('Connecte-toi d’abord.');
-    if (!utilisateur.email) {
-        throw new Error('La session anonyme ne peut pas être propriétaire d’un code prof : crée un compte.');
-    }
-
-    const rnePropre = normaliserRNE(rne);
-    const codePropre = normaliserCodeProf(codeProf);
-    if (rnePropre.length !== 8) throw new Error('Le RNE doit comporter 8 caractères.');
-    if (!codePropre) throw new Error('Renseigne un code prof.');
-
-    const dejaReclame = await lireUneFois(`owners/${utilisateur.uid}`);
-    if (dejaReclame && dejaReclame.codeProf) {
-        return {
-            rne: dejaReclame.rne || rnePropre,
-            codeProf: dejaReclame.codeProf,
-            dejaFait: true
-        };
-    }
-
-    // Vérification de l'adresse : contrôlée ICI, et nulle part ailleurs.
-    // Aucune règle de base ne la mentionne, donc un professeur déjà installé
-    // (retour ci-dessus) ne peut pas perdre l'accès à ses données.
+export function appliquerIdentite({ ownerUid }, { recharger = true } = {}) {
+    const propre = String(ownerUid || '').trim();
+    if (!propre) throw new Error('Espace de travail introuvable : reconnecte-toi.');
     try {
-        await reload(utilisateur);
+        localStorage.setItem(CLE_PROF, propre);
     } catch (erreur) {
-        // Réseau capricieux : on se fie au jeton en mémoire, qui suffit
-        // largement (l'écriture `claims` reste protégée côté serveur).
-        console.warn('[Auth] reload impossible avant revendication :', erreur);
+        console.warn('[Auth] localStorage indisponible :', erreur);
     }
-    if (utilisateur.emailVerified !== true) {
-        const erreur = new Error(MESSAGES['auth/email-not-verified']);
-        erreur.code = 'auth/email-not-verified';
-        throw erreur;
-    }
-
-    const titulaire = await lireUneFois(`claims/${rnePropre}/${codePropre}`);
-    if (titulaire && titulaire !== utilisateur.uid) {
-        throw new Error(
-            `Le code « ${codePropre} » est déjà revendiqué par un autre compte. ` +
-            'Choisis un code différent (ou le même code avec un autre RNE).'
-        );
-    }
-
-    if (!titulaire) {
-        try {
-            await set(ref(db, `claims/${rnePropre}/${codePropre}`), utilisateur.uid);
-        } catch (erreur) {
-            const verif = await lireUneFois(`claims/${rnePropre}/${codePropre}`).catch(() => null);
-            if (verif !== utilisateur.uid) {
-                throw new Error(
-                    `Le code « ${codePropre} » vient d’être revendiqué par un autre compte.`
-                );
-            }
-        }
-    }
-
-    // `update` et non `set` : on ne doit pas effacer les comptes de groupe
-    // déjà enregistrés sous owners/<uid>/groupes.
-    await update(ref(db, `owners/${utilisateur.uid}`), {
-        rne: rnePropre,
-        codeProf: codePropre,
-        email: utilisateur.email || '',
-        createdAt: Date.now()
-    });
-
-    return { rne: rnePropre, codeProf: codePropre, dejaFait: false };
+    if (recharger) location.reload();
+    return propre;
 }
 
 // ------------------------------------------------------------------
@@ -463,25 +451,21 @@ async function creerCompteAuthGroupe(email, motDePasse) {
 }
 
 /**
- * Crée un compte de groupe rattaché au périmètre du professeur connecté.
+ * Crée un compte de groupe rattaché à l'espace du professeur connecté.
  * Écrit en trois temps :
  *   - compte Firebase Authentication (REST, sans toucher à la session) ;
- *   - grants/<uid>                  → périmètre lu par les règles côté kiosk ;
- *   - owners/<uidProf>/groupes/<gid> → registre lisible par le professeur.
+ *   - grants/<uid>                    → `proprio` : l'espace visé par le kiosk ;
+ *   - owners/<uidProf>/groupes/<gid>  → registre lisible par le professeur.
  *
- * @returns {Promise<{gid, uid, email, motDePasse, rne, codeProf, libelle}>}
+ * @returns {Promise<{gid, uid, email, motDePasse, ownerUid, libelle}>}
  */
 export async function creerCompteGroupe(libelle = '') {
     const utilisateur = auth.currentUser;
     if (!utilisateur || !utilisateur.email) throw new Error('Connecte-toi avec ton compte enseignant.');
 
-    const proprietaire = await lireUneFois(`owners/${utilisateur.uid}`);
-    if (!proprietaire || !proprietaire.codeProf) {
-        throw new Error('Revendique d’abord ton code prof : un compte de groupe doit savoir à quelles séances il donne accès.');
-    }
-
-    const rne = normaliserRNE(proprietaire.rne);
-    const codeProf = normaliserCodeProf(proprietaire.codeProf);
+    // Un compte de groupe ne donne accès qu'à UN espace : celui de son
+    // créateur. Aucun réglage de RNE ni de code n'intervient donc ici.
+    const ownerUid = utilisateur.uid;
     const motDePasse = genererMotDePasse(14);
 
     // 40 bits de gid : une collision est improbable, mais on réessaie
@@ -509,14 +493,14 @@ export async function creerCompteGroupe(libelle = '') {
 
     const nom = String(libelle || '').trim().slice(0, 40);
 
-    await set(ref(db, `grants/${uid}`), { rne, codeProf, gid, createdAt: Date.now() });
+    await set(ref(db, `grants/${uid}`), { proprio: ownerUid, gid, createdAt: Date.now() });
     await update(ref(db, `owners/${utilisateur.uid}/groupes/${gid}`), {
         uid,
         libelle: nom,
         createdAt: Date.now()
     });
 
-    return { gid, uid, email, motDePasse, rne, codeProf, libelle: nom };
+    return { gid, uid, email, motDePasse, ownerUid, libelle: nom };
 }
 
 /** Liste des comptes de groupe du professeur connecté (objet gid → infos). */
@@ -531,8 +515,9 @@ export async function listerComptesGroupe() {
  * Révoque un compte de groupe.
  * ⚠️ Le compte Firebase Authentication lui-même ne peut pas être supprimé
  * depuis le navigateur (cela exige le SDK Admin). Il reste donc créé mais
- * n'a plus AUCUN accès aux données : sans `grants/<uid>`, les règles
- * refusent tout. À nettoyer dans la console si besoin.
+ * n'a plus AUCUN accès en écriture : les règles n'acceptent, pour un compte
+ * nommé, que son propre espace ou un `grants` valide — donc plus rien.
+ * À nettoyer dans la console si besoin.
  */
 export async function supprimerCompteGroupe(gid) {
     const utilisateur = auth.currentUser;
@@ -549,7 +534,7 @@ export async function supprimerCompteGroupe(gid) {
 /**
  * Connecte un iPad avec un compte de groupe (ou un compte enseignant).
  * Ne recharge pas : l'appelant décide (il affiche d'abord le succès).
- * @returns {Promise<{rne: string, codeProf: string}>}
+ * @returns {Promise<{ownerUid: string}>}
  */
 export async function connecterCompte(email, motDePasse) {
     const adresse = normaliserEmail(email);
@@ -559,18 +544,22 @@ export async function connecterCompte(email, motDePasse) {
     const identifiants = await signInWithEmailAndPassword(auth, adresse, String(motDePasse));
     const uid = identifiants.user.uid;
 
+    // Compte de groupe : l'espace visé est celui de son propriétaire, jamais
+    // le sien. C'est ce qui rend le mélange impossible sur un iPad partagé.
     const grant = await lireUneFois(`grants/${uid}`).catch(() => null);
-    const proprietaire = grant ? null : await lireUneFois(`owners/${uid}`).catch(() => null);
-    const perimetre = grant || proprietaire;
+    if (grant && grant.proprio) return { ownerUid: grant.proprio };
 
-    if (!perimetre || !perimetre.codeProf) {
+    // Compte de groupe sans droit : surtout ne pas se rabattre sur son propre
+    // uid — le travail partirait dans un espace fantôme, donc serait perdu.
+    if (estEmailGroupe(adresse)) {
         throw new Error(
-            'Ce compte n’est rattaché à aucun code prof. ' +
-            'Demande au professeur de le recréer, ou utilise le lien de jumelage fourni.'
+            'Ce compte de groupe n’a plus d’accès : son jumelage a été révoqué. ' +
+            'Demande un nouveau lien au professeur.'
         );
     }
 
-    return { rne: normaliserRNE(perimetre.rne), codeProf: normaliserCodeProf(perimetre.codeProf) };
+    // Compte enseignant appairé sur un appareil : il travaille dans son espace.
+    return { ownerUid: uid };
 }
 
 

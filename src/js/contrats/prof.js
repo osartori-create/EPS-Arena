@@ -10,7 +10,6 @@
 // auto / hub / QR viendra s'insérer ici plus tard sans toucher aux modules.
 
 import { db, ref, onValue, set, getEtab } from '../core/firebase-service.js';
-import { getRNE } from '../config/firebase-config.js';
 import { initContratsProf, cleanupContratsProf } from '../modules/escalade/escalade-contrats-prof.js';
 import { renderContratsLive } from '../modules/escalade/escalade-contrats-live.js';
 import { renderContratsTV } from '../modules/escalade/escalade-contrats-tv.js';
@@ -55,14 +54,8 @@ export function initContratsPage() {
     initAdminActions();
     initConnection();
 
-    const rneInput = document.getElementById('rneAffichage');
-    if (rneInput) rneInput.value = getRNE();
-    const btnRne = document.getElementById('btnChangerRNE');
-    if (btnRne) {
-        btnRne.addEventListener('click', () => {
-            if (typeof window.changerRNE === 'function') window.changerRNE();
-        });
-    }
+    const espaceInput = document.getElementById('espaceAffichage');
+    if (espaceInput) espaceInput.value = localStorage.getItem(KEY_PROF) || '';
 
     const btnFull = document.getElementById('btnTvFullscreen');
     if (btnFull) {
@@ -83,20 +76,20 @@ export function initContratsPage() {
 }
 
 // ============================================================
-// CODE PROF
+// ESPACE DE TRAVAIL (uid)
 // ============================================================
 function initProfCode() {
     const input = document.getElementById('contratsProfCode');
     if (!input) return;
 
-    let code = localStorage.getItem(KEY_PROF) || DEFAULT_PROF_CODE;
-    code = String(code).trim().toUpperCase() || DEFAULT_PROF_CODE;
-    // Premier lancement de la version partagée : on isole les données.
+    // Espace = uid du compte enseignant (ou valeur de démonstration).
+    // Aucune mise en majuscules : un uid Firebase y est sensible.
+    const code = String(localStorage.getItem(KEY_PROF) || DEFAULT_PROF_CODE).trim() || DEFAULT_PROF_CODE;
     localStorage.setItem(KEY_PROF, code);
     input.value = code;
 
     input.addEventListener('change', () => {
-        const valeur = input.value.trim().toUpperCase() || DEFAULT_PROF_CODE;
+        const valeur = input.value.trim() || DEFAULT_PROF_CODE;
         localStorage.setItem(KEY_PROF, valeur);
         input.value = valeur;
         // Les écouteurs Firebase sont ouverts sur l'ancien chemin : on repart proprement.

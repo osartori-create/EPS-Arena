@@ -59,21 +59,29 @@ jsPDF, JsBarcode. SheetJS en local (libs/xlsx.full.min.js).
 
 ES6 modules natifs, pas de bundler, pas de TypeScript.
 
-### 2.5 Authentification — un seul module, aucune migration
+### 2.5 Authentification — un espace par compte
 
 **Ne jamais écrire d'appel Firebase Authentication ailleurs que dans
 `src/js/core/auth-service.js`.**
 
-- Un professeur crée un compte e-mail/mot de passe puis **revendique** son
-  code prof. Les données ne bougent pas : elles restent adressées par
-  `etablissements/<RNE>/profs/<code>`, et l'application continue de lire
-  (RNE, code prof) dans `localStorage` (`eps_arena_etabCode`,
-  `eps_arena_profCode`). Une connexion réussie réécrit ces deux clés et
-  recharge la page : aucun module métier n'a besoin de connaître l'auth.
+- Un professeur crée un compte e-mail/mot de passe : la création **ouvre son
+  espace** (`owners/<uid>`) — il n'y a plus de code prof à revendiquer.
+- Les données sont adressées par **compte** : `data/profs/<uid>/…`. C'est ce
+  qui empêche deux collègues de partager un dossier sur un iPad commun.
+  `firebase-config.js:getEtabPath()` renvoie la constante `data`, et
+  `getOwnerUid()` l'uid à utiliser. L'application ne lit qu'**une** clé de
+  localStorage, `eps_arena_profCode`, qui contient cet uid. Une connexion
+  réussie la réécrit et recharge la page : aucun module métier n'a besoin de
+  connaître l'auth, et les ~130 chemins déjà écrits
+  (`` `${getEtab()}/profs/${uid}/…` ``) restent valides.
+- **Ne jamais mettre un uid en majuscules** : Firebase distingue la casse.
+  Ce piège a été retiré de `layout.js`, `contrats/prof.js`,
+  `contrats/eleve.js` et `contrats/veilleur.js` — ne pas le réintroduire.
 - Les iPads de kiosk utilisent un **compte de groupe** (compte dérivé
   `<gid>@gym.invalid`, créé via l'API REST `accounts:signUp` pour ne pas
-  déconnecter le professeur). Il est rattaché à un périmètre par
-  `grants/<uid>`. Le panneau de jumelage est `core/groupe-session.js`.
+  déconnecter le professeur). Son droit est `grants/<uid> = { proprio }` : le
+  kiosk vise toujours l'espace de son propriétaire, jamais le sien. Le panneau
+  de jumelage est `core/groupe-session.js`.
 - `firebase-service.js` **restaure la session persistée avant** de tenter un
   `signInAnonymously` : sans cet ordre, chaque chargement écraserait le compte
   du professeur par une session anonyme.
@@ -83,9 +91,8 @@ ES6 modules natifs, pas de bundler, pas de TypeScript.
   `rafraichirUtilisateur()` (relit le profil après le clic sur le lien).
 - **Ne jamais ajouter `emailVerified` dans une règle de base.** Un jeton n'est
   rafraîchi qu'à intervalles : le contrôle couperait l'accès aux séances d'un
-  professeur déjà installé. La vérification ne bloque que la revendication
-  d'un **nouveau** code, et le contrôle est placé **après** le retour
-  « code déjà revendiqué » (`reclamerCode`), donc aucune régression possible.
+  professeur déjà installé. La vérification ne conditionne plus aucun accès —
+  elle garantit seulement qu'un mot de passe oublié pourra être récupéré.
 - **Mot de passe / adresse** : `changerMotDePasse` et `changerEmail`
   réauthentifient toujours par le mot de passe courant. `changerEmail` passe
   d'abord par `verifyBeforeUpdateEmail` (lien envoyé à la nouvelle adresse,
@@ -94,6 +101,13 @@ ES6 modules natifs, pas de bundler, pas de TypeScript.
 - Règles de sécurité : `database.rules.json` (cible) et
   `database.rules.etape1.json` (transition, données encore ouvertes).
   Procédure de mise en service : voir `AUTH_ENSEIGNANT.md`.
+- **Limite assumée** : `data/profs/<uid>` reste ouvert aux sessions anonymes,
+  parce que les iPads élèves n'ont pas de compte. Les comptes nommés, eux, sont
+  contrôlés : le propriétaire (`auth.uid`) ou un compte de groupe dont
+  `grants/<uid>/proprio` correspond. L'isolation entre professeurs est donc
+  principalement une isolation d'**adressage**, pas un contrôle d'accès par uid.
+  Ne pas remplacer la clause `auth.token.email == null` par un simple
+  `auth != null` : on perdrait la révocation des comptes de groupe.
 - Formats d'identifiants, liens de jumelage et texte AirDrop :
   `core/groupe-identifiants.js`, **module pur** couvert par
   `tests/groupe-identifiants.test.js`.
@@ -113,14 +127,20 @@ text
 └── utils/                  → helpers génériques
 3.2 Structure Firebase
 text
-etablissements/0680013V/profs/{profCode}/{classe}/{activite}/...
-RNE = 0680013V (codé en dur)
-
-profCode = nom du prof en majuscules → isolation totale entre profs
+data/profs/{uid}/{classe}/{activite}/...
+uid = identifiant Firebase du compte enseignant (28 caractères, sensible à la casse)
 
 classe = code de classe (301, 506, 608…)
 
 activite = identifiant de module
+
+owners/{uid} = { email, createdAt, groupes }   → fiche de l'espace
+grants/{uidGroupe} = { proprio: uid, gid }     → droit d'un iPad de kiosk
+
+L'uid crée une branche isolée : deux professeurs du même établissement ne
+partagent plus aucun nœud. Le segment « profs » est historique (il garde
+valides les chemins déjà écrits dans les modules) ; il ne désigne plus un
+« code prof ».
 
 Le profCode crée une branche isolée : un autre prof ne voit rien.
 

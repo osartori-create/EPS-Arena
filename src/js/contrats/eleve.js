@@ -19,21 +19,25 @@ let classesListener = null;
 // POINT D'ENTRÉE
 // ============================================================
 export async function initContratsElevePage() {
-    // Jumelage éventuel de l'iPad (?rne=…&prof=…#e=…&p=…) : si un compte
+    // Jumelage éventuel de l'iPad (?owner=…#e=…&p=…) : si un compte
     // de groupe est consommé, la page recharge et l'on ne va pas plus loin.
     await preparerSessionGroupe();
 
     const params = new URLSearchParams(window.location.search);
 
-    profCode = String(params.get('prof') || localStorage.getItem(KEY_PROF) || DEFAULT_PROF_CODE)
-        .trim().toUpperCase() || DEFAULT_PROF_CODE;
+    // `owner` (uid) remplace l'ancien `prof`. `prof` reste accepté : des QR
+    // déjà imprimés circulent peut-être encore dans les classeurs.
+    profCode = String(
+        params.get('owner') || params.get('prof') || localStorage.getItem(KEY_PROF) || DEFAULT_PROF_CODE
+    ).trim() || DEFAULT_PROF_CODE;
     localStorage.setItem(KEY_PROF, profCode);
 
     const profInput = document.getElementById('profCodeInput');
     if (profInput) {
         profInput.value = profCode;
         profInput.addEventListener('change', () => {
-            const valeur = profInput.value.trim().toUpperCase() || DEFAULT_PROF_CODE;
+            // Pas de majuscules : un uid Firebase y est sensible.
+            const valeur = profInput.value.trim() || DEFAULT_PROF_CODE;
             localStorage.setItem(KEY_PROF, valeur);
             location.reload();
         });

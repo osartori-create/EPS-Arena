@@ -58,10 +58,10 @@ const btnBackTerrain = document.getElementById('btn-back-terrain');
 export async function initApp() {
     // ✅ DÉTECTION MODE CROSS KIOSK (URL paramétrée)
     const params = new URLSearchParams(window.location.search);
-    // Jumelage éventuel de l'iPad (compte de groupe). Doit précéder la saisie
-    // du RNE : si le compte apporte déjà (RNE, code prof), il n'y a rien à saisir.
+    // Jumelage éventuel de l'iPad (compte de groupe). Doit précéder la lecture
+    // de l'espace : si le compte en apporte un, il n'y a rien à saisir.
     await preparerSessionGroupe();
-    // ✅ Saisie du RNE au premier lancement (isolation par établissement)
+    // Compatibilité : ne fait plus rien (l'espace ne dépend plus du RNE).
     await assurerRNE();
     const mode = params.get('mode');
     if (mode && mode.startsWith('cross-')) {

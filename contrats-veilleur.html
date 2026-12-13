@@ -7,13 +7,14 @@
     <link rel="icon" href="hub-icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="hub-icon.svg">
     <script>
-        // Même amorçage que le kiosk : le RNE doit être posé AVANT le
+        // Même amorçage que le kiosk : l'espace doit être posé AVANT le
         // chargement des modules Firebase, qui le lisent à l'écriture.
-        //   contrats-veilleur.html?rne=0680013V
+        //   contrats-veilleur.html?owner=<uid>
         (function () {
             try {
-                const rne = (new URLSearchParams(location.search).get('rne') || '').trim().toUpperCase();
-                if (rne) localStorage.setItem('eps_arena_etabCode', rne);
+                const params = new URLSearchParams(location.search);
+                const espace = (params.get('owner') || params.get('prof') || '').trim();
+                if (espace) localStorage.setItem('eps_arena_profCode', espace);
             } catch (e) { /* noop */ }
         })();
     </script>

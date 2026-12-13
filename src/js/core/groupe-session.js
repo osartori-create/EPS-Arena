@@ -6,8 +6,8 @@
 //
 //  Le kiosk n'a plus besoin d'être « libre » : il se connecte une fois avec
 //  le compte de groupe remis par le professeur, et la session Firebase
-//  persiste dans le navigateur (localStorage). Ensuite, rien ne change :
-//  les modules continuent de lire (RNE, code prof) dans localStorage.
+//  persiste dans le navigateur (localStorage). Ensuite, rien ne change : les
+//  modules continuent de lire l'uid de l'espace dans localStorage.
 //
 //  Ce module ne s'affiche pas de lui-même : il installe un bouton discret
 //  dans un coin et ouvre son panneau
@@ -23,12 +23,17 @@ import {
     connecterCompte,
     appliquerIdentite,
     messageErreurAuth,
-    CLE_RNE,
     CLE_PROF
 } from './auth-service.js';
 
 let prepare = false;
 let panneauOuvert = false;
+
+/** Forme courte d'un uid, pour l'affichage (un uid complet ne tient pas). */
+function uidCourt(uid) {
+    const valeur = String(uid || '');
+    return valeur ? `${valeur.slice(0, 8)}…` : '—';
+}
 
 // ------------------------------------------------------------------
 // URL
@@ -48,6 +53,9 @@ function oublierSecretsUrl() {
         const url = new URL(window.location.href);
         url.hash = '';
         ['e', 'p', 'email', 'password', 'mdp'].forEach(cle => url.searchParams.delete(cle));
+        // `owner` n'est pas un secret, mais il est inutile une fois la session
+        // ouverte : l'espace est en localStorage. On nettoie l'adresse.
+        url.searchParams.delete('owner');
         history.replaceState(null, '', `${url.pathname}${url.search}`);
     } catch (e) { /* navigateur ancien : on continue */ }
 }
@@ -57,10 +65,11 @@ function oublierSecretsUrl() {
 // ------------------------------------------------------------------
 function decrireSession() {
     const utilisateur = auth.currentUser;
-    if (!utilisateur) return 'Aucune session.';
-    const perimetre = `${localStorage.getItem(CLE_RNE) || '?'} / ${localStorage.getItem(CLE_PROF) || '?'}`;
-    if (!utilisateur.email) return `Session anonyme — périmètre local ${perimetre}`;
-    return `${utilisateur.email} — périmètre ${perimetre}`;
+    const espace = localStorage.getItem(CLE_PROF) || '';
+    const cible = espace ? `espace ${uidCourt(espace)}` : 'aucun espace associé';
+    if (!utilisateur) return `Aucune session — ${cible}.`;
+    if (!utilisateur.email) return `Session anonyme — ${cible}`;
+    return `${utilisateur.email} — ${cible}`;
 }
 
 // ------------------------------------------------------------------
@@ -88,7 +97,7 @@ function construirePanneau(message = '', erreur = false) {
             </p>
             <p style="margin:0 0 .75rem;font-size:.72rem;color:#64748b">${decrireSession()}</p>
             <textarea data-eps-saisie rows="4" spellcheck="false" autocomplete="off"
-                placeholder="contrats-eleve.html?rne=0680013V&amp;prof=ABC#e=g-xxxxxxx@gym.invalid&amp;p=MotDePasse"
+                placeholder="contrats-eleve.html?owner=&lt;uid&gt;#e=g-xxxxxxx@gym.invalid&amp;p=MotDePasse"
                 style="width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:.75rem;padding:.65rem;font-size:.8rem;font-family:ui-monospace,monospace;color:#0f172a;background:#f8fafc"></textarea>
             <p data-eps-statut style="min-height:1.1rem;margin:.5rem 0 0;font-size:.78rem;font-weight:700;color:${erreur ? '#b91c1c' : '#0369a1'}">${message}</p>
             <div style="display:flex;gap:.5rem;margin-top:.75rem">
@@ -158,7 +167,7 @@ export function ouvrirPanneauCompte(message = '', erreur = false) {
                 const perimetre = await connecterCompte(identifiants.email, identifiants.motDePasse);
                 if (statut) {
                     statut.style.color = '#047857';
-                    statut.textContent = `Connecté : ${perimetre.rne} / ${perimetre.codeProf}. Rechargement…`;
+                    statut.textContent = `Connecté : espace ${perimetre.ownerUid}. Rechargement…`;
                 }
                 appliquerIdentite(perimetre);
             } catch (erreurConnexion) {
@@ -200,7 +209,7 @@ function installerBouton() {
 /**
  * À appeler au tout début du script de chaque page kiosk.
  * Consomme un éventuel jumelage présent dans l'URL, sinon installe le bouton.
- * @returns {Promise<{rne, codeProf}|null>} périmètre si un jumelage vient
+ * @returns {Promise<{ownerUid: string}|null>} espace visé si un jumelage vient
  *          d'être appliqué (la page est alors en cours de rechargement).
  */
 export async function preparerSessionGroupe() {

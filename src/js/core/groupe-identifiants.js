@@ -7,7 +7,7 @@
 //  Un « compte de groupe » est un compte Firebase Authentication
 //  e-mail / mot de passe dérivé, créé PAR le professeur pour un iPad
 //  de kiosk. Il ne sert qu'à obtenir un `auth.uid` auquel les règles
-//  associent un couple (RNE, code prof) via `grants/<uid>`.
+//  associent l'espace d'un professeur via `grants/<uid>/proprio`.
 //
 //  Ce fichier ne touche ni au DOM, ni au réseau, ni à Firebase :
 //  il est donc testable avec `node --test` (tests/groupe-identifiants.test.js).
@@ -104,14 +104,22 @@ export function encoderIdentifiants({ email, motDePasse }) {
 
 /**
  * Lien de jumelage d'un iPad.
- * @param {string} base     - ex. « contrats-eleve.html » (sans query ni ancre)
- * @param {string} rne      - RNE de l'établissement (paramètre `rne`)
- * @param {string} codeProf - code prof (paramètre `prof`)
+ *
+ * `owner` porte l'uid du professeur propriétaire de l'espace. Il ne DÉCIDE
+ * de rien — le droit vient de `grants/<uid>/proprio`, côté serveur — mais il
+ * rend le lien explicite et permet de distinguer deux iPads d'un coup d'œil.
+ * Le secret, lui, reste dans le fragment : jamais envoyé au serveur.
+ *
+ * L'uid n'est pas normalisé : Firebase le distingue à la casse.
+ *
+ * @param {string} base       - ex. « contrats-eleve.html » (sans query ni ancre)
+ * @param {string} ownerUid   - uid du professeur propriétaire de l'espace
+ * @param {string} email      - adresse du compte de groupe
+ * @param {string} motDePasse - mot de passe du compte de groupe
  */
-export function construireLienJumelage({ base = 'contrats-eleve.html', rne, codeProf, email, motDePasse }) {
+export function construireLienJumelage({ base = 'contrats-eleve.html', ownerUid, email, motDePasse }) {
     const requete = [];
-    if (rne) requete.push(`rne=${encodeURIComponent(normaliserRNE(rne))}`);
-    if (codeProf) requete.push(`prof=${encodeURIComponent(normaliserCodeProf(codeProf))}`);
+    if (ownerUid) requete.push(`owner=${encodeURIComponent(String(ownerUid).trim())}`);
     const chemin = String(base).split(/[?#]/)[0];
     const suffixe = requete.length ? `?${requete.join('&')}` : '';
     return `${chemin}${suffixe}#${encoderIdentifiants({ email, motDePasse })}`;

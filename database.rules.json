@@ -7,29 +7,18 @@
       }
     },
 
-    "claims": {
-      "$rne": {
-        "$code": {
-          ".read": "auth != null",
-          ".write": "auth != null && (!data.exists() || data.val() === auth.uid)"
-        }
-      }
-    },
-
     "grants": {
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
-        ".write": "auth != null && ((!data.exists() && root.child('claims').child(newData.child('rne').val()).child(newData.child('codeProf').val()).val() === auth.uid) || (data.exists() && root.child('claims').child(data.child('rne').val()).child(data.child('codeProf').val()).val() === auth.uid))"
+        ".write": "auth != null && (newData.exists() ? newData.child('proprio').val() === auth.uid : (data.exists() && data.child('proprio').val() === auth.uid))"
       }
     },
 
-    "etablissements": {
-      "$rne": {
-        "profs": {
-          "$code": {
-            ".read": "auth != null && (root.child('claims').child($rne).child($code).val() === auth.uid || (root.child('grants').child(auth.uid).child('rne').val() === $rne && root.child('grants').child(auth.uid).child('codeProf').val() === $code))",
-            ".write": "auth != null && (root.child('claims').child($rne).child($code).val() === auth.uid || (root.child('grants').child(auth.uid).child('rne').val() === $rne && root.child('grants').child(auth.uid).child('codeProf').val() === $code))"
-          }
+    "data": {
+      "profs": {
+        "$uid": {
+          ".read": "auth != null",
+          ".write": "auth != null && (auth.token.email == null || auth.uid === $uid || root.child('grants').child(auth.uid).child('proprio').val() === $uid)"
         }
       }
     }

@@ -35,7 +35,7 @@ Architecture **à deux vitesses**, volontairement découplée :
   - Écritures kiosk `push/set/update`, lectures en direct (`onValue`) côté TV, Live prof et bilans.
 - **Service central** : `src/js/core/firebase-service.js`
   - Point d'entrée unique du SDK Firebase.
-  - Helpers de chemins : `getEtab()`, `getProfBasePath()`, `getPath()`.
+  - Helpers de chemins : `getEtab()` (= `data`), `getProfBasePath()` (= `data/profs/<uid>`), `getPath()`.
 - **Archivage** : `src/js/services/archive-service.js`
   - Normalise les données en lignes « élève × résultat ».
   - Pousse vers **Grist** via son API REST.
@@ -100,11 +100,10 @@ Sans configuration Grist, l'export retombe automatiquement en **fichier Excel**.
 
 ## 📚 Feuille de route
 
-- ✅ Dématérialisation du RNE (`getEtab()`) — l'app est réutilisable par établissement.
+- ✅ Un espace de données par compte (`data/profs/<uid>`) — deux professeurs ne partagent plus aucun nœud.
 - ✅ Centralisation des imports Firebase dans `firebase-service.js`.
 - ✅ Couche `archive-service.js` + archivage natation (pilote).
 - ✅ Archivage généralisé aux autres activités.
-- ✅ Saisie du RNE au premier lancement.
 - ⏳ **n8n** en proxy de secret pour l'archivage Grist (sécurité renforcée).
 - ⏳ Supabase Realtime (si besoin de full open-source/self-hostable).
 

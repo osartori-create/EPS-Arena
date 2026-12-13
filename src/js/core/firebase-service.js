@@ -9,7 +9,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/9.1.3/firebase-app.js";
 import { getDatabase, ref, onValue, push, set, update, remove } from "https://www.gstatic.com/firebasejs/9.1.3/firebase-database.js";
 import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/9.1.3/firebase-auth.js";
-import { FIREBASE_CONFIG, getRNE, getEtabPath, assurerRNE } from "../config/firebase-config.js";
+import { FIREBASE_CONFIG, getRNE, getEtabPath, assurerRNE, getOwnerUid } from "../config/firebase-config.js";
 
 const app = initializeApp(FIREBASE_CONFIG);
 export const db = getDatabase(app);
@@ -64,30 +64,38 @@ export function estCompteNomme() {
     return !!(auth.currentUser && auth.currentUser.email);
 }
 
-// Ré-export des helpers de configuration (source unique du RNE).
-export { getRNE, getEtabPath, assurerRNE };
+// Ré-export des helpers de configuration (source unique de l'uid et du RNE).
+export { getRNE, getEtabPath, assurerRNE, getOwnerUid };
 
 // ------------------------------------------------------------------
 // HELPERS DE CHEMINS — source de vérité unique
 // ------------------------------------------------------------------
 
 /**
- * Racine établissement : "etablissements/<RNE>".
- * Remplace tous les anciens "etablissements/0680013V" écrits en dur.
+ * Racine des données : "data" (constante).
+ *
+ * Le nom est historique : ce n'est plus un identifiant d'établissement, et
+ * c'est justement le but — deux professeurs du même établissement ont
+ * désormais deux espaces distincts, indexés par leur uid.
  */
 export function getEtab() {
     return getEtabPath();
 }
 
 /**
- * Code prof courant (défini au login, stocké en localStorage).
+ * UID du professeur propriétaire de l'espace adressé par cet appareil
+ * (défini par le jumelage / la connexion, stocké en localStorage).
+ *
+ * Le nom est historique : la clé `eps_arena_profCode` contient l'uid, pas
+ * un « code prof ». On la garde pour ne pas toucher aux ~170 lectures
+ * réparties dans les modules.
  */
 export function getProfCode() {
-    return localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
+    return getOwnerUid();
 }
 
 /**
- * Racine du prof : "etablissements/<RNE>/profs/<code>" (ou .../profs/<code>/<classe>).
+ * Racine de l'espace du professeur : "data/profs/<uid>" (ou .../<classe>).
  * @param {string} classe  - optionnel : ajoute le segment de classe.
  */
 export function getProfBasePath(classe) {

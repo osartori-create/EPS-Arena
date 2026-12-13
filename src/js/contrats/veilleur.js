@@ -448,7 +448,8 @@ async function rejouerEvaluation(evaluation) {
     const profActuel = localStorage.getItem('eps_arena_profCode');
     try {
         if (evaluation.profCode) {
-            localStorage.setItem('eps_arena_profCode', String(evaluation.profCode).toUpperCase());
+            // Pas de majuscules : un uid Firebase y est sensible.
+            localStorage.setItem('eps_arena_profCode', String(evaluation.profCode).trim());
         }
         await addContratsEvaluation(classe, evaluation);
     } finally {

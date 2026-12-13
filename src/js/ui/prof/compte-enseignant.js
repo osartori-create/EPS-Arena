@@ -6,7 +6,7 @@
 //
 //  Trois états, un seul conteneur (#compte-enseignant-corps) :
 //    1. anonyme      → se connecter OU créer un compte ;
-//    2. sans code    → revendiquer (RNE, code prof) ;
+//    2. sans espace  → la fiche `owners/<uid>` manque (cas rare) : la créer ;
 //    3. propriétaire → résumé + comptes de groupe pour les iPads.
 //
 //  Deux blocs transversaux sont insérés dans les états 2 et 3 :
@@ -15,9 +15,9 @@
 //    - `blocSecurite` : changer le mot de passe / changer d'adresse, avec
 //      réauthentification par le mot de passe courant.
 //
-//  Aucun module métier n'est modifié : une fois le périmètre connu, on
-//  réécrit (RNE, code prof) dans localStorage et la page recharge, comme
-//  le faisait déjà le champ « Code Prof » de l'administration.
+//  Aucun module métier n'est modifié : une fois l'espace connu, on réécrit
+//  l'uid dans localStorage et la page recharge, comme le faisait déjà le
+//  champ « Code Prof » de l'administration.
 // ════════════════════════════════════════════════════════════════
 
 import {
@@ -29,15 +29,13 @@ import {
     rafraichirUtilisateur,
     changerMotDePasse,
     changerEmail,
-    reclamerCode,
     appliquerIdentite,
+    assurerEspaceProprietaire,
     identiteCourante,
     creerCompteGroupe,
     supprimerCompteGroupe,
     listerComptesGroupe,
-    messageErreurAuth,
-    CLE_RNE,
-    CLE_PROF
+    messageErreurAuth
 } from '../../core/auth-service.js';
 import {
     construireLienJumelage,
@@ -58,6 +56,12 @@ function echapper(valeur) {
         .replace(/"/g, '&quot;');
 }
 
+/** Forme courte d'un uid : un uid Firebase fait 28 caractères. */
+function uidCourt(uid) {
+    const valeur = String(uid || '');
+    return valeur ? `${valeur.slice(0, 8)}…` : '—';
+}
+
 function statut(message, type = 'info') {
     const el = conteneur ? conteneur.querySelector('#compte-statut') : null;
     if (!el) return;
@@ -73,9 +77,9 @@ function rendreStatut() {
 // ------------------------------------------------------------------
 // BLOCS PARTAGÉS : VÉRIFICATION DE L'ADRESSE ET SÉCURITÉ DU COMPTE
 // ------------------------------------------------------------------
-//  Ces blocs sont insérés dans les états « sans code » et « propriétaire ».
-//  Ils ne dépendent d'aucune règle de la base : la vérification ne bloque que
-//  la revendication d'un NOUVEAU code (voir reclamerCode dans auth-service).
+//  Ces blocs sont insérés dans les états « sans espace » et « propriétaire ».
+//  Ils ne dépendent d'aucune règle de la base : la vérification ne conditionne
+//  plus aucun accès (elle garantit seulement la récupération par courriel).
 
 function blocVerification(identite) {
     if (identite.emailVerifie) {
@@ -90,9 +94,8 @@ function blocVerification(identite) {
             <p class="text-[11px] font-black text-amber-300 uppercase">Adresse non vérifiée</p>
             <p class="text-[11px] text-amber-100 mt-1">
                 Un lien de vérification a été envoyé à <strong>${echapper(identite.email)}</strong>
-                (regarde aussi les indésirables). Sans cette vérification, impossible de
-                <strong>revendiquer un nouveau code</strong>, et un mot de passe oublié ne pourra
-                pas être récupéré par courriel.
+                (regarde aussi les indésirables). La vérification ne bloque rien : elle
+                garantit seulement qu’un mot de passe oublié pourra être récupéré par courriel.
             </p>
             <div class="flex flex-wrap gap-2 mt-2">
                 <button type="button" id="btn-renvoyer-verif"
@@ -187,7 +190,8 @@ function blocSecurite(identite) {
                     <p class="text-[10px] text-slate-500">
                         Un lien de confirmation part vers la nouvelle adresse : elle ne remplace
                         l’actuelle qu’une fois ce lien ouvert, donc une faute de frappe est sans
-                        danger. Le code prof déjà revendiqué reste acquis.
+                        danger. Tes séances ne bougent pas : elles sont rangées sous ton identifiant
+                        de compte, pas sous ton adresse.
                     </p>
                 </form>
             </div>
@@ -286,11 +290,11 @@ async function rendre() {
 function rendreAnonyme() {
     conteneur.innerHTML = `
         <p class="text-xs text-slate-400 mb-4">
-            Le compte enseignant protège <strong>tes</strong> séances : lui seul pourra modifier
-            <code class="bg-slate-900 px-1 rounded">etablissements/&lt;RNE&gt;/profs/&lt;code&gt;</code>.
-            Utilise une <strong>vraie adresse e-mail</strong> : un lien de vérification y sera envoyé
-            (il conditionne la revendication du code) et c’est elle qui permet de récupérer un mot
-            de passe oublié.
+            Ton compte enseignant ouvre <strong>ton</strong> espace de travail personnel
+            (<code class="bg-slate-900 px-1 rounded">data/profs/&lt;ton identifiant&gt;</code>) :
+            deux professeurs ne partagent donc jamais le même dossier, même sur un iPad commun.
+            Utilise une <strong>vraie adresse e-mail</strong> : un lien de vérification y sera
+            envoyé, et c’est elle qui permet de récupérer un mot de passe oublié.
         </p>
         <div class="grid md:grid-cols-2 gap-4">
             <form id="form-connexion" class="space-y-2">
@@ -334,12 +338,16 @@ function rendreAnonyme() {
             statut('Connexion…');
             try {
                 await connecterEnseignant(email, motDePasse);
-                statut('Connecté. Application du périmètre…', 'ok');
+                statut('Connecté. Ouverture de ton espace…', 'ok');
+                // Crée la fiche si elle manque (compte antérieur à ce modèle),
+                // puis pointe cet appareil sur l’espace du compte.
+                await assurerEspaceProprietaire().catch(() => null);
                 const apres = await identiteCourante();
-                if (apres.proprietaire && apres.proprietaire.codeProf) {
-                    appliquerIdentite(apres.proprietaire);
+                if (apres.ownerUid) {
+                    appliquerIdentite({ ownerUid: apres.ownerUid });
                 } else {
-                    rendre();
+                    await rendre();
+                    statut('Connecté, mais ton espace n’a pas pu être ouvert. Vérifie les règles de la base.', 'erreur');
                 }
             } catch (erreur) {
                 statut(messageErreurAuth(erreur), 'erreur');
@@ -360,13 +368,26 @@ function rendreAnonyme() {
             statut('Création du compte…');
             try {
                 const compte = await creerCompteEnseignant(email, motDePasse);
+                if (!compte.espaceOuvert) {
+                    await rendre();
+                    statut(
+                        'Compte créé, mais son espace n’a pas pu être ouvert. ' +
+                        'Utilise « Créer mon espace » ci-dessous.',
+                        'erreur'
+                    );
+                    return;
+                }
+                const apres = await identiteCourante();
+                if (apres.ownerUid) {
+                    statut('Compte créé. Ouverture de ton espace…', 'ok');
+                    appliquerIdentite({ ownerUid: apres.ownerUid });
+                    return;
+                }
                 await rendre();
                 statut(
                     compte.verificationEnvoyee
-                        ? `Compte créé. Un lien de vérification part vers ${compte.email} : ` +
-                          'ouvre-le avant de revendiquer ton code.'
-                        : 'Compte créé. Utilise « Renvoyer le mail » ci-dessous : la vérification ' +
-                          'de l’adresse est nécessaire pour revendiquer un code.',
+                        ? `Compte créé. Un lien de vérification part vers ${compte.email}.`
+                        : 'Compte créé. Utilise « Renvoyer le mail » ci-dessous.',
                     'ok'
                 );
             } catch (erreur) {
@@ -395,36 +416,28 @@ function rendreAnonyme() {
 }
 
 // ------------------------------------------------------------------
-// ÉTAT 2 : COMPTE SANS CODE PROF
+// ÉTAT 2 : COMPTE SANS ESPACE (fiche `owners/<uid>` absente)
 // ------------------------------------------------------------------
+//  Cas rare : la fiche n'a pas été créée (règles refusées, coupure réseau
+//  pendant l'inscription). Comme l'espace n'est plus lié à un code prof, il
+//  suffit de la (re)créer — plus rien à « revendiquer ».
 function rendreSansCode(identite) {
-    const rneActuel = localStorage.getItem(CLE_RNE) || '';
-    const codeActuel = localStorage.getItem(CLE_PROF) || '';
-
     conteneur.innerHTML = `
         <p class="text-xs text-emerald-300 mb-1">
             Connecté : <strong>${echapper(identite.email)}</strong>
         </p>
-        ${blocVerification(identite)}
-        <form id="form-claim" class="grid md:grid-cols-4 gap-2 items-end mt-4">
-            <div class="md:col-span-1">
-                <label class="block text-[10px] font-bold uppercase text-slate-400 mb-1">RNE</label>
-                <input id="claim-rne" maxlength="8" value="${echapper(rneActuel)}"
-                       placeholder="0680013V" class="${CLASSES_CHAMP} uppercase tracking-widest">
-            </div>
-            <div class="md:col-span-1">
-                <label class="block text-[10px] font-bold uppercase text-slate-400 mb-1">Code prof</label>
-                <input id="claim-code" maxlength="24" value="${echapper(codeActuel)}"
-                       placeholder="ex : DUPONT" class="${CLASSES_CHAMP} uppercase">
-            </div>
-            <button type="submit" class="${CLASSES_BOUTON} bg-amber-600 text-white border-2 border-amber-400 md:col-span-2">
-                Revendiquer ce code
+        <div class="bg-amber-950/60 border-2 border-amber-500 rounded-2xl p-3 mt-3">
+            <p class="text-[11px] font-black text-amber-300 uppercase">Espace non ouvert</p>
+            <p class="text-[11px] text-amber-100 mt-1">
+                La fiche de ton espace est absente de la base. Elle se crée en un clic : tes séances
+                seront rangées sous <code class="bg-slate-900 px-1 rounded">data/profs/${echapper(uidCourt(identite.uid))}</code>.
+            </p>
+            <button type="button" id="btn-ouvrir-espace"
+                    class="${CLASSES_BOUTON} bg-amber-600 text-white border-2 border-amber-400 mt-3">
+                Créer mon espace
             </button>
-        </form>
-        <p class="text-[10px] text-slate-500 mt-3">
-            Utilise <strong>le code que tu emploies déjà</strong> : c’est l’adresse de tes données existantes,
-            rien n’est déplacé. Un code n’appartient qu’à un seul compte ; en cas de conflit, choisis un autre code.
-        </p>
+        </div>
+        ${blocVerification(identite)}
         ${blocSecurite(identite)}
         <button type="button" id="btn-deconnexion"
                 class="mt-3 text-[10px] text-slate-400 underline hover:text-slate-200">
@@ -433,23 +446,23 @@ function rendreSansCode(identite) {
         ${rendreStatut()}
     `;
 
-    const formulaire = conteneur.querySelector('#form-claim');
-    if (formulaire) {
-        formulaire.addEventListener('submit', async (evenement) => {
-            evenement.preventDefault();
-            const rne = conteneur.querySelector('#claim-rne').value;
-            const code = conteneur.querySelector('#claim-code').value;
-            statut('Revendication…');
+    const boutonEspace = conteneur.querySelector('#btn-ouvrir-espace');
+    if (boutonEspace) {
+        boutonEspace.addEventListener('click', async () => {
+            boutonEspace.disabled = true;
+            statut('Création de l’espace…');
             try {
-                const resultat = await reclamerCode(rne, code);
-                statut(
-                    resultat.dejaFait
-                        ? `Ce compte possédait déjà ${resultat.rne} / ${resultat.codeProf}.`
-                        : `Code ${resultat.rne} / ${resultat.codeProf} revendiqué. Application…`,
-                    'ok'
-                );
-                appliquerIdentite(resultat);
+                await assurerEspaceProprietaire();
+                const apres = await identiteCourante();
+                if (apres.ownerUid) {
+                    statut('Espace ouvert. Application à cet appareil…', 'ok');
+                    appliquerIdentite({ ownerUid: apres.ownerUid });
+                    return;
+                }
+                boutonEspace.disabled = false;
+                statut('Espace toujours absent : vérifie les règles de la base.', 'erreur');
             } catch (erreur) {
+                boutonEspace.disabled = false;
                 statut(messageErreurAuth(erreur), 'erreur');
             }
         });
@@ -470,7 +483,7 @@ function rendreCompteGroupe(identite) {
             (${echapper(identite.email)}), pas avec ton compte enseignant.
         </p>
         <p class="text-xs text-slate-400">
-            Périmètre actif : <strong>${echapper(identite.grant.rne)} / ${echapper(identite.grant.codeProf)}</strong>.
+            Espace actif : <strong>${echapper(uidCourt(identite.grant.proprio))}</strong>.
             Déconnecte-toi puis reconnecte-toi avec ton adresse personnelle pour gérer les comptes de groupe.
         </p>
         <p class="text-[10px] text-slate-500 mt-2">
@@ -502,15 +515,15 @@ function brancherDeconnexion() {
 }
 
 // ------------------------------------------------------------------
-// ÉTAT 3 : PROPRIÉTAIRE D'UN CODE
+// ÉTAT 3 : PROPRIÉTAIRE D'UN ESPACE
 // ------------------------------------------------------------------
 function rendreProprietaire(identite) {
-    const proprietaire = identite.proprietaire;
     conteneur.innerHTML = `
         <div class="flex flex-wrap items-center gap-3">
             <p class="text-xs text-emerald-300">Connecté : <strong>${echapper(identite.email)}</strong></p>
-            <span class="px-3 py-1 rounded-lg bg-emerald-900/40 border border-emerald-600 text-emerald-300 text-xs font-black">
-                ${echapper(proprietaire.rne)} / ${echapper(proprietaire.codeProf)}
+            <span class="px-3 py-1 rounded-lg bg-emerald-900/40 border border-emerald-600 text-emerald-300 text-xs font-black"
+                  title="Espaces de données : data/profs/${echapper(identite.uid)}">
+                espace ${echapper(uidCourt(identite.uid))}
             </span>
             <span class="text-[10px] font-black uppercase ${identite.emailVerifie ? 'text-emerald-300' : 'text-amber-300'}">
                 ${identite.emailVerifie ? '✅ adresse vérifiée' : '⚠️ adresse non vérifiée'}
@@ -557,7 +570,7 @@ function rendreProprietaire(identite) {
 
     const boutonAppliquer = conteneur.querySelector('#btn-appliquer');
     if (boutonAppliquer) {
-        boutonAppliquer.addEventListener('click', () => appliquerIdentite(proprietaire));
+        boutonAppliquer.addEventListener('click', () => appliquerIdentite({ ownerUid: identite.uid }));
     }
     brancherDeconnexion();
     brancherVerification(identite);
@@ -588,12 +601,18 @@ function rendreProprietaire(identite) {
 // ------------------------------------------------------------------
 // AFFICHAGE DES IDENTIFIANTS D'UN GROUPE (une seule fois)
 // ------------------------------------------------------------------
+/**
+ * Lien de jumelage d'un iPad.
+ *
+ * `ownerUid` est l'uid du professeur : c'est ce qui rend le lien lisible et
+ * permet de vérifier, d'un coup d'œil, qu'un iPad est bien réglé sur SON
+ * espace. Le droit lui-même vient de `grants/<uid>/proprio`, côté serveur.
+ */
 function lienJumelage(groupe) {
     const base = new URL('contrats-eleve.html', window.location.href).href;
     return construireLienJumelage({
         base,
-        rne: groupe.rne,
-        codeProf: groupe.codeProf,
+        ownerUid: groupe.ownerUid,
         email: groupe.email,
         motDePasse: groupe.motDePasse
     });

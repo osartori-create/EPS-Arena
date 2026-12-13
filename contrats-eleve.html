@@ -7,13 +7,15 @@
     <link rel="icon" href="hub-icon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="hub-icon.svg">
     <script>
-        // Lien de session (QR) : contrats-eleve.html?rne=0680013V&prof=XXX&classe=306
-        // Le RNE doit être posé AVANT le chargement des modules Firebase, qui le
-        // lisent à l'évaluation (getRNE) pour construire la racine des chemins.
+        // Lien de session (QR) : contrats-eleve.html?owner=<uid>&classe=306
+        // L'espace doit être posé AVANT le chargement des modules Firebase, qui
+        // le lisent au moment de construire les chemins de données.
         (function () {
             try {
-                const rne = (new URLSearchParams(location.search).get('rne') || '').trim().toUpperCase();
-                if (rne) localStorage.setItem('eps_arena_etabCode', rne);
+                const params = new URLSearchParams(location.search);
+                // `prof` reste accepté : des QR déjà imprimés circulent encore.
+                const espace = (params.get('owner') || params.get('prof') || '').trim();
+                if (espace) localStorage.setItem('eps_arena_profCode', espace);
             } catch (e) { /* noop */ }
         })();
     </script>
@@ -91,9 +93,9 @@
                 <h2 class="text-2xl font-black mb-1">Bienvenue au mur</h2>
                 <p class="text-sm text-slate-400 mb-5">Choisis ta classe, puis entre ton numéro personnel.</p>
 
-                <label class="block text-left text-[11px] font-black uppercase text-slate-500 mb-1">Code prof</label>
-                <input type="text" id="profCodeInput" placeholder="Code prof"
-                       class="w-full bg-slate-900 border border-slate-600 rounded-xl px-3 py-2 text-sm font-black text-center mb-3">
+                <label class="block text-left text-[11px] font-black uppercase text-slate-500 mb-1">Espace (uid)</label>
+                <input type="text" id="profCodeInput" placeholder="uid"
+                       class="w-full bg-slate-900 border border-slate-600 rounded-xl px-3 py-2 text-sm font-mono font-black text-center mb-3">
 
                 <label class="block text-left text-[11px] font-black uppercase text-slate-500 mb-1">Classe</label>
                 <select id="class-select" class="w-full bg-slate-900 border border-slate-600 rounded-xl px-3 py-3 text-lg font-black text-blue-600 mb-3">
@@ -113,7 +115,7 @@
             <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 text-xs text-slate-500 leading-snug">
                 <p class="font-black uppercase text-slate-400 mb-1">Astuce</p>
                 <p>Scanne le QR code affiché par ton professeur : il ouvre directement le bon kiosk
-                (<span class="font-mono">contrats-eleve.html?prof=…&amp;classe=…</span>).</p>
+                (<span class="font-mono">contrats-eleve.html?owner=…&amp;classe=…</span>).</p>
             </div>
         </section>
 

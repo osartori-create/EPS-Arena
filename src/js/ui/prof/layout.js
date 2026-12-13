@@ -288,13 +288,17 @@ if (syncView) {
         }
     };
 
-    // 3. Gestion du Code Prof
+    // 3. Espace de travail (uid du compte propriétaire)
     const profInput = document.getElementById('profCode');
     if (profInput) {
         profInput.value = localStorage.getItem('eps_arena_profCode') || '';
         profInput.addEventListener('change', (e) => {
-            localStorage.setItem('eps_arena_profCode', e.target.value.toUpperCase());
-            alert("Code Prof enregistré !");
+            // Pas de majuscules : un uid Firebase y est sensible.
+            const valeur = e.target.value.trim();
+            localStorage.setItem('eps_arena_profCode', valeur);
+            // Les écouteurs Firebase de la page visent l'ancien espace : on
+            // recharge pour repartir sur le bon (sinon l'écran ment).
+            location.reload();
         });
     }
 

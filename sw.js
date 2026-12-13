@@ -11,7 +11,9 @@
 // une fois est resservi, y compris les CDN (tailwind, qrcodejs). En cas de
 // mise à jour, le réseau reste prioritaire : la version fraîche gagne toujours.
 
-const CACHE = 'eps-arena-contrats-v1';
+// v2 : changement de racine des données (data/profs/<uid>) — un cache v1
+// resservirait les anciens modules, qui écriraient dans l'ancien nœud.
+const CACHE = 'eps-arena-contrats-v2';
 const COQUE_KIOSK = './contrats-eleve.html';
 
 self.addEventListener('install', (event) => {

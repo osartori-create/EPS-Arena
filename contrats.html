@@ -71,9 +71,9 @@
 
     <div class="px-4 py-3 bg-white border-b border-slate-700 flex flex-wrap items-end gap-3">
         <div>
-            <label for="contratsProfCode" class="block text-[10px] font-black uppercase text-slate-500 mb-1">Code prof</label>
-            <input type="text" id="contratsProfCode" placeholder="Code prof"
-                   class="bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-black text-white w-32">
+            <label for="contratsProfCode" class="block text-[10px] font-black uppercase text-slate-500 mb-1">Espace (uid)</label>
+            <input type="text" id="contratsProfCode" placeholder="uid"
+                   class="bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-xs font-mono font-black text-white w-56">
         </div>
         <div>
             <label for="selectClasse" class="block text-[10px] font-black uppercase text-slate-500 mb-1">Classe</label>
@@ -107,14 +107,15 @@
             <div class="bg-slate-800 p-5 rounded-2xl border border-slate-700">
                 <h3 class="font-black text-amber-500 uppercase text-sm mb-1">⚙️ Identité</h3>
                 <p class="text-xs text-slate-400 mb-3">
-                    La version partagée utilise le même Firebase que EPS-Arena. Un code prof dédié
-                    (<b>CONTRATS</b> par défaut) isole les données de démonstration de ton espace habituel.
+                    Cet espace (identifiant de compte) désigne le dossier de données utilisé
+                    (<span class="font-mono">data/profs/&lt;uid&gt;</span>). Recopie-le depuis
+                    Administration → « Espace (uid) » de EPS-Arena. La valeur de démonstration
+                    <b>CONTRATS</b> isole les essais de ton espace habituel.
                 </p>
                 <div class="flex flex-wrap items-center gap-3">
-                    <label for="rneAffichage" class="text-xs font-bold uppercase text-slate-500">Établissement (RNE)</label>
-                    <input type="text" id="rneAffichage" disabled placeholder="RNE"
-                           class="bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-xs font-bold text-slate-500 w-28 cursor-not-allowed">
-                    <button id="btnChangerRNE" class="bg-slate-700 px-4 py-2 rounded-xl font-black text-xs uppercase text-white">✏️ Modifier</button>
+                    <label for="espaceAffichage" class="text-xs font-bold uppercase text-slate-500">Espace (uid)</label>
+                    <input type="text" id="espaceAffichage" disabled placeholder="uid"
+                           class="bg-slate-900/50 border border-slate-600 rounded px-3 py-2 text-xs font-mono font-bold text-slate-400 w-64 cursor-not-allowed">
                 </div>
             </div>
 

@@ -100,24 +100,32 @@ test('encoderIdentifiants échappe les caractères réservés', () => {
 test('le lien de jumelage place le secret dans le FRAGMENT', () => {
     const lien = construireLienJumelage({
         base: 'contrats-eleve.html',
-        rne: '0680013v',
-        codeProf: 'dupont',
+        ownerUid: 'Xk3pQ9rTz4AbCdEf',
         email: 'gabcdefg@gym.invalid',
         motDePasse: 'Xy7kP2mQ9rTz4A'
     });
 
-    // RNE et code prof en clair (paramètres non secrets), mot de passe après #.
-    assert.ok(lien.startsWith('contrats-eleve.html?rne=0680013V&prof=DUPONT#e='), lien);
+    // L'uid du propriétaire en clair (paramètre non secret), mot de passe après #.
+    assert.ok(lien.startsWith('contrats-eleve.html?owner=Xk3pQ9rTz4AbCdEf#e='), lien);
     assert.ok(lien.includes('#e='), 'le secret doit être dans le fragment');
     assert.ok(!lien.split('#')[0].includes('Xy7kP2mQ9rTz4A'), 'le mot de passe ne doit pas précéder le #');
+});
+
+test('l’uid n’est pas transformé en majuscules dans le lien', () => {
+    const lien = construireLienJumelage({
+        base: 'contrats-eleve.html',
+        ownerUid: 'aBcDeF123',
+        email: 'gabcdefg@gym.invalid',
+        motDePasse: 'Xy7kP2mQ9rTz4A'
+    });
+    assert.ok(lien.includes('owner=aBcDeF123'), lien);
 });
 
 test('un lien de jumelage se relit à l’identique', () => {
     const motDePasse = 'A+b/c=d&e%f';
     const lien = construireLienJumelage({
         base: 'https://exemple.fr/contrats-eleve.html?ancien=1#vieux',
-        rne: '0680013V',
-        codeProf: 'ABC',
+        ownerUid: 'OwnerUid1',
         email: 'gabcdefg@gym.invalid',
         motDePasse
     });
@@ -128,7 +136,7 @@ test('un lien de jumelage se relit à l’identique', () => {
 
 test('une URL absolue avec query est acceptée', () => {
     const relu = decoderIdentifiants(
-        'https://forge.apps.education.fr/eps/eps-arena/-/contrats-eleve.html?rne=0680013V&prof=ABC#e=gabcdefg%40gym.invalid&p=MotDePasse123'
+        'https://forge.apps.education.fr/eps/eps-arena/-/contrats-eleve.html?owner=OwnerUid1#e=gabcdefg%40gym.invalid&p=MotDePasse123'
     );
     assert.deepEqual(relu, { email: 'gabcdefg@gym.invalid', motDePasse: 'MotDePasse123' });
 });
@@ -153,7 +161,7 @@ test('le texte AirDrop se relit à l’identique (avec lien)', () => {
         gid: 'gabcdefg',
         email: 'gabcdefg@gym.invalid',
         motDePasse: 'Xy7kP2mQ9rTz4A',
-        lien: 'contrats-eleve.html?rne=0680013V&prof=ABC#e=gabcdefg%40gym.invalid&p=Xy7kP2mQ9rTz4A'
+        lien: 'contrats-eleve.html?owner=OwnerUid1#e=gabcdefg%40gym.invalid&p=Xy7kP2mQ9rTz4A'
     };
     const texte = texteIdentifiantsGroupe(groupe);
 

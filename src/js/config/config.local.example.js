@@ -17,8 +17,10 @@
 
 window.EPS_ARENA_CONFIG = {
   // Code RNE de votre établissement (ex: '0123456X').
-  // Sert de racine aux chemins : etablissements/<RNE>/profs/...
-  rne: '0680013V',
+  // Purement descriptif (archives, affichage) : depuis le modèle « un espace
+  // par compte », les données sont rangées sous data/profs/<uid> et le RNE
+  // n'entre plus dans aucun chemin.
+  rne: '0680013X',
 
   // URL de la Realtime Database Firebase de votre projet.
   firebaseDatabaseURL: 'https://eps-arena-default-rtdb.europe-west1.firebasedatabase.app/',

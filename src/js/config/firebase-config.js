@@ -1,25 +1,51 @@
 // src/js/config/firebase-config.js
 //
 // ════════════════════════════════════════════════════════════════
-//  CONFIGURATION FIREBASE — SANS IDENTIFIANT EN DUR
+//  CONFIGURATION FIREBASE — RACINE PAR COMPTE (« Chemin A »)
 // ════════════════════════════════════════════════════════════════
 //
-//  Le code RNE de l'établissement et l'URL Firebase ne doivent PLUS
-//  apparaître en dur dans les modules. Ils se règlent à l'exécution :
+//  Les données ne sont plus rangées par établissement mais par COMPTE :
 //
-//  1. localStorage['eps_arena_etabCode']  (prioritaire, à la volée)
-//  2. window.EPS_ARENA_CONFIG (fichier config.local.js, gitignoré)
-//  3. valeur par défaut ci-dessous (établissement d'origine)
+//      data/profs/<uid>/<classe>/<activite>/…
 //
-//  Exemple de src/js/config/config.local.js (NE PAS versionner) :
-//    window.EPS_ARENA_CONFIG = {
-//      rne: '0123456X',
-//      firebaseDatabaseURL: 'https://mon-projet-default-rtdb.europe-west1.firebasedatabase.app/'
-//    };
+//  `<uid>` est l'identifiant Firebase du compte enseignant (stable, jamais
+//  l'e-mail : celui-ci peut changer et c'est une donnée personnelle).
+//
+//  Pourquoi : sur un iPad partagé entre collègues, un espace par RNE + code
+//  prof laissait deux professeurs écrire dans le même nœud. Un espace par
+//  uid rend le mélange impossible : changer de professeur, c'est changer
+//  d'uid — donc de dossier.
+//
+//  Le segment `profs/` est conservé : il garde à moitié prix tous les
+//  chemins déjà écrits dans les modules (`${getEtab()}/profs/${uid}/…`),
+//  donc aucune activité n'a eu à être réécrite ni retestée.
+//
+//  L'URL Firebase se règle à l'exécution :
+//  1. window.EPS_ARENA_CONFIG (fichier config.local.js, gitignoré)
+//  2. valeur par défaut ci-dessous
 // ════════════════════════════════════════════════════════════════
 
-export const DEFAULT_RNE = '0680013V';
 const DEFAULT_DB_URL = 'https://eps-arena-default-rtdb.europe-west1.firebasedatabase.app/';
+
+// Clé historique conservée : elle contient désormais l'UID du propriétaire
+// de l'espace (et non plus un « code prof »). La renommer obligerait à
+// toucher ~170 lectures réparties dans les modules, pour aucun gain.
+export const CLE_UID = 'eps_arena_profCode';
+
+// UID de repli : un appareil non jumelé écrit dans un espace neutre plutôt
+// que dans un chemin invalide. Inatteignable tant que le jumelage est fait.
+export const UID_REPLI = 'DEFAULT';
+
+/** UID du propriétaire de l'espace adressé par cet appareil. */
+export function getOwnerUid() {
+    if (typeof window === 'undefined') return UID_REPLI;
+    try {
+        const valeur = localStorage.getItem(CLE_UID);
+        return (valeur && valeur.trim()) || UID_REPLI;
+    } catch (e) {
+        return UID_REPLI;
+    }
+}
 
 function getLocalConfig() {
     if (typeof window !== 'undefined' && window.EPS_ARENA_CONFIG) {
@@ -28,19 +54,23 @@ function getLocalConfig() {
     return {};
 }
 
-// Code RNE de l'établissement (configurable, jamais en dur dans les modules).
+// RNE de l'établissement : plus AUCUN chemin ne s'appuie dessus. Conservé
+// pour les archives (colonne « établissement ») et l'affichage.
 export function getRNE() {
     if (typeof window !== 'undefined') {
-        const fromStorage = localStorage.getItem('eps_arena_etabCode');
-        if (fromStorage) return fromStorage;
+        try {
+            const stocke = localStorage.getItem('eps_arena_etabCode');
+            if (stocke) return stocke;
+        } catch (e) { /* stockage indisponible */ }
     }
     const cfg = getLocalConfig();
-    return cfg.rne || DEFAULT_RNE;
+    return cfg.rne || '';
 }
 
-// Racine des chemins par établissement : "etablissements/<RNE>".
+// Racine de tous les chemins de données. Constante : ce n'est plus un
+// identifiant d'établissement mais le nom du conteneur racine.
 export function getEtabPath() {
-    return `etablissements/${getRNE()}`;
+    return 'data';
 }
 
 export const FIREBASE_CONFIG = {
@@ -62,92 +92,13 @@ export const DB_PATHS = {
 };
 
 // ------------------------------------------------------------------
-// SAISIE DU RNE AU PREMIER LANCEMENT
+// COMPATIBILITÉ : assurerRNE() n'a plus rien à demander
 // ------------------------------------------------------------------
-
-/**
- * RNE explicite fourni au déploiement (config.local.js), ou null.
- * Sert à pré-remplir la saisie sans imposer la valeur de repli.
- */
-function rneExplicite() {
-    const cfg = getLocalConfig();
-    return (cfg && cfg.rne) ? cfg.rne : null;
-}
-
-/**
- * Affiche une modale de saisie du code RNE.
- * @returns {Promise<string|null>} le code saisi (mémorisé), ou null si annulé.
- */
-export function demanderRNE() {
-    return new Promise((resolve) => {
-        const valeurCourante = localStorage.getItem('eps_arena_etabCode') || rneExplicite() || '';
-
-        const overlay = document.createElement('div');
-        overlay.className = 'fixed inset-0 bg-black/90 flex items-center justify-center z-50 p-4';
-        overlay.innerHTML = `
-            <div class="bg-slate-900 p-6 rounded-3xl border-2 border-slate-700 w-full max-w-md">
-                <div class="flex justify-between items-center mb-4">
-                    <h3 class="text-xl font-black text-white">🏫 Établissement</h3>
-                    <button id="rne-annuler" class="bg-slate-700 px-3 py-1.5 rounded-xl font-black text-xs text-white">✖</button>
-                </div>
-                <p class="text-xs text-slate-400 mb-4">
-                    Renseigne le code <strong>RNE</strong> de ton établissement (8 caractères).
-                    Il isole <strong>tes</strong> données de celles des autres établissements.
-                </p>
-                <div>
-                    <label class="block text-xs font-bold text-slate-400 uppercase mb-1">Code RNE</label>
-                    <input id="rne-input" value="${valeurCourante}" maxlength="8"
-                           placeholder="ex: 0680013V"
-                           class="w-full bg-slate-800 border border-slate-600 rounded-xl p-3 text-white text-center text-2xl font-black uppercase tracking-widest">
-                </div>
-                <div class="flex gap-3 mt-6">
-                    <button id="rne-sauver" class="flex-1 bg-emerald-600 py-3 rounded-xl font-black text-white text-sm active:scale-95">💾 Enregistrer</button>
-                </div>
-            </div>
-        `;
-        document.body.appendChild(overlay);
-
-        const fermer = () => { overlay.remove(); resolve(null); };
-        overlay.querySelector('#rne-annuler').onclick = fermer;
-        overlay.addEventListener('click', (e) => { if (e.target === overlay) fermer(); });
-
-        overlay.querySelector('#rne-sauver').onclick = () => {
-            const valeur = overlay.querySelector('#rne-input').value.trim().toUpperCase();
-            if (!valeur) {
-                alert('Le code RNE est obligatoire.');
-                return;
-            }
-            try { localStorage.setItem('eps_arena_etabCode', valeur); } catch (e) {}
-            overlay.remove();
-            resolve(valeur);
-        };
-    });
-}
-
-/**
- * Demande le code RNE au premier lancement (si absent de localStorage),
- * puis recharge la page pour repartir sur la bonne racine d'établissement.
- */
+//  La racine des chemins ne dépend plus de l'établissement : elle vaut
+//  « data » (voir getEtabPath), et l'espace visé est fixé par le jumelage
+//  (uid du propriétaire). La fonction reste exportée parce que toutes les
+//  pages l'appellent au démarrage ; elle ne fait simplement plus rien.
 export async function assurerRNE() {
-    if (typeof window === 'undefined') return;
-    if (localStorage.getItem('eps_arena_etabCode')) return;
-    const rne = await demanderRNE();
-    if (rne) {
-        location.reload();
-    }
+    return null;
 }
 
-/**
- * Modification du RNE depuis l'interface (Administration).
- * Ouvre la modale de saisie puis recharge la page pour rebrancher Firebase
- * sur la bonne racine d'établissement.
- */
-export async function changerRNE() {
-    const rne = await demanderRNE();
-    if (rne) location.reload();
-}
-
-// Expose une commande de modification (console + bouton Administration).
-if (typeof window !== 'undefined') {
-    window.changerRNE = changerRNE;
-}
