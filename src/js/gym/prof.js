@@ -294,7 +294,7 @@ function setSelectedClasse(classe, options = {}) {
 
     if (!selectedClasse) {
         try { cleanupContratsProf(); } catch (e) { /* noop */ }
-        const conteneur = document.getElementById('contrats-prof-container');
+        const conteneur = document.getElementById('gym-prof-container');
         if (conteneur) conteneur.innerHTML = '<p class="text-slate-500 text-sm">Choisis une classe pour configurer les contrats.</p>';
         if (liveUnsub) { liveUnsub(); liveUnsub = null; }
         if (tvUnsub) { tvUnsub(); tvUnsub = null; }
@@ -358,7 +358,7 @@ function switchTab(nom) {
 
 function ouvrirContrats() {
     if (!selectedClasse) {
-        const conteneur = document.getElementById('contrats-prof-container');
+        const conteneur = document.getElementById('gym-prof-container');
         if (conteneur) conteneur.innerHTML = '<p class="text-slate-500 text-sm">Choisis une classe pour configurer les contrats.</p>';
         return;
     }

@@ -219,19 +219,23 @@ function afficherFigures() {
                 </div>`;
         }
 
-        const badge = atteint > 0
-            ? `<span class="text-[11px] font-black px-2 py-0.5 rounded-full text-white" style="background:${niveauCouleur(atteint)}">${niveauLabel(atteint)} ${atteint}/${RANG_MAX}</span>`
-            : `<span class="text-[11px] font-black px-2 py-0.5 rounded-full bg-slate-200 text-slate-500">À découvrir</span>`;
+        const visuel = atteint > 0
+            ? `<div class="shrink-0 w-14 h-14 rounded-2xl flex items-center justify-center text-white text-xs font-black leading-tight text-center" style="background:${niveauCouleur(atteint)}">${niveauLabel(atteint)}</div>`
+            : `<div class="shrink-0 w-14 h-14 rounded-2xl bg-slate-200 flex items-center justify-center text-2xl">${f.emoji || '🤸'}</div>`;
+
+        const progression = atteint > 0
+            ? `<span class="text-[11px] font-bold" style="color:${niveauCouleur(atteint)}">${niveauLabel(atteint)} · ${atteint}/${RANG_MAX}</span>`
+            : `<span class="text-[11px] font-bold text-slate-400">À découvrir</span>`;
 
         return `
             <button onclick="window.gymFigure('${f.id}')"
                     class="w-full bg-white p-4 rounded-2xl border border-slate-300 text-left active:scale-95 transition-transform shadow-sm">
                 <div class="flex items-center gap-3">
-                    <div class="text-4xl w-12 text-center">${f.emoji || '🤸'}</div>
+                    ${visuel}
                     <div class="flex-1 min-w-0">
                         <p class="text-lg font-black text-blue-600 leading-tight">${echapper(f.titre)}</p>
                         ${f.famille ? `<p class="text-[11px] font-bold uppercase text-slate-400">${echapper(f.famille)}</p>` : ''}
-                        <div class="mt-1">${badge}</div>
+                        <div class="mt-1">${progression}</div>
                     </div>
                     <div class="text-slate-400">➡️</div>
                 </div>

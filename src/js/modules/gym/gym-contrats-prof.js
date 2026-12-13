@@ -12,6 +12,7 @@ import { db, ref, set, getEtab } from '../../core/firebase-service.js';
 import { NIVEAUX_GYM, DEBLOCAGES, construireConfigContratsDefaut, nouvelleFigureDefaut } from './gym-contrats-config.js';
 import { niveauAtteint, RANG_MAX } from './gym-contrats-core.js';
 import { getExistingEleves } from '../../services/admin-service.js';
+import { registerModule } from '../registry.js';
 
 const STORAGE_RESULTATS = 'eps_arena_gym_contrats_resultats';
 
@@ -124,8 +125,23 @@ function echapper(txt) {
 // ============================================================
 // RENDU GÉNÉRAL
 // ============================================================
+// Conteneur du panneau prof : `#gym-prof-container` dans la page autonome
+// (gym-contrats.html) OU créé dans `#viewGymSettings` du hub (maitre.html).
+function getProfContainer() {
+    let conteneur = document.getElementById('gym-prof-container');
+    if (!conteneur) {
+        const parent = document.getElementById('viewGymSettings');
+        if (!parent) return null;
+        conteneur = document.createElement('div');
+        conteneur.id = 'gym-prof-container';
+        conteneur.className = 'space-y-4';
+        parent.appendChild(conteneur);
+    }
+    return conteneur;
+}
+
 function render() {
-    const conteneur = document.getElementById('contrats-prof-container');
+    const conteneur = getProfContainer();
     if (!conteneur) return;
 
     const optionsDeblocage = DEBLOCAGES.map(d =>
@@ -379,3 +395,24 @@ window.gymAjouterFigure = () => {
     persisterConfig();
     render();
 };
+
+// ============================================================
+// ENREGISTREMENT DANS LE HUB EPS-ARENA (maitre.html / eleve.html)
+// ============================================================
+// Consommé par `ui/prof/activities.js` (switchDiscipline) et le registre
+// central. La transmission écrit `config.activite = 'gym-contrats'`, ce qui
+// route le kiosk élève (eleve-app.js) vers ce module.
+export function registerGymModule() {
+    return {
+        id: 'gym',
+        label: '🤸 Gym – Contrats',
+        icon: '🤸',
+        initProf: initContratsProf,
+        initKiosk: (classe) => import('./gym-contrats-kiosk.js').then(m => m.initContratsKiosk(classe)),
+        transmettre: (classe) => window.gymTransmettre(classe, { silencieux: true }),
+        cleanup: cleanupContratsProf,
+        isDefault: false
+    };
+}
+
+registerModule(registerGymModule());

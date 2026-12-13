@@ -1235,8 +1235,8 @@ window.acrosportTransmettre = async function (classeArg, opts = {}) {
 export function registerAcrosportModule() {
     return {
         id: 'acrosport',
-        label: '🤸 Acrosport',
-        icon: '🤸',
+        label: '🤸🤸 Acrosport',
+        icon: '🤸🤸',
         initProf: initAcrosportProf,
         initKiosk: (classe) => import('./acrosport-kiosk.js').then(m => m.initAcrosportKiosk(classe)),
         transmettre: (classe) => { currentClasse = classe; return window.acrosportTransmettre(); },
