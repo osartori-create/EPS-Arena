@@ -1,3 +1,4 @@
+// refresh → __Commit changes__
 // src/js/config/firebase-config.js
 //
 // ════════════════════════════════════════════════════════════════
