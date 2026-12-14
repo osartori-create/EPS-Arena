@@ -9,7 +9,74 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/9.1.3/firebase-app.js";
 import { getDatabase, ref, onValue, push, set, update, remove } from "https://www.gstatic.com/firebasejs/9.1.3/firebase-database.js";
 import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/9.1.3/firebase-auth.js";
-import { FIREBASE_CONFIG, getRNE, getEtabPath, assurerRNE, getOwnerUid } from "../config/firebase-config.js";
+// ────────────────────────────────────────────────────────────────────
+//  CONFIGURATION FIREBASE — INLINE (source de vérité unique)
+//  Anciennement définie dans src/js/config/firebase-config.js. Elle est
+//  désormais embarquée ICI : le démarrage ne dépend plus d'un fichier
+//  séparé. Le CDN de GitHub Pages a déjà servi `firebase-config.js` VIDE
+//  — import `FIREBASE_CONFIG` absent → toute l'app restait sur une pastille
+//  « Connexion » grise, sans la moindre erreur visible.
+//  Le fichier config.local.js (gitignoré) reste honoré via
+//  window.EPS_ARENA_CONFIG, exactement comme avant.
+// ────────────────────────────────────────────────────────────────────
+const DEFAULT_DB_URL = 'https://eps-arena-default-rtdb.europe-west1.firebasedatabase.app/';
+
+// Clé historique conservée : elle contient désormais l'UID du propriétaire
+// de l'espace (et non plus un « code prof »).
+export const CLE_UID = 'eps_arena_profCode';
+
+// UID de repli : un appareil non jumelé écrit dans un espace neutre.
+export const UID_REPLI = 'DEFAULT';
+
+function getLocalConfig() {
+    if (typeof window !== 'undefined' && window.EPS_ARENA_CONFIG) {
+        return window.EPS_ARENA_CONFIG;
+    }
+    return {};
+}
+
+/** UID du propriétaire de l'espace adressé par cet appareil. */
+export function getOwnerUid() {
+    if (typeof window === 'undefined') return UID_REPLI;
+    try {
+        const valeur = localStorage.getItem(CLE_UID);
+        return (valeur && valeur.trim()) || UID_REPLI;
+    } catch (e) {
+        return UID_REPLI;
+    }
+}
+
+/** RNE de l'établissement : descriptif (archives, affichage), plus aucun chemin. */
+export function getRNE() {
+    if (typeof window !== 'undefined') {
+        try {
+            const stocke = localStorage.getItem('eps_arena_etabCode');
+            if (stocke) return stocke;
+        } catch (e) { /* stockage indisponible */ }
+    }
+    const cfg = getLocalConfig();
+    return cfg.rne || '';
+}
+
+/** Racine de tous les chemins de données : « data » (constante). */
+export function getEtabPath() {
+    return 'data';
+}
+
+/** Conservée pour compatibilité ascendante : ne fait plus rien. */
+export async function assurerRNE() {
+    return null;
+}
+
+export const FIREBASE_CONFIG = {
+    apiKey: getLocalConfig().apiKey || 'AIzaSyBdngK5H6AgTr9g2nE9JH52e1pbiIoi7GM',
+    authDomain: getLocalConfig().authDomain || 'eps-arena.firebaseapp.com',
+    databaseURL: getLocalConfig().firebaseDatabaseURL || DEFAULT_DB_URL,
+    projectId: getLocalConfig().projectId || 'eps-arena',
+    storageBucket: getLocalConfig().storageBucket || 'eps-arena.firebasestorage.app',
+    messagingSenderId: getLocalConfig().messagingSenderId || '129576505015',
+    appId: getLocalConfig().appId || '1:129576505015:web:9b495488b2ae94ad43c732'
+};
 
 const app = initializeApp(FIREBASE_CONFIG);
 export const db = getDatabase(app);
@@ -28,10 +95,22 @@ export const auth = getAuth(app);
  */
 function attendreEtatAuthInitial() {
     return new Promise((resolve) => {
-        const desabonner = onAuthStateChanged(auth, (utilisateur) => {
+        let regle = false;
+        const regler = (utilisateur) => {
+            if (regle) return;
+            regle = true;
+            clearTimeout(minuteur);
             desabonner();
             resolve(utilisateur);
-        });
+        };
+        const desabonner = onAuthStateChanged(auth, regler);
+        // Garde-fou : un état d'auth qui ne se résout pas (réseau lent, jeton à
+        // rafraîchir, backend injoignable) ne doit jamais bloquer le démarrage
+        // de toute l'application. On retombe sur une session anonyme.
+        const minuteur = setTimeout(() => {
+            desabonner();
+            regler(null);
+        }, 8000);
     });
 }
 
@@ -64,8 +143,9 @@ export function estCompteNomme() {
     return !!(auth.currentUser && auth.currentUser.email);
 }
 
-// Ré-export des helpers de configuration (source unique de l'uid et du RNE).
-export { getRNE, getEtabPath, assurerRNE, getOwnerUid };
+// Les helpers de configuration (getRNE, getEtabPath, assurerRNE, getOwnerUid,
+// CLE_UID, UID_REPLI, FIREBASE_CONFIG) sont désormais définis EN HAUT de ce
+// fichier : plus aucune dépendance à config/firebase-config.js au démarrage.
 
 // ------------------------------------------------------------------
 // HELPERS DE CHEMINS — source de vérité unique

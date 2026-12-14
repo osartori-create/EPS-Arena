@@ -799,9 +799,29 @@
     </div>
 
     <script src="./src/js/config/config.local.js"></script>
+    <script>
+        // Bandeau d'erreur de démarrage : si un module ne charge pas (fichier
+        // servi vide par le CDN, SDK Firebase indisponible, réseau…), on
+        // l'affiche au lieu de laisser une pastille « Connexion » grise muette.
+        window.afficherErreurDemarrage = function (err) {
+            const message = (err && (err.message || err)) || 'Erreur inconnue';
+            const bandeau = document.createElement('div');
+            bandeau.setAttribute('role', 'alert');
+            bandeau.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#b91c1c;color:#ffffff;padding:14px 18px;font:600 14px/1.5 system-ui,sans-serif;text-align:center;';
+            bandeau.textContent = '⚠️ EPS-Arena : échec du démarrage — ' + message;
+            document.body.appendChild(bandeau);
+        };
+    </script>
     <script type="module">
-        import { initApp } from './src/js/app.js';
-        initApp();
+        (async () => {
+            try {
+                const { initApp } = await import('./src/js/app.js');
+                initApp();
+            } catch (err) {
+                console.error('[EPS-Arena] Échec du démarrage :', err);
+                window.afficherErreurDemarrage(err);
+            }
+        })();
     </script>
         
 </body>

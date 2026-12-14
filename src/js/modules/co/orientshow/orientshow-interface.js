@@ -1,9 +1,9 @@
 // src/js/modules/orientshow/orientshow-interface.js
 // Adapté pour utiliser un conteneur dynamique
 
-import { getPhotoUrl } from '../../services/admin-service.js';
-import { getCurrentClasse, getLocalMapping, setLocalMapping } from '../../core/live-engine.js';
-import { setOrientShowConfig, listenOrientShowConfig } from '../../core/firebase-service.js';
+import { getPhotoUrl } from '../../../services/admin-service.js';
+import { getCurrentClasse, getLocalMapping, setLocalMapping } from '../../../core/live-engine.js';
+import { setOrientShowConfig, listenOrientShowConfig } from '../../../core/firebase-service.js';
 
 // Constantes
 const COULEURS = ['NOIR', 'ROUGE', 'BLEU', 'VERT', 'JAUNE'];

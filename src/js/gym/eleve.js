@@ -11,12 +11,12 @@ import {
     CLE_SESSION_KIOSK,
     normaliserTokenSession,
     estSessionActive
-} from './session-contrats.js';
+} from '../contrats/session-contrats.js';
 import {
     lireSessionFirebase,
     ecouterSessionFirebase,
     ecouterPublicationClasse
-} from './session-firebase.js';
+} from '../contrats/session-firebase.js';
 
 const KEY_PROF = 'eps_arena_profCode';
 const KEY_CLASSES = 'eps_arena_classes';

@@ -26,7 +26,9 @@
 //  (tests/espace-local.test.js), comme `groupe-identifiants.js`.
 // ════════════════════════════════════════════════════════════════
 
-import { CLE_UID } from '../config/firebase-config.js';
+// CLE_UID est inliné ici : ce module reste PUR (aucun Firebase importé),
+// donc testable sous Node. Même valeur que core/firebase-service.js.
+const CLE_UID = 'eps_arena_profCode';
 
 // Marque « cet onglet a déjà été réaligné pour cet uid ». Elle vit en
 // sessionStorage : elle survit au rechargement (donc casse une éventuelle

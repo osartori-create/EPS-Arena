@@ -49,8 +49,7 @@ import {
     reload,
     EmailAuthProvider
 } from "https://www.gstatic.com/firebasejs/9.1.3/firebase-auth.js";
-import { auth, db, ref, onValue, set, update, remove } from './firebase-service.js';
-import { FIREBASE_CONFIG } from '../config/firebase-config.js';
+import { auth, db, ref, onValue, set, update, remove, FIREBASE_CONFIG } from './firebase-service.js';
 import {
     creerGid,
     genererMotDePasse,

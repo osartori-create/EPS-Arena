@@ -27,14 +27,14 @@ import { exporterToutesLesDonnees, importerFichierSync } from '../services/sync-
 import { identiteCourante } from '../core/auth-service.js';
 import { lireEspaceLocal, alignerEspaceLocal } from '../core/espace-local.js';
 import { initCompteEnseignant } from '../ui/prof/compte-enseignant.js';
-import { etatEspace } from './espace-prof.js';
-import { construireLienSession, etatSession, texteLienSession } from './session-contrats.js';
+import { etatEspace } from '../contrats/espace-prof.js';
+import { construireLienSession, etatSession, texteLienSession } from '../contrats/session-contrats.js';
 import {
     demarrerSessionFirebase,
     terminerSessionFirebase,
     depublierClasseFirebase,
     ecouterSessionFirebase
-} from './session-firebase.js';
+} from '../contrats/session-firebase.js';
 
 const KEY_CLASSES = 'eps_arena_classes';
 const KEY_PROF = 'eps_arena_profCode';

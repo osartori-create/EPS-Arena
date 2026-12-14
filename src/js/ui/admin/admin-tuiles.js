@@ -35,7 +35,9 @@
 //  module métier n'importe donc ce fichier : le découplage est total.
 // ════════════════════════════════════════════════════════════════
 
-import { UID_REPLI } from '../../config/firebase-config.js';
+// UID_REPLI est inliné ici : ce module reste importable sous Node (tests),
+// sans tirer le SDK Firebase. Même valeur que core/firebase-service.js.
+const UID_REPLI = 'DEFAULT';
 import { lireEspaceLocal } from '../../core/espace-local.js';
 
 export const CLE_CLASSES = 'eps_arena_classes';
