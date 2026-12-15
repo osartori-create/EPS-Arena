@@ -36,7 +36,7 @@ import {
     textePhrase
 } from './danse-core.js';
 import { ORGANISATION_PAR_ID, CARTES_PHRASE } from './danse-config.js';
-import { getDanseTiragesSnapshot, setDanseTirages, listenDanseTirages } from './danse-firebase.js';
+import { getDanseTiragesSnapshot, setDanseTirages, listenDanseTirages, majTiragesCible } from './danse-firebase.js';
 
 function normaliserGroupe(id, groupe) {
     if (!groupe || typeof groupe !== 'object') return null;
@@ -128,24 +128,19 @@ export function construireTirage(opts = {}) {
  * @returns {Promise<Object>} les tirages à jour
  */
 export async function enregistrerTirageCode(classe, code, tirage, seance) {
-    const existants = normaliserTirages(await getDanseTiragesSnapshot(classe));
-    const maj = {
-        ...existants,
-        seance: seance || existants.seance,
+    const patch = {
         maj: Date.now(),
-        cartes: {
-            ...existants.cartes,
-            [String(code)]: {
-                cartes: (tirage.cartes || []).map(Number),
-                organisation: tirage.organisation || null,
-                organisationNom: tirage.organisationNom || '',
-                espace: tirage.espace || null,
-                timestamp: tirage.timestamp || Date.now()
-            }
+        [`cartes/${String(code)}`]: {
+            cartes: (tirage.cartes || []).map(Number),
+            organisation: tirage.organisation || null,
+            organisationNom: tirage.organisationNom || '',
+            espace: tirage.espace || null,
+            timestamp: tirage.timestamp || Date.now()
         }
     };
-    await setDanseTirages(classe, maj);
-    return maj;
+    if (seance) patch.seance = seance;
+    await majTiragesCible(classe, patch);
+    return normaliserTirages(await getDanseTiragesSnapshot(classe));
 }
 
 /**
@@ -259,16 +254,14 @@ export function composerGroupe(tirages, codes, opts = {}) {
  * @returns {Promise<Object>} les tirages à jour
  */
 export async function enregistrerGroupe(classe, id, groupe, seance) {
-    const existants = normaliserTirages(await getDanseTiragesSnapshot(classe));
     const propre = normaliserGroupe(id, groupe);
-    const maj = {
-        ...existants,
-        seance: seance || existants.seance,
+    const patch = {
         maj: Date.now(),
-        groupes: { ...existants.groupes, [id]: { ...propre, maj: Date.now() } }
+        [`groupes/${id}`]: { ...propre, maj: Date.now() }
     };
-    await setDanseTirages(classe, maj);
-    return maj;
+    if (seance) patch.seance = seance;
+    await majTiragesCible(classe, patch);
+    return normaliserTirages(await getDanseTiragesSnapshot(classe));
 }
 
 // Ajoute un danseur et lui tire une carte libre supplémentaire.
@@ -439,6 +432,36 @@ export const ajouterTrio = (tirages, trio) => majGroupe(
 );
 export const supprimerTrio = supprimerGroupe;
 export const majTrio = majGroupe;
+
+// Calcule le patch d'écriture CIBLÉE entre deux états de tirages : ne retourne
+// que les clés modifiées (`groupes/<id>`, `cartes/<code>`, `seance`). `null` sur
+// un chemin = suppression. Utilisé par le prof pour ne jamais réécrire le nœud
+// entier (deux iPads composent en parallèle sans qu'une écriture écrase l'autre).
+export function diffTirages(avant, apres) {
+    const a = normaliserTirages(avant);
+    const b = normaliserTirages(apres);
+    const patch = {};
+
+    const ids = new Set([...Object.keys(a.groupes), ...Object.keys(b.groupes)]);
+    ids.forEach(id => {
+        const av = a.groupes[id];
+        const ap = b.groupes[id];
+        if (!ap) patch[`groupes/${id}`] = null;
+        else if (!av || JSON.stringify(av) !== JSON.stringify(ap)) patch[`groupes/${id}`] = ap;
+    });
+
+    const codes = new Set([...Object.keys(a.cartes || {}), ...Object.keys(b.cartes || {})]);
+    codes.forEach(code => {
+        const av = a.cartes?.[code];
+        const ap = b.cartes?.[code];
+        if (!ap) patch[`cartes/${code}`] = null;
+        else if (!av || JSON.stringify(av) !== JSON.stringify(ap)) patch[`cartes/${code}`] = ap;
+    });
+
+    if (b.seance !== a.seance) patch.seance = b.seance;
+
+    return patch;
+}
 
 export async function sauvegarderTirages(classe, tirages) {
     const normalises = normaliserTirages(tirages);

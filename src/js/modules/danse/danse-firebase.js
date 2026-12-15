@@ -145,6 +145,17 @@ export function setDanseTirages(classe, tirages) {
 }
 
 // ============================================================
+// ÉCRITURE CIBLÉE DES TIRAGES (groupes / cartes individuelles)
+// ============================================================
+// Contrepartie de `setDanseTirages` (nœud entier). `patch` ne contient que les
+// clés modifiées : `groupes/<id>`, `cartes/<code>`, `seance`, `maj`. Deux iPads
+// composent ainsi en parallèle sans qu'une écriture écrase l'autre (même
+// discipline que l'acrosport). `null` sur un chemin = suppression de l'enfant.
+export function majTiragesCible(classe, patch) {
+    return update(ref(db, getTiragesPath(classe)), patch);
+}
+
+// ============================================================
 // TRANSMISSION DE L'ACTIVITÉ (le kiosk élève lit `config.activite`)
 // ============================================================
 export function publierActiviteDanse(classe) {

@@ -49,7 +49,10 @@
 // v11 : module « Gym – Contrats » — page kiosk `gym-contrats-eleve.html`,
 // coque par page, et vignettes `assets/gym/niveaux` précachées. Un cache v10
 // ne connaîtrait pas la page Gym : elle ne s'ouvrirait jamais hors ligne.
-const CACHE = 'eps-arena-contrats-v11';
+// v12 : ressourcethèque Acrosport (écran kiosk + section Config + GIF
+// `assets/Acro/Ressources` mis en cache à la demande). Un cache v11 ne
+// connaîtrait pas ces fichiers.
+const CACHE = 'eps-arena-contrats-v12';
 // Coque de secours par page kiosk : la page elle-même, rejouée hors ligne.
 // `eleve.html` n'a pas de coque dédiée (il a sa propre page).
 const COQUE_PAR_PAGE = {

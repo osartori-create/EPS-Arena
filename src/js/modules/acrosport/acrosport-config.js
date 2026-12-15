@@ -88,6 +88,74 @@ export const COULEURS_CROQUIS = [
     { id: 'lime', label: 'Gymnaste 3', couleur: '#a3e635' }
 ];
 
+// ============================================================
+// RESSOURCETHÈQUE (figures de référence pour les groupes)
+// ============================================================
+// Contenu pédagogique NON personnel : des GIF animés (et éventuellement des
+// vidéos en lien) classés par dossier, consultables par chaque groupe au kiosk.
+// Les GIF sont hébergés en local (assets/Acro/Ressources/<dossier>/), les vidéos
+// en lien externe (PeerTube/YouTube/Drive) — quelques mp4 courts en local restent
+// possibles. Le professeur personnalise la liste dans l'onglet Config.
+
+export const DOSSIERS_RESSOURCES = [
+    { id: 'duos', label: 'Duos' },
+    { id: 'trios', label: 'Trios' },
+    { id: 'quators', label: 'Quatuors' }
+];
+
+// Noms des fichiers GIF déposés (le libellé = code : D2, T1, X5…).
+const FICHIERS_RESSOURCES = {
+    duos: ['D2', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'D10', 'D11', 'D12', 'D13', 'D14', 'D15', 'D17', 'D18', 'D19', 'D20a', 'D20b', 'D24', 'D25', 'D26', 'D27', 'D28', 'D29', 'D30', 'D31', 'D32', 'D33', 'D34', 'D35', 'D36', 'D37', 'D38', 'D39', 'D40', 'D41', 'D42', 'D43', 'D44', 'D45', 'D46a', 'D46b'],
+    trios: ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8', 'T9', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T19', 'T20', 'T21', 'T22'],
+    quators: ['X1', 'X2', 'X3', 'X4', 'X5', 'X6', 'X7', 'X8', 'X9', 'X10', 'X11', 'X12']
+};
+
+// Catalogue par défaut : construit depuis les fichiers déposés.
+export const RESSOURCES_DEFAUT = Object.fromEntries(
+    DOSSIERS_RESSOURCES.map(d => [
+        d.id,
+        (FICHIERS_RESSOURCES[d.id] || []).map(f => ({
+            titre: f,
+            type: 'image',
+            src: `assets/Acro/Ressources/${d.id}/${f}.gif`
+        }))
+    ])
+);
+
+// Tolère les listes renvoyées en objets par Firebase.
+function listeDeRessources(v) {
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') return Object.values(v);
+    return [];
+}
+
+function entreeRessource(e) {
+    if (!e || typeof e !== 'object') return null;
+    const type = e.type === 'video' ? 'video' : 'image';
+    const src = String(e.src ?? '').trim();
+    if (!src) return null;
+    const titre = String(e.titre ?? '').trim();
+    return { titre: titre || src, type, src };
+}
+
+/**
+ * Normalise la ressourcethèque : les 3 dossiers connus, chacun une liste
+ * d'entrées `{ titre, type, src }`. Sans champ `ressources` (config ancienne),
+ * on repart du catalogue par défaut ; sinon on respecte ce qui est enregistré
+ * (un dossier vidé reste vide, une entrée modifiée est conservée, une entrée
+ * sans `src` est écartée).
+ */
+export function normaliserRessources(ressources) {
+    const fourni = !!(ressources && typeof ressources === 'object' && !Array.isArray(ressources));
+    const src = fourni ? ressources : RESSOURCES_DEFAUT;
+    const resultat = {};
+    DOSSIERS_RESSOURCES.forEach(d => {
+        const brut = fourni ? src[d.id] : RESSOURCES_DEFAUT[d.id];
+        resultat[d.id] = listeDeRessources(brut).map(entreeRessource).filter(Boolean);
+    });
+    return resultat;
+}
+
 // Niveaux d'ÉVALUATION du professeur (grille de la prestation).
 // 4 niveaux, du plus faible au plus élevé.
 export const NIVEAUX_PROF = [
@@ -168,6 +236,7 @@ export function construireConfigAcrosportDefaut() {
         groupeMin: 3,
         groupeMax: 6,
         paliers: paliersDefaut(),
+        ressources: normaliserRessources(RESSOURCES_DEFAUT),
         groupes: []
     };
 }
@@ -217,6 +286,10 @@ export function migrerConfigAcrosport(data) {
     // sécurité. Une config qui le porte encore est nettoyée ici (le drapeau
     // n'était de toute façon jamais relu s'il n'avait pas été enregistré).
     delete cfg.compositionEleve;
+
+    // Ressourcethèque : complétée/normalisée (une config qui en a déjà une
+    // n'est jamais écrasée ; une config ancienne reçoit le catalogue par défaut).
+    cfg.ressources = normaliserRessources(cfg.ressources);
 
     return cfg;
 }

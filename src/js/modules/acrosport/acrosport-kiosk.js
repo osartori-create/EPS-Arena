@@ -44,7 +44,9 @@ import {
     FIGURES,
     etapesStructure,
     NIVEAUX_COMPLEXITE,
-    COULEURS_CROQUIS
+    COULEURS_CROQUIS,
+    DOSSIERS_RESSOURCES,
+    normaliserRessources
 } from './acrosport-config.js';
 import { dessinerCroquis, attacherDessinCroquis } from './acrosport-croquis.js';
 import { afficherPaveCode } from '../../ui/eleve/saisie-code-kiosk.js';
@@ -72,6 +74,10 @@ let ecranCourant = 'code';
 let codeEnComposition = '';
 let codesSaisis = [];
 let erreurComposition = '';
+
+// Ressourcethèque : dossier affiché + visionneuse plein écran (état local).
+let ressourcesDossier = 'duos';
+let ressourceOuverte = null;
 
 // « Carnet d'entraînement » : quand un élève revient avec son code, on recharge
 // le dernier enchaînement envoyé par son groupe au lieu de repartir de zéro.
@@ -346,6 +352,7 @@ export function initAcrosportKiosk(classe) {
 function rafraichirEcranLecture() {
     if (ecranCourant === 'code') afficherSaisieCode();
     else if (ecranCourant === 'groupe') afficherEspaceGroupe();
+    else if (ecranCourant === 'ressources') afficherRessources();
 }
 
 export function cleanupAcrosportKiosk() {
@@ -763,6 +770,10 @@ function afficherEspaceGroupe() {
             </div>
         </div>
 
+        <button onclick="window.acrosportKioskRessources()" class="w-full bg-slate-800 border-2 border-slate-600 py-3 rounded-2xl font-black text-sm text-white active:scale-95">
+            📚 Ressources — figures en images & vidéos
+        </button>
+
         <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
             <div>
                 <div class="text-[10px] font-black uppercase text-slate-500 mb-1">Structure de l'enchaînement (composition + liaisons + formation finale)</div>
@@ -1016,5 +1027,108 @@ window.acrosportKioskQuitter = function () {
         container.classList.add('hidden');
     }
     if (typeof window.resetToLogin === 'function') window.resetToLogin();
+};
+
+// ============================================================
+// ÉCRAN RESSOURCES — ressourcethèque (lecture seule)
+// ============================================================
+// Contenu pédagogique non personnel fourni par le professeur (config), consulté
+// par le groupe. Images (GIF) en local, vidéos en lien ou mp4 local.
+
+function ressourcesDuConfig() {
+    return normaliserRessources(currentConfig?.ressources);
+}
+
+function estFichierVideoLocal(src) {
+    return /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(String(src || ''));
+}
+
+function afficherRessources() {
+    const container = getContainer();
+    if (!container) return;
+    ecranCourant = 'ressources';
+
+    const ressources = ressourcesDuConfig();
+    if (!DOSSIERS_RESSOURCES.some(d => d.id === ressourcesDossier)) {
+        ressourcesDossier = DOSSIERS_RESSOURCES[0].id;
+    }
+
+    const onglets = DOSSIERS_RESSOURCES.map(d => `
+        <button onclick="window.acrosportKioskRessourcesDossier('${d.id}')"
+                class="px-3 py-2 rounded-xl font-black text-xs ${ressourcesDossier === d.id ? 'bg-blue-600 text-white' : 'bg-slate-700 text-slate-300'} active:scale-95">
+            ${echapper(d.label)}
+        </button>`).join('');
+
+    const entrees = ressources[ressourcesDossier] || [];
+    const tuiles = entrees.length
+        ? entrees.map((e, i) => {
+            const estVideo = e.type === 'video';
+            return `
+                <button onclick="window.acrosportKioskRessourcesOuvrir('${ressourcesDossier}', ${i})"
+                        class="relative bg-slate-900 border border-slate-700 rounded-xl overflow-hidden text-left active:scale-95">
+                    ${estVideo
+                        ? `<div class="h-24 flex items-center justify-center text-3xl bg-slate-800">▶️</div>`
+                        : `<img src="${echapper(e.src)}" alt="${echapper(e.titre)}" loading="lazy" class="h-24 w-full object-contain bg-slate-950">`}
+                    <div class="px-2 py-1.5">
+                        <div class="text-[11px] font-black text-white truncate">${echapper(e.titre)}</div>
+                        <div class="text-[10px] text-slate-500 font-bold">${estVideo ? 'Vidéo' : 'Image'}</div>
+                    </div>
+                </button>`;
+        }).join('')
+        : '<p class="text-xs text-slate-500 col-span-full">Aucune ressource dans ce dossier.</p>';
+
+    container.innerHTML = `
+        <div class="flex items-center justify-between">
+            <h2 class="font-black text-blue-400 uppercase text-sm">📚 Ressources</h2>
+            <button onclick="window.acrosportKioskRetourGroupe()" class="bg-slate-700 px-3 py-1.5 rounded-xl font-black text-xs text-white">← Groupe</button>
+        </div>
+        <div class="flex flex-wrap gap-2">${onglets}</div>
+        <div class="grid grid-cols-3 gap-2">${tuiles}</div>
+        <p class="text-[10px] text-slate-500 text-center">Contenu fourni par le professeur · consultation libre</p>
+        ${ressourceOuverte ? visionneuseRessource(ressources) : ''}
+    `;
+}
+
+function visionneuseRessource(ressources) {
+    const entrees = ressources[ressourceOuverte.dossier] || [];
+    const e = entrees[ressourceOuverte.index];
+    if (!e) return '';
+
+    const media = e.type === 'video'
+        ? (estFichierVideoLocal(e.src)
+            ? `<video controls autoplay playsinline src="${echapper(e.src)}" class="max-h-[70vh] max-w-full rounded-xl bg-black"></video>`
+            : `<a href="${echapper(e.src)}" target="_blank" rel="noopener noreferrer" class="inline-block bg-blue-600 px-4 py-3 rounded-xl font-black text-white">▶️ Ouvrir la vidéo</a>`)
+        : `<img src="${echapper(e.src)}" alt="${echapper(e.titre)}" class="max-h-[70vh] max-w-full rounded-xl">`;
+
+    return `
+        <div class="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4" onclick="window.acrosportKioskRessourcesFermer()">
+            <div class="text-center max-w-full" onclick="event.stopPropagation()">
+                <div class="mb-2 text-sm font-black text-white">${echapper(e.titre)}</div>
+                ${media}
+                <button onclick="window.acrosportKioskRessourcesFermer()" class="mt-3 bg-slate-700 px-4 py-2 rounded-xl font-black text-sm text-white">✖ Fermer</button>
+            </div>
+        </div>`;
+}
+
+window.acrosportKioskRessources = function () {
+    ressourceOuverte = null;
+    afficherRessources();
+};
+window.acrosportKioskRetourGroupe = function () {
+    ressourceOuverte = null;
+    afficherEspaceGroupe();
+};
+window.acrosportKioskRessourcesDossier = function (id) {
+    ressourcesDossier = id;
+    ressourceOuverte = null;
+    afficherRessources();
+};
+window.acrosportKioskRessourcesOuvrir = function (dossier, index) {
+    ressourceOuverte = { dossier, index: Number(index) };
+    afficherRessources();
+};
+window.acrosportKioskRessourcesFermer = function () {
+    ressourceOuverte = null;
+    afficherRessources();
 };
 

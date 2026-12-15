@@ -17,7 +17,8 @@ import {
     validerTentativeDanse,
     publierActiviteDanse,
     publierClassesActives,
-    getDanseTiragesSnapshot
+    getDanseTiragesSnapshot,
+    majTiragesCible
 } from './danse-firebase.js';
 import {
     construireConfigDanseDefaut,
@@ -60,6 +61,7 @@ import {
     construireTirage,
     enregistrerTirageCode,
     sauvegarderTirages,
+    diffTirages,
     composerGroupe,
     enregistrerGroupe,
     ajouterMembreGroupe,
@@ -777,8 +779,11 @@ function renderTirages() {
 }
 
 async function enregistrerTiragesMaj(nouveaux) {
+    const patch = diffTirages(tirages, nouveaux);
+    patch.maj = Date.now();
     try {
-        tirages = await sauvegarderTirages(classeCourante, nouveaux);
+        await majTiragesCible(classeCourante, patch);
+        tirages = normaliserTirages(nouveaux);
         afficherInterface();
     } catch (err) {
         console.error('[danse] Sauvegarde des tirages impossible :', err);
@@ -837,7 +842,20 @@ window.danseProfToutRelancer = async function () {
 
 window.danseProfViderTirages = async function () {
     if (!confirm('Vider tous les groupes et toutes les cartes de la classe ?')) return;
-    await enregistrerTiragesMaj({ seance: config?.seance || 1, cartes: {}, groupes: {} });
+    try {
+        // Suppression atomique des deux sous-arbres (sans réécrire le nœud entier).
+        await majTiragesCible(classeCourante, {
+            maj: Date.now(),
+            seance: config?.seance || 1,
+            cartes: null,
+            groupes: null
+        });
+        tirages = normaliserTirages({ seance: config?.seance || 1, cartes: {}, groupes: {} });
+        afficherInterface();
+    } catch (err) {
+        console.error('[danse] Vidage impossible :', err);
+        alert('❌ Vidage impossible.');
+    }
 };
 
 // Composition d'un groupe par le professeur (codes séparés par , ; ou espace).

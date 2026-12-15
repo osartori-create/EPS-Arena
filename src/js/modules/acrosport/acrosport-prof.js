@@ -32,7 +32,9 @@ import {
     etapesStructure,
     NIVEAUX_PROF,
     RUBRIQUE_CRITERES,
-    CRITERES_FIGURE
+    CRITERES_FIGURE,
+    DOSSIERS_RESSOURCES,
+    normaliserRessources
 } from './acrosport-config.js';
 import {
     palierGroupe,
@@ -1126,6 +1128,7 @@ function renderConfig() {
             <p class="text-[11px] text-slate-500 mt-1">Aucun barème chiffré : le professeur choisit librement la couleur du palier atteint.</p>
         </div>
         ${paliers}
+        ${renderRessourcesConfig()}
     </div>`;
 }
 
@@ -1140,6 +1143,91 @@ function renderCartePalier(palier) {
         <p class="text-[11px] text-slate-400">${echapper(palier.descriptif || '')}</p>
     </div>`;
 }
+
+// ============================================================
+// RESSOURCETHÈQUE (édition prof)
+// ============================================================
+// Lit la ressourcethèque BRUTE : les entrées en cours de saisie (src vide) doivent
+// rester visibles et modifiables ici, contrairement au kiosk qui les écarte.
+function entreesRessourcesProf(dossierId) {
+    const r = (config && typeof config.ressources === 'object') ? config.ressources : {};
+    const brut = r[dossierId];
+    if (Array.isArray(brut)) return brut;
+    if (brut && typeof brut === 'object') return Object.values(brut);
+    return [];
+}
+
+function renderRessourcesConfig() {
+    const blocs = DOSSIERS_RESSOURCES.map(d => {
+        const entrees = entreesRessourcesProf(d.id)
+            .map(e => (e && typeof e === 'object') ? e : { titre: '', type: 'image', src: '' });
+        const lignes = entrees.map((e, i) => `
+            <div class="flex flex-wrap items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-lg p-1.5">
+                <input value="${echapper(e.titre || '')}" onchange="window.acrosportProfRessourceMaj('${d.id}', ${i}, 'titre', this.value)"
+                       placeholder="Titre" class="flex-1 min-w-[90px] bg-slate-800 border border-slate-600 rounded px-2 py-1 text-[11px] font-bold text-white">
+                <select onchange="window.acrosportProfRessourceMaj('${d.id}', ${i}, 'type', this.value)"
+                        class="bg-slate-800 border border-slate-600 rounded px-1 py-1 text-[11px] font-bold text-white">
+                    <option value="image" ${e.type !== 'video' ? 'selected' : ''}>Image</option>
+                    <option value="video" ${e.type === 'video' ? 'selected' : ''}>Vidéo</option>
+                </select>
+                <input value="${echapper(e.src || '')}" onchange="window.acrosportProfRessourceMaj('${d.id}', ${i}, 'src', this.value)"
+                       placeholder="assets/Acro/Ressources/… ou https://…"
+                       class="flex-1 min-w-[140px] bg-slate-800 border border-slate-600 rounded px-2 py-1 text-[11px] font-mono text-white">
+                <button onclick="window.acrosportProfRessourceRetirer('${d.id}', ${i})"
+                        class="px-1.5 py-1 rounded bg-slate-700 text-[10px] font-black text-slate-300 active:scale-95">✖</button>
+            </div>`).join('');
+        return `
+            <div class="space-y-1">
+                <div class="flex items-center gap-2">
+                    <span class="text-[11px] font-black text-slate-300 uppercase">${echapper(d.label)}</span>
+                    <span class="text-[10px] font-bold text-slate-500">(${entrees.length})</span>
+                    <button onclick="window.acrosportProfRessourceAjouter('${d.id}')"
+                            class="ml-auto bg-slate-700 px-2 py-1 rounded-lg text-[10px] font-black text-white active:scale-95">＋ Ajouter</button>
+                </div>
+                ${lignes || '<p class="text-[10px] text-slate-600">Aucune ressource.</p>'}
+            </div>`;
+    }).join('');
+
+    return `<div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
+        <div class="flex flex-wrap items-center gap-2">
+            <h4 class="font-black text-blue-400 uppercase text-xs">📚 Ressourcethèque</h4>
+            <span class="ml-auto text-[10px] font-bold text-emerald-400">💾 enregistré automatiquement</span>
+        </div>
+        <p class="text-[11px] text-slate-500">
+            Images (GIF) en local dans <span class="font-mono">assets/Acro/Ressources/&lt;dossier&gt;/</span> ; vidéos en lien (PeerTube/YouTube/Drive) ou mp4 local.
+            Chaque groupe consulte ce contenu au kiosk.
+        </p>
+        ${blocs}
+    </div>`;
+}
+
+window.acrosportProfRessourceMaj = function (dossier, index, champ, valeur) {
+    if (!config) return;
+    const entrees = Array.isArray(config.ressources?.[dossier]) ? config.ressources[dossier] : null;
+    if (!entrees || !entrees[index]) return;
+    if (champ === 'type') entrees[index].type = String(valeur) === 'video' ? 'video' : 'image';
+    else entrees[index][champ] = String(valeur ?? '');
+    afficherInterface();
+    planifierSauvegardeConfig();
+};
+
+window.acrosportProfRessourceAjouter = function (dossier) {
+    if (!config) return;
+    if (!config.ressources || typeof config.ressources !== 'object') config.ressources = {};
+    if (!Array.isArray(config.ressources[dossier])) config.ressources[dossier] = [];
+    config.ressources[dossier].push({ titre: '', type: 'image', src: '' });
+    afficherInterface();
+    planifierSauvegardeConfig();
+};
+
+window.acrosportProfRessourceRetirer = function (dossier, index) {
+    if (!config) return;
+    if (Array.isArray(config.ressources?.[dossier])) {
+        config.ressources[dossier].splice(index, 1);
+    }
+    afficherInterface();
+    planifierSauvegardeConfig();
+};
 
 // Bornes de taille du groupe composé : quelle = 0 (min) ou 1 (max).
 window.acrosportConfigBornes = function (delta, quelle) {
