@@ -88,6 +88,8 @@ let restauree = false;            // a-t-on déjà rechargé l'état pour ce gro
 // les traits partent dans l'enchaînement.
 let croquisPhotos = {}; // { [indexFigure]: { image: HTMLImageElement, url: string } }
 let croquisCouleur = COULEURS_CROQUIS[0].couleur;
+let croquisPleinEcran = null;      // { index } : figure en édition plein écran (ou null)
+let detacherCroquisPleinEcran = null;
 
 // ============================================================
 // HELPERS DOM
@@ -205,6 +207,8 @@ function blocCroquisKiosk(index) {
         <div class="flex flex-wrap items-center gap-1.5">
             <span class="text-[10px] font-black uppercase text-slate-500">📐 Fil de fer</span>
             <span id="acrosport-croquis-compteur-${index}" class="text-[10px] font-bold text-slate-400">${nbTraits} trait(s)</span>
+            <button type="button" onclick="window.acrosportKioskCroquisAgrandir(${index})" title="Tracer en plein écran"
+                class="ml-auto bg-slate-700 px-2 py-1 rounded-lg text-[11px] font-black text-white active:scale-95">⛶ Plein écran</button>
         </div>
         <div class="flex flex-wrap items-center gap-1.5">
             ${palette}
@@ -314,6 +318,7 @@ export function initAcrosportKiosk(classe) {
     codesSaisis = [];
     erreurComposition = '';
     ecranCourant = 'code';
+    fermerCroquisPleinEcran();
     libererPhotosCroquis();
     croquisCouleur = COULEURS_CROQUIS[0].couleur;
 
@@ -355,6 +360,7 @@ function rafraichirEcranLecture() {
 }
 
 export function cleanupAcrosportKiosk() {
+    fermerCroquisPleinEcran();
     if (configListener) { configListener(); configListener = null; }
     if (perfListener) { perfListener(); perfListener = null; }
     if (groupesListener) { groupesListener(); groupesListener = null; }
@@ -870,7 +876,14 @@ window.acrosportKioskCroquisFichier = function (index, input) {
     image.onload = () => {
         libererPhotoFigure(index);
         croquisPhotos[index] = { image, url };
-        afficherEspaceGroupe();
+        if (croquisPleinEcran !== null) {
+            // Éditeur plein écran déjà ouvert : on redessine le grand canvas.
+            const canvas = document.getElementById('acrosport-croquis-plein-ecran-canvas');
+            if (canvas) dessinerCroquis(canvas, croquisFigure(index), { photo: image });
+        } else {
+            // Ouvre directement l'éditeur plein écran sur cette figure.
+            ouvrirCroquisPleinEcran(index);
+        }
     };
     image.onerror = () => {
         try { URL.revokeObjectURL(url); } catch (err) { /* noop */ }
@@ -878,6 +891,111 @@ window.acrosportKioskCroquisFichier = function (index, input) {
     };
     image.src = url;
     input.value = '';
+};
+
+// ============================================================
+// ÉDITEUR « FIL DE FER » PLEIN ÉCRAN (tracé au doigt confortable)
+// ============================================================
+// La photo s'affiche en grand (format de l'appareil conservé) et le canvas
+// occupe l'écran : le groupe trace ses silhouettes au doigt sans vignette.
+// Les traits restent en coordonnées normalisées 0..1 : ils se replient
+// automatiquement dans la vignette inline à la fermeture.
+function fermerCroquisPleinEcran() {
+    if (typeof detacherCroquisPleinEcran === 'function') {
+        detacherCroquisPleinEcran();
+        detacherCroquisPleinEcran = null;
+    }
+    const overlay = document.getElementById('acrosport-croquis-plein-ecran');
+    if (overlay) overlay.remove();
+    croquisPleinEcran = null;
+}
+
+function ouvrirCroquisPleinEcran(index) {
+    if (croquisPleinEcran !== null) return; // déjà ouvert
+    const fig = (enchainement.figures || [])[index];
+    if (!fig) return;
+
+    croquisPleinEcran = index;
+
+    const palette = COULEURS_CROQUIS.map((n, i) => {
+        const actif = croquisCouleur === n.couleur;
+        const cls = actif ? 'border-white scale-110' : 'border-slate-600 opacity-70';
+        return `<button type="button" data-croquis-couleur="${i}"
+            onclick="window.acrosportKioskCroquisCouleur(${index},${i})"
+            title="${echapper(n.label)}" aria-label="${echapper(n.label)}"
+            class="w-9 h-9 rounded-full border-2 ${cls} active:scale-95"
+            style="background:${n.couleur}"></button>`;
+    }).join('');
+
+    const overlay = document.createElement('div');
+    overlay.id = 'acrosport-croquis-plein-ecran';
+    overlay.className = 'fixed inset-0 z-[60] bg-slate-950 flex flex-col';
+    overlay.innerHTML = `
+        <div class="flex flex-wrap items-center gap-2 p-3 border-b border-slate-800">
+            <span class="font-black text-white text-sm">📐 Fil de fer — figure ${index + 1}</span>
+            <span id="acrosport-croquis-plein-ecran-compteur" class="text-[11px] font-bold text-slate-400">${croquisFigure(index).traits.length} trait(s)</span>
+            <div class="flex gap-1.5 ml-2">${palette}</div>
+            <div class="ml-auto flex flex-wrap gap-1.5">
+                <button onclick="window.acrosportKioskCroquisPleinEcranAnnuler()" title="Annuler le dernier trait"
+                    class="bg-slate-800 px-2.5 py-1.5 rounded-lg text-[12px] font-black text-white active:scale-95">↩️</button>
+                <button onclick="window.acrosportKioskCroquisPleinEcranEffacer()" title="Effacer le croquis"
+                    class="bg-red-950 px-2.5 py-1.5 rounded-lg text-[12px] font-black text-red-300 border border-red-800 active:scale-95">🗑️</button>
+                <button onclick="window.acrosportKioskCroquisPleinEcranPhoto()" title="Choisir une photo"
+                    class="bg-slate-800 px-2.5 py-1.5 rounded-lg text-[12px] font-black text-white active:scale-95">📷</button>
+                <button onclick="window.acrosportKioskCroquisFermer()"
+                    class="bg-emerald-600 px-3 py-1.5 rounded-lg text-[12px] font-black text-white active:scale-95">✓ Terminer</button>
+            </div>
+        </div>
+        <div class="flex-1 min-h-0 relative">
+            <canvas id="acrosport-croquis-plein-ecran-canvas"
+                class="absolute inset-0 w-full h-full"
+                style="touch-action:none"></canvas>
+        </div>
+        <input id="acrosport-croquis-plein-ecran-photo-input" type="file" accept="image/*" capture="environment"
+            class="hidden" onchange="window.acrosportKioskCroquisFichier(${index}, this)">
+    `;
+    document.body.appendChild(overlay);
+
+    const canvas = document.getElementById('acrosport-croquis-plein-ecran-canvas');
+    dessinerCroquis(canvas, croquisFigure(index), { photo: croquisPhotos[index] ? croquisPhotos[index].image : null });
+    const attache = attacherDessinCroquis(canvas, {
+        getCroquis: () => croquisFigure(index),
+        getCouleur: () => croquisCouleur,
+        getPhoto: () => (croquisPhotos[index] ? croquisPhotos[index].image : null),
+        surModifie: () => {
+            const el = document.getElementById('acrosport-croquis-plein-ecran-compteur');
+            if (el) el.textContent = `${croquisFigure(index).traits.length} trait(s)`;
+        }
+    });
+    detacherCroquisPleinEcran = attache.detacher;
+}
+
+window.acrosportKioskCroquisAgrandir = function (index) { ouvrirCroquisPleinEcran(index); };
+window.acrosportKioskCroquisFermer = function () {
+    fermerCroquisPleinEcran();
+    afficherEspaceGroupe();
+};
+window.acrosportKioskCroquisPleinEcranAnnuler = function () {
+    if (croquisPleinEcran === null) return;
+    const traits = croquisFigure(croquisPleinEcran).traits;
+    if (traits.length) traits.pop();
+    const canvas = document.getElementById('acrosport-croquis-plein-ecran-canvas');
+    if (canvas) dessinerCroquis(canvas, croquisFigure(croquisPleinEcran), { photo: croquisPhotos[croquisPleinEcran] ? croquisPhotos[croquisPleinEcran].image : null });
+    const el = document.getElementById('acrosport-croquis-plein-ecran-compteur');
+    if (el) el.textContent = `${traits.length} trait(s)`;
+};
+window.acrosportKioskCroquisPleinEcranEffacer = function () {
+    if (croquisPleinEcran === null) return;
+    croquisFigure(croquisPleinEcran).traits = [];
+    libererPhotoFigure(croquisPleinEcran);
+    const canvas = document.getElementById('acrosport-croquis-plein-ecran-canvas');
+    if (canvas) dessinerCroquis(canvas, croquisFigure(croquisPleinEcran), { photo: null });
+    const el = document.getElementById('acrosport-croquis-plein-ecran-compteur');
+    if (el) el.textContent = '0 trait(s)';
+};
+window.acrosportKioskCroquisPleinEcranPhoto = function () {
+    const input = document.getElementById('acrosport-croquis-plein-ecran-photo-input');
+    if (input) input.click();
 };
 
 // Niveau de complexification auto-déclaré d'une figure (re-clic = efface).
