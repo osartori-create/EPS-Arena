@@ -45,7 +45,6 @@ import {
     etapesStructure,
     NIVEAUX_COMPLEXITE,
     COULEURS_CROQUIS,
-    DOSSIERS_RESSOURCES,
     normaliserRessources
 } from './acrosport-config.js';
 import { dessinerCroquis, attacherDessinCroquis } from './acrosport-croquis.js';
@@ -1043,23 +1042,26 @@ function estFichierVideoLocal(src) {
     return /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(String(src || ''));
 }
 
+function dossierDeId(ressources, id) {
+    return (ressources || []).find(d => d && d.id === id) || null;
+}
+
 function afficherRessources() {
     const container = getContainer();
     if (!container) return;
     ecranCourant = 'ressources';
 
     const ressources = ressourcesDuConfig();
-    if (!DOSSIERS_RESSOURCES.some(d => d.id === ressourcesDossier)) {
-        ressourcesDossier = DOSSIERS_RESSOURCES[0].id;
-    }
+    const dossierCourant = dossierDeId(ressources, ressourcesDossier) || ressources[0] || null;
+    if (dossierCourant) ressourcesDossier = dossierCourant.id;
 
-    const onglets = DOSSIERS_RESSOURCES.map(d => `
+    const onglets = ressources.map(d => `
         <button onclick="window.acrosportKioskRessourcesDossier('${d.id}')"
                 class="px-3 py-2 rounded-xl font-black text-xs ${ressourcesDossier === d.id ? 'bg-blue-600 text-white' : 'bg-slate-700 text-slate-300'} active:scale-95">
             ${echapper(d.label)}
         </button>`).join('');
 
-    const entrees = ressources[ressourcesDossier] || [];
+    const entrees = dossierCourant ? (dossierCourant.entrees || []) : [];
     const tuiles = entrees.length
         ? entrees.map((e, i) => {
             const estVideo = e.type === 'video';
@@ -1068,7 +1070,7 @@ function afficherRessources() {
                         class="relative bg-slate-900 border border-slate-700 rounded-xl overflow-hidden text-left active:scale-95">
                     ${estVideo
                         ? `<div class="h-24 flex items-center justify-center text-3xl bg-slate-800">▶️</div>`
-                        : `<img src="${echapper(e.src)}" alt="${echapper(e.titre)}" loading="lazy" class="h-24 w-full object-contain bg-slate-950">`}
+                        : `<img src="${echapper(e.src)}" alt="${echapper(e.titre)}" loading="lazy" class="h-24 w-full object-contain bg-white p-1">`}
                     <div class="px-2 py-1.5">
                         <div class="text-[11px] font-black text-white truncate">${echapper(e.titre)}</div>
                         <div class="text-[10px] text-slate-500 font-bold">${estVideo ? 'Vidéo' : 'Image'}</div>
@@ -1090,8 +1092,8 @@ function afficherRessources() {
 }
 
 function visionneuseRessource(ressources) {
-    const entrees = ressources[ressourceOuverte.dossier] || [];
-    const e = entrees[ressourceOuverte.index];
+    const dossier = dossierDeId(ressources, ressourceOuverte.dossier);
+    const e = dossier ? (dossier.entrees || [])[ressourceOuverte.index] : null;
     if (!e) return '';
 
     const media = e.type === 'video'
@@ -1101,9 +1103,9 @@ function visionneuseRessource(ressources) {
         : `<img src="${echapper(e.src)}" alt="${echapper(e.titre)}" class="max-h-[70vh] max-w-full rounded-xl">`;
 
     return `
-        <div class="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4" onclick="window.acrosportKioskRessourcesFermer()">
+        <div class="fixed inset-0 z-50 bg-white/95 flex items-center justify-center p-4" onclick="window.acrosportKioskRessourcesFermer()">
             <div class="text-center max-w-full" onclick="event.stopPropagation()">
-                <div class="mb-2 text-sm font-black text-white">${echapper(e.titre)}</div>
+                <div class="mb-2 text-sm font-black text-slate-900">${echapper(e.titre)}</div>
                 ${media}
                 <button onclick="window.acrosportKioskRessourcesFermer()" class="mt-3 bg-slate-700 px-4 py-2 rounded-xl font-black text-sm text-white">✖ Fermer</button>
             </div>

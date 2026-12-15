@@ -110,17 +110,20 @@ const FICHIERS_RESSOURCES = {
     quators: ['X1', 'X2', 'X3', 'X4', 'X5', 'X6', 'X7', 'X8', 'X9', 'X10', 'X11', 'X12']
 };
 
-// Catalogue par défaut : construit depuis les fichiers déposés.
-export const RESSOURCES_DEFAUT = Object.fromEntries(
-    DOSSIERS_RESSOURCES.map(d => [
-        d.id,
-        (FICHIERS_RESSOURCES[d.id] || []).map(f => ({
-            titre: f,
-            type: 'image',
-            src: `assets/Acro/Ressources/${d.id}/${f}.gif`
-        }))
-    ])
-);
+function entreesDepuisFichiers(dossierId) {
+    return (FICHIERS_RESSOURCES[dossierId] || []).map(f => ({
+        titre: f,
+        type: 'image',
+        src: `assets/Acro/Ressources/${dossierId}/${f}.gif`
+    }));
+}
+
+// Catalogue par défaut : les dossiers de départ remplis avec les GIF déposés.
+export const RESSOURCES_DEFAUT = DOSSIERS_RESSOURCES.map(d => ({
+    id: d.id,
+    label: d.label,
+    entrees: entreesDepuisFichiers(d.id)
+}));
 
 // Tolère les listes renvoyées en objets par Firebase.
 function listeDeRessources(v) {
@@ -138,22 +141,64 @@ function entreeRessource(e) {
     return { titre: titre || src, type, src };
 }
 
+// Nom lisible d'un identifiant de dossier (libellé par défaut).
+export function libelleDossier(id) {
+    const connu = DOSSIERS_RESSOURCES.find(d => d.id === id);
+    if (connu) return connu.label;
+    const brut = String(id || '').replace(/[-_]+/g, ' ').trim();
+    if (!brut) return 'Dossier';
+    return brut.charAt(0).toUpperCase() + brut.slice(1);
+}
+
+// Identifiant stable d'un dossier, dérivé du nom saisi (minuscules, sans
+// accents, espaces/pontuations → tirets).
+export function slugDossier(nom) {
+    return String(nom || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+}
+
 /**
- * Normalise la ressourcethèque : les 3 dossiers connus, chacun une liste
- * d'entrées `{ titre, type, src }`. Sans champ `ressources` (config ancienne),
- * on repart du catalogue par défaut ; sinon on respecte ce qui est enregistré
- * (un dossier vidé reste vide, une entrée modifiée est conservée, une entrée
- * sans `src` est écartée).
+ * Normalise la ressourcethèque en LISTE de dossiers `{ id, label, entrees }`.
+ * - absente / null → catalogue par défaut (copie fraîche) ;
+ * - OBJET (ancienne forme `{ duos:[…], trios:[…], quators:[…] }`) → migrée en
+ *   liste (clé → `id`, libellé via `libelleDossier`) ;
+ * - LISTE (forme courante) → normalisée, identifiants dédupliqués.
+ * Une entrée sans `src` est écartée ; un dossier vide reste vide.
  */
 export function normaliserRessources(ressources) {
-    const fourni = !!(ressources && typeof ressources === 'object' && !Array.isArray(ressources));
-    const src = fourni ? ressources : RESSOURCES_DEFAUT;
-    const resultat = {};
-    DOSSIERS_RESSOURCES.forEach(d => {
-        const brut = fourni ? src[d.id] : RESSOURCES_DEFAUT[d.id];
-        resultat[d.id] = listeDeRessources(brut).map(entreeRessource).filter(Boolean);
-    });
-    return resultat;
+    if (!ressources) {
+        return RESSOURCES_DEFAUT.map(d => ({ ...d, entrees: d.entrees.map(e => ({ ...e })) }));
+    }
+
+    // Ancienne forme : objet `{ dossierId: [entrees] }`.
+    if (!Array.isArray(ressources) && typeof ressources === 'object') {
+        return Object.keys(ressources).map(id => ({
+            id,
+            label: libelleDossier(id),
+            entrees: listeDeRessources(ressources[id]).map(entreeRessource).filter(Boolean)
+        }));
+    }
+
+    // Forme courante : liste de dossiers (identifiants dédupliqués).
+    const vus = new Set();
+    return listeDeRessources(ressources).map(dossier => {
+        if (!dossier || typeof dossier !== 'object') return null;
+        let id = slugDossier(dossier.id) || slugDossier(dossier.label) || 'dossier';
+        if (vus.has(id)) {
+            let n = 2;
+            while (vus.has(`${id}-${n}`)) n++;
+            id = `${id}-${n}`;
+        }
+        vus.add(id);
+        return {
+            id,
+            label: String(dossier.label ?? libelleDossier(id)),
+            entrees: listeDeRessources(dossier.entrees).map(entreeRessource).filter(Boolean)
+        };
+    }).filter(Boolean);
 }
 
 // Niveaux d'ÉVALUATION du professeur (grille de la prestation).
