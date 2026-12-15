@@ -9,7 +9,7 @@
 //   - La configuration (contrats, tirages) est NON personnelle.
 
 import { getEtab } from '../../core/firebase-service.js';
-import { db, ref, onValue, push, set, update } from '../../core/firebase-service.js';
+import { db, ref, onValue, push, set, update, remove } from '../../core/firebase-service.js';
 
 function getBaseProf() {
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
@@ -153,4 +153,42 @@ export function publierActiviteDanse(classe) {
 
 export function publierClassesActives(classe) {
     return set(ref(db, `${getBaseProf()}/active_classes/${classe}`), true);
+}
+
+// ============================================================
+// MUSIQUES (boîte à musiques : URL YouTube déposées par les groupes)
+// ============================================================
+// Non personnel : une URL YouTube + le label du groupe. Aucun nom ni code élève.
+export function getMusiquesPath(classe) {
+    return `${getBasePath(classe)}/musiques`;
+}
+
+export function listenDanseMusiques(classe, callback) {
+    return onValue(ref(db, getMusiquesPath(classe)), (snap) => callback(snap.val() || {}));
+}
+
+export function getDanseMusiquesSnapshot(classe) {
+    return new Promise((resolve) => {
+        onValue(ref(db, getMusiquesPath(classe)), (snap) => resolve(snap.val() || null), { onlyOnce: true });
+    });
+}
+
+/**
+ * Dépose une musique. L'URL doit déjà être normalisée/validée par le kiosk
+ * (normaliserUrlYoutube dans danse-core.js) : on ne stocke qu'une chaîne propre
+ * et le label du groupe, avec un horodatage.
+ */
+export function addDanseMusique(classe, data) {
+    const url = String(data?.url ?? '').trim();
+    const groupe = String(data?.groupe ?? '').trim();
+    if (!url) return Promise.reject(new Error('URL manquante.'));
+    return push(ref(db, getMusiquesPath(classe)), {
+        url,
+        groupe,
+        timestamp: Date.now()
+    });
+}
+
+export function supprimerDanseMusique(classe, key) {
+    return remove(ref(db, `${getMusiquesPath(classe)}/${key}`));
 }

@@ -22,6 +22,7 @@ import {
     listenDanseTirages,
     listenDanseAutoevals,
     addDanseTentative,
+    addDanseMusique,
     setDanseAutoeval,
     getDanseTiragesSnapshot
 } from './danse-firebase.js';
@@ -70,7 +71,8 @@ import {
     derniereAutoeval,
     autoevalPrecedente,
     autoevalDeSeance,
-    contratDepuisAutoeval
+    contratDepuisAutoeval,
+    normaliserUrlYoutube
 } from './danse-core.js';
 import { ouvrirRoueDuDestin, jouerFanfare, lancerFeuxArtifice, fermerAudio } from './danse-roue.js';
 
@@ -575,7 +577,8 @@ function afficherMenuRoles() {
         { id: 'danseur', emoji: EMOJI_DANSEUR, titre: 'Je danse', texte: 'Qui a quelle carte + le procédé' },
         { id: 'autoeval', emoji: '🪞', titre: "Je m'évalue", texte: 'Dire mon niveau, le juge confirme' },
         { id: 'juge', emoji: '⚖️', titre: 'Je juge', texte: "Confirmer ou ajuster un niveau" },
-        { id: 'observateur', emoji: '👁️', titre: "J'observe", texte: 'Consulter la fiche de rôle' }
+        { id: 'observateur', emoji: '👁️', titre: "J'observe", texte: 'Consulter la fiche de rôle' },
+        { id: 'musique', emoji: '🎵', titre: 'Une musique', texte: "Déposer l'URL YouTube du groupe" }
     ].filter(c => roleActif(c.id));
 
     container.innerHTML = `
@@ -605,6 +608,7 @@ window.danseRole = function (role) {
     if (role === 'danseur') afficherDanseur();
     else if (role === 'autoeval') { initialiserAutoeval(); afficherAutoeval(); }
     else if (role === 'juge') afficherSaisieCodeJuge();
+    else if (role === 'musique') afficherMusique();
     else afficherObservateur();
 };
 
@@ -1760,3 +1764,62 @@ function afficherObservateur() {
         <button onclick="window.danseRoles()" class="w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Retour aux rôles</button>
     `;
 }
+
+// ============================================================
+// ÉCRAN 7 — MUSIQUE : DÉPÔT D'UNE URL YOUTUBE
+// ============================================================
+// Le groupe colle l'URL d'une vidéo YouTube ; elle remonte sur l'iPad du
+// professeur (branché sur l'enceinte Bluetooth). Aucune donnée nominative :
+// seule l'URL (validée) et le label du groupe sont transmis.
+function afficherMusique() {
+    if (!container) return;
+    ecranCourant = 'musique';
+
+    const labelGroupe = String(groupeCourant?.label || '').trim() || 'Mon groupe';
+
+    container.innerHTML = `
+        <div class="flex items-center justify-between">
+            <h2 class="font-black text-rose-400 uppercase text-sm">🎵 Une musique pour la séance</h2>
+            <button onclick="window.danseRoles()" class="bg-slate-700 px-3 py-1.5 rounded-xl font-black text-xs text-white">← Rôles</button>
+        </div>
+        <div class="bg-slate-800 border-2 border-rose-500 rounded-2xl p-3 space-y-2">
+            <p class="text-xs text-slate-300 font-bold">
+                Colle ici l'URL d'une vidéo YouTube. Elle remontera sur l'iPad du professeur, branché sur l'enceinte.
+            </p>
+            <input id="danse-musique-url" type="url" inputmode="url" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+                   onkeydown="if(event.key==='Enter'){event.preventDefault();window.danseEnvoyerMusique();}"
+                   placeholder="https://youtube.com/watch?v=…"
+                   class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-3 text-sm font-bold text-white placeholder:text-slate-500">
+            <p id="danse-musique-retour" class="text-xs font-bold text-emerald-300 hidden"></p>
+            <button onclick="window.danseEnvoyerMusique()"
+                    class="w-full bg-rose-600 py-3 rounded-2xl font-black text-sm text-white border-2 border-rose-400 active:scale-95">
+                📤 Envoyer au professeur
+            </button>
+            <p class="text-[10px] text-slate-500 font-bold text-center">👥 ${echapper(labelGroupe)}</p>
+        </div>
+    `;
+}
+
+window.danseEnvoyerMusique = async function () {
+    const champ = document.getElementById('danse-musique-url');
+    const retour = document.getElementById('danse-musique-retour');
+    if (!champ || !retour) return;
+
+    const url = normaliserUrlYoutube(champ.value);
+    if (!url) {
+        retour.textContent = '❌ URL YouTube non reconnue. Colle un lien « youtube.com/watch?v=… », « youtu.be/… » ou « Shorts ».';
+        retour.classList.remove('hidden');
+        return;
+    }
+
+    const groupe = String(groupeCourant?.label || '').trim();
+    try {
+        await addDanseMusique(classe, { url, groupe });
+        champ.value = '';
+        retour.textContent = '✅ Musique envoyée au professeur !';
+    } catch (err) {
+        console.error('[danse] Envoi de la musique impossible :', err);
+        retour.textContent = '❌ Envoi impossible. Vérifie la connexion.';
+    }
+    retour.classList.remove('hidden');
+};

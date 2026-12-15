@@ -863,3 +863,45 @@ export function blocsVitesseDisponibles(utilisees = []) {
 }
 
 export { CONTRATS_DANSE };
+
+// ============================================================
+// MUSIQUES — normalisation des URL YouTube
+// ============================================================
+// Seules les URL YouTube de VIDÉO sont acceptées : on extrait l'identifiant
+// (11 caractères) et on reconstruit une URL canonique de lecture, sans liste
+// de lecture ni paramètres de suivi. Aucune donnée personnelle : l'URL est le
+// seul texte libre autorisé côté kiosk, toujours validé ici avant écriture.
+
+const MOTIFS_URL_YOUTUBE = [
+    /youtube\.com\/watch\?v=([A-Za-z0-9_-]{11})/,
+    /youtube\.com\/shorts\/([A-Za-z0-9_-]{11})/,
+    /youtu\.be\/([A-Za-z0-9_-]{11})/
+];
+
+/**
+ * Normalise une URL YouTube en URL canonique (`https://www.youtube.com/watch?v=<id>`),
+ * ou renvoie `null` si l'URL n'est pas une URL YouTube de vidéo reconnaissable.
+ * Accepte « www.youtube.com/watch?v=… », « youtu.be/… », « youtube.com/shorts/… »,
+ * ainsi que les variantes mobiles (`m.`, `music.`) et les liens sans « https:// ».
+ * @param {string} url
+ * @returns {string|null}
+ */
+export function normaliserUrlYoutube(url) {
+    if (typeof url !== 'string') return null;
+    let brut = url.trim();
+    if (!brut) return null;
+
+    // Colle un schéma manquant (ex. « youtu.be/xyz » collé sans « https:// »).
+    if (!/^https?:\/\//i.test(brut)) {
+        brut = 'https://' + brut.replace(/^\/\//, '');
+    }
+
+    let id = null;
+    for (const motif of MOTIFS_URL_YOUTUBE) {
+        const m = brut.match(motif);
+        if (m && m[1]) { id = m[1]; break; }
+    }
+    if (!id) return null;
+
+    return `https://www.youtube.com/watch?v=${id}`;
+}

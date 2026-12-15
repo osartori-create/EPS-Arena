@@ -12,6 +12,8 @@ import {
     listenDanseTentatives,
     listenDanseTirages,
     listenDanseAutoevals,
+    listenDanseMusiques,
+    supprimerDanseMusique,
     validerTentativeDanse,
     publierActiviteDanse,
     publierClassesActives,
@@ -79,12 +81,14 @@ let config = null;
 let tentatives = {};
 let autoevals = {};
 let tirages = normaliserTirages({});
+let musiques = {};
 let onglet = 'config';
 let choixCarte = null;
 let unsubConfig = null;
 let unsubTentatives = null;
 let unsubTirages = null;
 let unsubAutoevals = null;
+let unsubMusiques = null;
 
 function echapper(txt) {
     return String(txt ?? '')
@@ -174,6 +178,10 @@ export function initDanseProf(classe) {
         tirages = normaliserTirages(data);
         if (onglet === 'tirages') afficherInterface();
     });
+    unsubMusiques = listenDanseMusiques(classe, (data) => {
+        musiques = data || {};
+        if (onglet === 'musiques') afficherInterface();
+    });
 }
 
 export function cleanupDanseProf() {
@@ -181,6 +189,7 @@ export function cleanupDanseProf() {
     if (typeof unsubTentatives === 'function') { unsubTentatives(); unsubTentatives = null; }
     if (typeof unsubTirages === 'function') { unsubTirages(); unsubTirages = null; }
     if (typeof unsubAutoevals === 'function') { unsubAutoevals(); unsubAutoevals = null; }
+    if (typeof unsubMusiques === 'function') { unsubMusiques(); unsubMusiques = null; }
 }
 
 // ============================================================
@@ -195,7 +204,8 @@ function afficherInterface() {
         { id: 'contrats', label: '🎴 Contrats' },
         { id: 'tirages', label: '🎲 Groupes' },
         { id: 'seance', label: '📋 Séance' },
-        { id: 'sequence', label: '📈 Séquence' }
+        { id: 'sequence', label: '📈 Séquence' },
+        { id: 'musiques', label: '🎵 Musiques' }
     ];
 
     container.innerHTML = `
@@ -228,6 +238,7 @@ function afficherInterface() {
     else if (onglet === 'contrats') renderContrats();
     else if (onglet === 'tirages') renderTirages();
     else if (onglet === 'seance') renderSeance();
+    else if (onglet === 'musiques') renderMusiques();
     else renderSequence();
 }
 
@@ -1186,6 +1197,71 @@ window.danseProfArchiver = function () {
         console.error('[danse] Archivage impossible :', err);
         alert('❌ Archivage impossible.');
     });
+};
+
+// ============================================================
+// ONGLET MUSIQUES (boîte à musiques : URL YouTube des groupes)
+// ============================================================
+// Non personnel : URL YouTube + label du groupe + horodatage. Le professeur
+// ouvre un lien dans un nouvel onglet ; l'iPad branché sur l'enceinte Bluetooth
+// enchaîne la lecture.
+function renderMusiques() {
+    const el = document.getElementById('danse-onglet-content');
+    if (!el) return;
+
+    const entrees = Object.entries(musiques || {})
+        .map(([cle, m]) => ({ cle, ...(m && typeof m === 'object' ? m : {}) }))
+        .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
+
+    const lignes = entrees.length
+        ? entrees.map(m => {
+            const heure = Number(m.timestamp)
+                ? new Date(Number(m.timestamp)).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
+                : '';
+            const url = String(m.url || '');
+            return `
+                <div class="bg-slate-900 border border-slate-700 rounded-xl p-3 flex items-center gap-2 flex-wrap">
+                    <div class="flex-1 min-w-0">
+                        <div class="text-xs font-black text-white break-all">${echapper(url)}</div>
+                        <div class="text-[10px] font-bold text-slate-400 mt-0.5">👥 ${echapper(m.groupe || '—')}${heure ? ` · ${echapper(heure)}` : ''}</div>
+                    </div>
+                    <a href="${echapper(url)}" target="_blank" rel="noopener noreferrer"
+                       class="bg-rose-600 px-3 py-2 rounded-xl font-black text-xs text-white active:scale-95">▶️ Ouvrir</a>
+                    <button onclick="window.danseProfSupprimerMusique('${echapper(m.cle)}')"
+                            class="bg-slate-700 px-3 py-2 rounded-xl font-black text-xs text-white active:scale-95">🗑️</button>
+                </div>`;
+        }).join('')
+        : '<p class="text-xs text-slate-500">Aucune musique déposée pour le moment.</p>';
+
+    el.innerHTML = `
+        <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-2">
+            <div class="flex items-center justify-between">
+                <p class="text-xs font-black text-rose-400 uppercase">🎵 Musiques des groupes (${entrees.length})</p>
+                ${entrees.length ? `<button onclick="window.danseProfViderMusiques()" class="bg-slate-700 px-3 py-1.5 rounded-xl font-black text-[11px] text-white active:scale-95">Tout vider</button>` : ''}
+            </div>
+            <p class="text-[11px] text-slate-400">Les groupes déposent l'URL depuis leur iPad. Ouvre un lien : la vidéo se lit sur l'enceinte Bluetooth.</p>
+            ${lignes}
+        </div>
+    `;
+}
+
+window.danseProfSupprimerMusique = async function (cle) {
+    try {
+        await supprimerDanseMusique(classeCourante, cle);
+    } catch (err) {
+        console.error('[danse] Suppression impossible :', err);
+        alert('❌ Suppression impossible.');
+    }
+};
+
+window.danseProfViderMusiques = async function () {
+    const entrees = Object.keys(musiques || {});
+    if (!entrees.length) return;
+    if (!confirm(`Retirer les ${entrees.length} musique(s) ?`)) return;
+    for (const cle of entrees) {
+        try { await supprimerDanseMusique(classeCourante, cle); }
+        catch (err) { console.error('[danse] Suppression impossible :', err); }
+    }
 };
 
 // ============================================================

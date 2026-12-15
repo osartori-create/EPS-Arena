@@ -429,7 +429,8 @@ export const ROLES_DANSE = [
     { id: 'danseur', label: 'Danseur', emoji: EMOJI_DANSEUR },
     { id: 'autoeval', label: "Je m'évalue", emoji: '🪞' },
     { id: 'juge', label: 'Juge', emoji: '⚖️' },
-    { id: 'observateur', label: 'Observateur', emoji: '👁️' }
+    { id: 'observateur', label: 'Observateur', emoji: '👁️' },
+    { id: 'musique', label: 'Je dépose une musique', emoji: '🎵' }
 ];
 
 export function construireConfigDanseDefaut() {
