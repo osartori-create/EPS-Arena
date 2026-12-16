@@ -144,13 +144,13 @@ export function initLayout() {
         if (btn) btn.classList.toggle('hidden', !afficher);
         // La pastille ne sert qu'à retrouver le QR d'une session en cours.
         if (btnRouvrir) btnRouvrir.classList.toggle('hidden', !session);
-        // Live / TV : visibles dès qu'une activité est lancée (session ouverte),
-        // quel que soit l'onglet — sinon ils resteraient perdus dans la page
-        // Activités. Ils ramènent ensuite sur l'onglet Activités au clic.
+        // Live / TV : visibles dès qu'une activité est consultable (session
+        // ouverte OU onglet Activités avec une classe choisie), sinon ils
+        // resteraient perdus dans la page. Ils ramènent sur l'onglet Activités.
         const btnLive = document.getElementById('btnHeaderLive');
         const btnTV = document.getElementById('btnHeaderTV');
-        if (btnLive) btnLive.classList.toggle('hidden', !session);
-        if (btnTV) btnTV.classList.toggle('hidden', !session);
+        if (btnLive) btnLive.classList.toggle('hidden', !afficher);
+        if (btnTV) btnTV.classList.toggle('hidden', !afficher);
     }
 
     window.switchTab = function(tabName) {

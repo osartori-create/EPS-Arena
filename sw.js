@@ -52,7 +52,14 @@
 // v12 : ressourcethèque Acrosport (écran kiosk + section Config + GIF
 // `assets/Acro/Ressources` mis en cache à la demande). Un cache v11 ne
 // connaîtrait pas ces fichiers.
-const CACHE = 'eps-arena-contrats-v12';
+// v13 : Live/TV déplacés dans l'en-tête de maitre.html + ajout des tables
+// « Suivi » escalade et du helper live-engine (`resoudreEleveParCode`). Un
+// cache v12 resservirait un escalade-prof.js récent qui importe cet export à
+// côté d'un live-engine.js ancien qui ne le fournit pas encore → échec
+// « importing a module script failed » sur les appareils dont le cache est
+// périmé. La purge du cache ne touche NI localStorage (classes/élèves) NI
+// IndexedDB (photos).
+const CACHE = 'eps-arena-contrats-v13';
 // Coque de secours par page kiosk : la page elle-même, rejouée hors ligne.
 // `eleve.html` n'a pas de coque dédiée (il a sa propre page).
 const COQUE_PAR_PAGE = {
