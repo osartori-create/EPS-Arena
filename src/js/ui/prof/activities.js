@@ -282,9 +282,10 @@ window.switchDiscipline = async function(disc) {
             const classe = document.getElementById('selectClasse').value;
             escaladeModule.initProf(classe);
         }
-        const mode = disc === 'bloccontest' ? 'bloc' : 'classic';
-        import('../../modules/escalade/escalade-live.js').then(m => { if (m.setEscaladeMode) m.setEscaladeMode(mode); });
-        import('../../modules/escalade/escalade-tv-ui.js').then(m => { if (m.setEscaladeMode) m.setEscaladeMode(mode); });
+        // Le mode escalade (classique / suivi / bloc / contrats) est restauré par
+        // initProf → setEscaladeMode → événement « escalade-mode-changed », qui
+        // synchronise déjà escalade-live.js et escalade-tv-ui.js. Ne pas forcer
+        // ici « classic »/« bloc » : cela écraserait le mode restauré (course).
     } else if (disc === 'acrosport') {
         const acrosportModule = getModule('acrosport');
         if (acrosportModule?.initProf) {
