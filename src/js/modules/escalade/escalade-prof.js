@@ -1,7 +1,8 @@
 // src/js/modules/escalade/escalade-prof.js
 // Module professeur pour l’Escalade (classique et Bloc Contest)
 
-import { getEtab } from '../../core/firebase-service.js';
+import { getEtab, db, ref, onValue } from '../../core/firebase-service.js';
+import { resoudreEleveParCode } from '../../core/live-engine.js';
 
 import {
     initBlocProf,
@@ -17,7 +18,8 @@ import {
     retirerCodeCordee,
     enregistrerCordeeClasse,
     dissoudreCordee,
-    viderCordeesClasse
+    viderCordeesClasse,
+    codeMontee
 } from './escalade-cordees.js';
 
 import { registerModule, getModule } from '../registry.js';
@@ -163,6 +165,7 @@ function setEscaladeMode(mode) {
 
     if (mode === 'classic') {
         initCordeesEscalade(activeClasse);
+        initClassicSuivi(activeClasse);
     } else if (mode === 'bloc') {
         if (!blocEl && escView) {
             blocEl = document.createElement('div');
@@ -207,6 +210,7 @@ export function initProf(classe) {
         const classicContainer = document.getElementById('escalade-classic-block');
         if (classicContainer) classicContainer.style.display = '';
         initCordeesEscalade(classe);
+        initClassicSuivi(classe);
     }
 }
 
@@ -469,6 +473,95 @@ export function renderTV(classe) {
 }
 
 // ============================================================
+// SUIVI DES MONTÉES (escalade classique)
+// ============================================================
+let classicSuiviUnsub = null;
+let classicSuiviClasse = '';
+
+export function initClassicSuivi(classe) {
+    const cl = classe || document.getElementById('selectClasse')?.value || '';
+    if (!cl) {
+        const c = document.getElementById('escaladeClassicSuivi');
+        if (c) c.innerHTML = '<p class="text-xs text-slate-400">Sélectionnez une classe.</p>';
+        return;
+    }
+    if (classicSuiviClasse === cl && classicSuiviUnsub) return;
+    if (classicSuiviUnsub) { classicSuiviUnsub(); classicSuiviUnsub = null; }
+    classicSuiviClasse = cl;
+
+    const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
+    const monteesRef = ref(db, `${getEtab()}/profs/${profCode}/${cl}/escalade/montees`);
+    classicSuiviUnsub = onValue(monteesRef, (snap) => {
+        renderClassicSuivi(cl, snap.val() || {});
+    });
+}
+
+function cleanupClassicSuivi() {
+    if (classicSuiviUnsub) { classicSuiviUnsub(); classicSuiviUnsub = null; }
+    classicSuiviClasse = '';
+}
+
+async function renderClassicSuivi(classe, montees) {
+    const container = document.getElementById('escaladeClassicSuivi');
+    if (!container) return;
+
+    const entrees = Object.values(montees).filter(Boolean);
+    if (entrees.length === 0) {
+        container.innerHTML = '<p class="text-xs text-slate-400">Aucune montée pour l\'instant.</p>';
+        return;
+    }
+
+    const parCode = {};
+    entrees.forEach(m => {
+        const code = codeMontee(m);
+        if (!code) return;
+        if (!parCode[code]) parCode[code] = [];
+        parCode[code].push(m);
+    });
+
+    const lignes = [];
+    for (const [code, ms] of Object.entries(parCode)) {
+        const info = await resoudreEleveParCode(classe, code);
+        const totalPoints = ms.reduce((s, m) => s + (Number(m.points) || 0), 0);
+        const hauteurMax = Math.max(...ms.map(m => Number(m.hauteur) || 0));
+        const tops = ms.filter(m => (m.reussie === true) || (Number(m.hauteur) >= 9)).length;
+        const cotationMax = ms.map(m => String(m.cotation || '')).filter(Boolean).sort().pop() || '—';
+        const cordee = ms.map(m => String(m.groupe || '')).filter(Boolean)[0] || '—';
+        lignes.push({ code, nom: info.nom, cordee, nbMontees: ms.length, tops, totalPoints, hauteurMax, cotationMax });
+    }
+    lignes.sort((a, b) => b.totalPoints - a.totalPoints || a.nom.localeCompare(b.nom, 'fr'));
+
+    const rows = lignes.map(l => `
+        <tr class="border-t border-slate-700 hover:bg-slate-800/50">
+            <td class="p-2 font-bold text-white whitespace-nowrap">${l.nom}</td>
+            <td class="p-2 text-center text-xs text-slate-400">${l.code}</td>
+            <td class="p-2 text-center text-xs text-slate-300">${l.cordee}</td>
+            <td class="p-2 text-center font-black text-white">${l.nbMontees}</td>
+            <td class="p-2 text-center font-black text-emerald-400">${l.tops}</td>
+            <td class="p-2 text-center font-black text-yellow-400">${l.totalPoints.toFixed(1)}</td>
+            <td class="p-2 text-center font-black text-blue-400">${l.cotationMax}</td>
+            <td class="p-2 text-center font-black text-white">${l.hauteurMax}m</td>
+        </tr>`).join('');
+
+    container.innerHTML = `
+        <table class="w-full text-xs border-collapse">
+            <thead>
+                <tr class="text-slate-400 uppercase text-[10px]">
+                    <th class="p-2 text-left">Élève</th>
+                    <th class="p-2 text-center">N°</th>
+                    <th class="p-2 text-center">Cordée</th>
+                    <th class="p-2 text-center">Montées</th>
+                    <th class="p-2 text-center">Tops</th>
+                    <th class="p-2 text-center">Points</th>
+                    <th class="p-2 text-center">Cotation max</th>
+                    <th class="p-2 text-center">Hauteur max</th>
+                </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+        </table>`;
+}
+
+// ============================================================
 // ALIAS POUR COMPATIBILITÉ AVEC activities.js
 // ============================================================
 export const generateEscaladeTeams = null; // plus de génération automatique : les cordées se composent au kiosk
@@ -501,6 +594,7 @@ export function registerEscaladeModule() {
             cleanupSuiviProf();
             cleanupContratsProf();
             cleanupCordeesEscalade();
+            cleanupClassicSuivi();
             console.log('[Escalade] Nettoyage effectué');
         }
     });

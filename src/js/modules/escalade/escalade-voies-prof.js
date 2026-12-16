@@ -666,33 +666,33 @@ function afficherVueSuivi() {
         .filter(v => v.type !== 'bloc')
         .sort((a, b) => parseInt(a.secteur) - parseInt(b.secteur));
 
-    const rowsHtml = eleves.map(e => {
-        const code = String(e.codeAutoEval);
-        const stats = statsParCode[code];
-        const nomAffiche = `${e.prenom || ''} ${e.nom || ''}`.trim() || `#${code}`;
-        if (!stats) return '';
-
-        const cellules = colonnesVoies.map(v => {
-            const monteesVoie = Object.values(montees).filter(m => m.voieId === v.id && String(m.code) === code);
-            if (monteesVoie.length === 0) return '<td class="p-1.5 text-center text-slate-600">·</td>';
-            const reussies = monteesVoie.filter(m => m.reussie).length;
-            const color = reussies > 0 ? 'text-emerald-400 font-black' : 'text-amber-400 font-black';
-            return `<td class="p-1.5 text-center ${color}">${reussies > 0 ? '✓' : monteesVoie.length + '×'}</td>`;
-        }).join('');
-
-        return `
-            <tr class="border-t border-slate-800 hover:bg-slate-800/50 cursor-pointer" onclick="window.suiviOuvrirBilanEleve('${code}')" title="Voir le bilan élève">
-                <td class="p-2 sticky left-0 bg-slate-900 font-bold text-white whitespace-nowrap">${nomAffiche}</td>
-                <td class="p-2 text-center text-xs text-slate-400 sticky left-0 bg-slate-900">#${code}</td>
-                <td class="p-2 text-center font-black text-white">${stats.total}</td>
-                <td class="p-2 text-center font-black text-emerald-400">${stats.reussies}</td>
-                <td class="p-2 text-center font-black text-yellow-400">${Math.round(stats.tauxReussite)}%</td>
-                <td class="p-2 text-center font-black text-blue-400">${stats.cotationMax || '—'}</td>
-                <td class="p-2 text-center font-black text-white">${stats.hauteurMax}m</td>
-                ${cellules}
+    const rowsHtml = [...codesActifs]
+        .map(code => {
+            const stats = statsParCode[code];
+            const eleve = eleves.find(e => String(e.codeAutoEval) === code);
+            const nomAffiche = eleve ? `${eleve.prenom || ''} ${eleve.nom || ''}`.trim() : `#${code}`;
+            const cellules = colonnesVoies.map(v => {
+                const monteesVoie = Object.values(montees).filter(m => m.voieId === v.id && String(m.code) === code);
+                if (monteesVoie.length === 0) return '<td class="p-1.5 text-center text-slate-600">·</td>';
+                const reussies = monteesVoie.filter(m => m.reussie).length;
+                const color = reussies > 0 ? 'text-emerald-400 font-black' : 'text-amber-400 font-black';
+                return `<td class="p-1.5 text-center ${color}">${reussies > 0 ? '✓' : monteesVoie.length + '×'}</td>`;
+            }).join('');
+            return { code, nomAffiche, stats, cellules };
+        })
+        .sort((a, b) => a.nomAffiche.localeCompare(b.nomAffiche, 'fr'))
+        .map(r => `
+            <tr class="border-t border-slate-800 hover:bg-slate-800/50 cursor-pointer" onclick="window.suiviOuvrirBilanEleve('${r.code}')" title="Voir le bilan élève">
+                <td class="p-2 sticky left-0 bg-slate-900 font-bold text-white whitespace-nowrap">${r.nomAffiche}</td>
+                <td class="p-2 text-center text-xs text-slate-400 sticky left-0 bg-slate-900">#${r.code}</td>
+                <td class="p-2 text-center font-black text-white">${r.stats.total}</td>
+                <td class="p-2 text-center font-black text-emerald-400">${r.stats.reussies}</td>
+                <td class="p-2 text-center font-black text-yellow-400">${Math.round(r.stats.tauxReussite)}%</td>
+                <td class="p-2 text-center font-black text-blue-400">${r.stats.cotationMax || '—'}</td>
+                <td class="p-2 text-center font-black text-white">${r.stats.hauteurMax}m</td>
+                ${r.cellules}
             </tr>
-        `;
-    }).join('');
+        `).join('');
 
     const headersVoies = colonnesVoies.map(v => {
         return `<th class="p-1.5 text-center text-[10px] font-black text-slate-400 border-l border-slate-800">S${v.secteur} ${v.label || ''}<br><span class="text-yellow-500">${v.cotation || ''}</span></th>`;

@@ -121,3 +121,24 @@ export async function getPhotoHtml(code, classe) {
     }
     return `<div class="w-10 h-10 rounded-full bg-slate-700 flex items-center justify-center text-xl">👤</div>`;
 }
+
+// Résout un code (personnel ou « groupe+role ») en élève local + photo.
+// Repli : { id: null, nom: '<code>', photoUrl: null }. Aucun nom ne circule.
+export async function resoudreEleveParCode(classe, code) {
+    const cible = String(code ?? '').trim();
+    const id = getEleveIdFromCode(cible, classe);
+    const eleves = JSON.parse(localStorage.getItem(`eps_arena_eleves_${classe || ''}`) || '[]');
+    const eleve = (id ? eleves.find(e => e && e.id === id) : null)
+        || eleves.find(e => e && String(e.codeAutoEval ?? '').trim() === cible);
+    let photoUrl = null;
+    if (eleve && eleve.id) {
+        try { photoUrl = await getPhotoUrl(eleve.id); } catch (e) { photoUrl = null; }
+    }
+    return {
+        id: eleve ? eleve.id : null,
+        nom: eleve ? `${eleve.prenom || ''} ${eleve.nom || ''}`.trim() : cible,
+        prenom: eleve ? (eleve.prenom || '') : '',
+        nomFamille: eleve ? (eleve.nom || '') : '',
+        photoUrl
+    };
+}
