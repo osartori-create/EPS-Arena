@@ -69,6 +69,19 @@ export async function renderEscaladeTV() {
                 console.error('Erreur TV Contrats :', err);
                 container.innerHTML = '<p style="text-align:center; color:#ef4444; margin-top:50px;">Erreur de chargement de la TV Contrats.</p>';
             });
+    } else if (currentEscaladeMode === 'suivi') {
+        import('./escalade-voies-tv.js')
+            .then(m => {
+                if (!m.renderSuiviTV) {
+                    container.innerHTML = '<p style="text-align:center; color:#ef4444; margin-top:50px;">Module Suivi TV indisponible.</p>';
+                    return;
+                }
+                currentUnsub = m.renderSuiviTV(container, classe) || null;
+            })
+            .catch(err => {
+                console.error('Erreur TV Suivi :', err);
+                container.innerHTML = '<p style="text-align:center; color:#ef4444; margin-top:50px;">Erreur de chargement de la TV Suivi.</p>';
+            });
     } else if (currentEscaladeMode === 'classic') {
         const monteesRef = ref(db, monteesPath);
         currentUnsub = onValue(monteesRef, async (snap) => {

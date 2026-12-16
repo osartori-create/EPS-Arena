@@ -74,8 +74,8 @@ let codeEnComposition = '';
 let codesSaisis = [];
 let erreurComposition = '';
 
-// Ressourcethèque : dossier affiché + visionneuse plein écran (état local).
-let ressourcesDossier = 'duos';
+// Ressourcethèque : chemin du dossier affiché (dossiers/sous-dossiers) + visionneuse.
+let ressourcesChemin = [];
 let ressourceOuverte = null;
 
 // « Carnet d'entraînement » : quand un élève revient avec son code, on recharge
@@ -1160,8 +1160,15 @@ function estFichierVideoLocal(src) {
     return /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(String(src || ''));
 }
 
-function dossierDeId(ressources, id) {
-    return (ressources || []).find(d => d && d.id === id) || null;
+function dossierParId(dossiers, id) {
+    for (const d of (Array.isArray(dossiers) ? dossiers : [])) {
+        if (d && d.id === id) return d;
+        if (d && Array.isArray(d.dossiers)) {
+            const trou = dossierParId(d.dossiers, id);
+            if (trou) return trou;
+        }
+    }
+    return null;
 }
 
 function afficherRessources() {
@@ -1170,48 +1177,73 @@ function afficherRessources() {
     ecranCourant = 'ressources';
 
     const ressources = ressourcesDuConfig();
-    const dossierCourant = dossierDeId(ressources, ressourcesDossier) || ressources[0] || null;
-    if (dossierCourant) ressourcesDossier = dossierCourant.id;
 
-    const onglets = ressources.map(d => `
-        <button onclick="window.acrosportKioskRessourcesDossier('${d.id}')"
-                class="px-3 py-2 rounded-xl font-black text-xs ${ressourcesDossier === d.id ? 'bg-blue-600 text-white' : 'bg-slate-700 text-slate-300'} active:scale-95">
-            ${echapper(d.label)}
+    // Résout le dossier courant à partir du chemin.
+    let dossierCourant = null;
+    let niveau = ressources;
+    for (const id of ressourcesChemin) {
+        dossierCourant = dossierParId(niveau, id);
+        if (!dossierCourant) { ressourcesChemin = []; dossierCourant = null; break; }
+        niveau = dossierCourant.dossiers || [];
+    }
+
+    // Sous-dossiers visibles à ce niveau + entrées du dossier courant.
+    const sousDossiers = ressourcesChemin.length === 0
+        ? ressources
+        : (dossierCourant ? (dossierCourant.dossiers || []) : []);
+    const entrees = dossierCourant ? (dossierCourant.entrees || []) : [];
+
+    const filAriane = ressourcesChemin.map(id => dossierParId(ressources, id)).filter(Boolean);
+    const filHtml = filAriane.map((d, i) => `
+        <span class="text-slate-600">/</span>
+        <button onclick="window.acrosportKioskRessourcesNiveau(${i + 1})" class="underline active:scale-95">${echapper(d.label)}</button>
+    `).join('');
+
+    const tuilesDossiers = sousDossiers.map(d => `
+        <button onclick="window.acrosportKioskRessourcesDescendre('${echapper(d.id)}')"
+                class="bg-slate-900 border border-slate-700 rounded-xl p-3 text-center active:scale-95">
+            <div class="text-3xl">📁</div>
+            <div class="text-[11px] font-black text-white truncate mt-1">${echapper(d.label)}</div>
         </button>`).join('');
 
-    const entrees = dossierCourant ? (dossierCourant.entrees || []) : [];
-    const tuiles = entrees.length
-        ? entrees.map((e, i) => {
-            const estVideo = e.type === 'video';
-            return `
-                <button onclick="window.acrosportKioskRessourcesOuvrir('${ressourcesDossier}', ${i})"
-                        class="relative bg-slate-900 border border-slate-700 rounded-xl overflow-hidden text-left active:scale-95">
-                    ${estVideo
-                        ? `<div class="h-24 flex items-center justify-center text-3xl bg-slate-800">▶️</div>`
-                        : `<img src="${echapper(e.src)}" alt="${echapper(e.titre)}" loading="lazy" class="h-24 w-full object-contain bg-white p-1">`}
-                    <div class="px-2 py-1.5">
-                        <div class="text-[11px] font-black text-white truncate">${echapper(e.titre)}</div>
-                        <div class="text-[10px] text-slate-500 font-bold">${estVideo ? 'Vidéo' : 'Image'}</div>
-                    </div>
-                </button>`;
-        }).join('')
-        : '<p class="text-xs text-slate-500 col-span-full">Aucune ressource dans ce dossier.</p>';
+    const tuilesEntrees = entrees.map((e, i) => {
+        const estVideo = e.type === 'video';
+        return `
+            <button onclick="window.acrosportKioskRessourcesOuvrir(${i})"
+                    class="relative bg-slate-900 border border-slate-700 rounded-xl overflow-hidden text-left active:scale-95">
+                ${estVideo
+                    ? `<div class="h-24 flex items-center justify-center text-3xl bg-slate-800">▶️</div>`
+                    : `<img src="${echapper(e.src)}" alt="${echapper(e.titre)}" loading="lazy" class="h-24 w-full object-contain bg-white p-1">`}
+                <div class="px-2 py-1.5">
+                    <div class="text-[11px] font-black text-white truncate">${echapper(e.titre)}</div>
+                    <div class="text-[10px] text-slate-500 font-bold">${estVideo ? 'Vidéo' : 'Image'}</div>
+                </div>
+            </button>`;
+    }).join('');
+
+    const vide = (!sousDossiers.length && !entrees.length)
+        ? '<p class="text-xs text-slate-500 col-span-full">Ce dossier est vide.</p>'
+        : '';
 
     container.innerHTML = `
         <div class="flex items-center justify-between">
             <h2 class="font-black text-blue-400 uppercase text-sm">📚 Ressources</h2>
             <button onclick="window.acrosportKioskRetourGroupe()" class="bg-slate-700 px-3 py-1.5 rounded-xl font-black text-xs text-white">← Groupe</button>
         </div>
-        <div class="flex flex-wrap gap-2">${onglets}</div>
-        <div class="grid grid-cols-3 gap-2">${tuiles}</div>
+        <div class="flex flex-wrap items-center gap-1 text-[11px] font-bold text-slate-400">
+            <button onclick="window.acrosportKioskRessourcesNiveau(0)" class="underline active:scale-95">📚 Racine</button>
+            ${filHtml}
+        </div>
+        ${sousDossiers.length ? `<div class="grid grid-cols-3 gap-2">${tuilesDossiers}</div>` : ''}
+        ${entrees.length ? `<div class="grid grid-cols-3 gap-2">${tuilesEntrees}</div>` : ''}
+        ${vide}
         <p class="text-[10px] text-slate-500 text-center">Contenu fourni par le professeur · consultation libre</p>
-        ${ressourceOuverte ? visionneuseRessource(ressources) : ''}
+        ${ressourceOuverte ? visionneuseRessource(dossierCourant) : ''}
     `;
 }
 
-function visionneuseRessource(ressources) {
-    const dossier = dossierDeId(ressources, ressourceOuverte.dossier);
-    const e = dossier ? (dossier.entrees || [])[ressourceOuverte.index] : null;
+function visionneuseRessource(dossierCourant) {
+    const e = dossierCourant ? (dossierCourant.entrees || [])[ressourceOuverte.index] : null;
     if (!e) return '';
 
     const media = e.type === 'video'
@@ -1231,6 +1263,7 @@ function visionneuseRessource(ressources) {
 }
 
 window.acrosportKioskRessources = function () {
+    ressourcesChemin = [];
     ressourceOuverte = null;
     afficherRessources();
 };
@@ -1238,13 +1271,18 @@ window.acrosportKioskRetourGroupe = function () {
     ressourceOuverte = null;
     afficherEspaceGroupe();
 };
-window.acrosportKioskRessourcesDossier = function (id) {
-    ressourcesDossier = id;
+window.acrosportKioskRessourcesDescendre = function (id) {
+    ressourcesChemin.push(id);
     ressourceOuverte = null;
     afficherRessources();
 };
-window.acrosportKioskRessourcesOuvrir = function (dossier, index) {
-    ressourceOuverte = { dossier, index: Number(index) };
+window.acrosportKioskRessourcesNiveau = function (n) {
+    ressourcesChemin = ressourcesChemin.slice(0, n);
+    ressourceOuverte = null;
+    afficherRessources();
+};
+window.acrosportKioskRessourcesOuvrir = function (index) {
+    ressourceOuverte = { index: Number(index) };
     afficherRessources();
 };
 window.acrosportKioskRessourcesFermer = function () {

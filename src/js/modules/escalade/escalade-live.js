@@ -90,6 +90,19 @@ export function renderEscaladeLive() {
                 console.error('Erreur Live Contrats :', err);
                 container.innerHTML = '<p class="text-red-400 text-center">Erreur de chargement du Live Contrats.</p>';
             });
+    } else if (currentEscaladeMode === 'suivi') {
+        import('./escalade-voies-live.js')
+            .then(m => {
+                if (!m.renderSuiviLive) {
+                    container.innerHTML = '<p class="text-red-400 text-center">Module Suivi Live indisponible.</p>';
+                    return;
+                }
+                currentUnsub = m.renderSuiviLive(container, classe) || null;
+            })
+            .catch(err => {
+                console.error('Erreur Live Suivi :', err);
+                container.innerHTML = '<p class="text-red-400 text-center">Erreur de chargement du Live Suivi.</p>';
+            });
     } else if (currentEscaladeMode === 'classic') {
         const monteesRef = ref(db, monteesPath);
         currentUnsub = onValue(monteesRef, (snap) => {

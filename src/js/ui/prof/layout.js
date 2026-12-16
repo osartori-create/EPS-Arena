@@ -144,6 +144,13 @@ export function initLayout() {
         if (btn) btn.classList.toggle('hidden', !afficher);
         // La pastille ne sert qu'à retrouver le QR d'une session en cours.
         if (btnRouvrir) btnRouvrir.classList.toggle('hidden', !session);
+        // Live / TV : visibles dès qu'une activité est lancée (session ouverte),
+        // quel que soit l'onglet — sinon ils resteraient perdus dans la page
+        // Activités. Ils ramènent ensuite sur l'onglet Activités au clic.
+        const btnLive = document.getElementById('btnHeaderLive');
+        const btnTV = document.getElementById('btnHeaderTV');
+        if (btnLive) btnLive.classList.toggle('hidden', !session);
+        if (btnTV) btnTV.classList.toggle('hidden', !session);
     }
 
     window.switchTab = function(tabName) {
@@ -251,6 +258,18 @@ if (tabName === 'inaptitudes') {
 if (tabName === 'admin') rafraichirTuilesAdmin();
     majVisibiliteTransmettre();
 };
+
+    // Boutons d'en-tête « 📊 Live » / « 📺 TV » : ils ramènent sur l'onglet
+    // Activités puis affichent le bon sous-onglet. La discipline courante est
+    // déjà restaurée (eps_arena_current_discipline), donc le rendu est correct.
+    window.ouvrirLiveHeader = function() {
+        if (currentTab !== 'activities') switchTab('activities');
+        if (typeof window.switchActivitySubTab === 'function') window.switchActivitySubTab('live');
+    };
+    window.ouvrirTVHeader = function() {
+        if (currentTab !== 'activities') switchTab('activities');
+        if (typeof window.switchActivitySubTab === 'function') window.switchActivitySubTab('tv');
+    };
 
     // 2. Gestion des classes
     function initClassesSelect() {

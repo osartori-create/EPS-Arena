@@ -89,41 +89,20 @@ export const COULEURS_CROQUIS = [
 ];
 
 // ============================================================
-// RESSOURCETHÈQUE (figures de référence pour les groupes)
+// RESSOURCETHÈQUE (documents mis à disposition des groupes)
 // ============================================================
-// Contenu pédagogique NON personnel : des GIF animés (et éventuellement des
-// vidéos en lien) classés par dossier, consultables par chaque groupe au kiosk.
-// Les GIF sont hébergés en local (assets/Acro/Ressources/<dossier>/), les vidéos
-// en lien externe (PeerTube/YouTube/Drive) — quelques mp4 courts en local restent
-// possibles. Le professeur personnalise la liste dans l'onglet Config.
+// Contenu pédagogique NON personnel : des photos et des vidéos (lien ou mp4
+// local) que le professeur classe dans des DOSSIERS (et sous-dossiers) qu'il
+// crée lui-même dans l'onglet Config. La ressourcethèque démarre VIDE : aucun
+// contenu imposé, les groupes consultent librement ce que le professeur choisit
+// d'y déposer.
+//
+// Modèle : une LISTE de dossiers, chacun `{ id, label, entrees, dossiers }`
+// (`dossiers` = sous-dossiers, récursif). `id` est une clé stable (slug),
+// `label` le nom affiché (librement modifiable).
 
-export const DOSSIERS_RESSOURCES = [
-    { id: 'duos', label: 'Duos' },
-    { id: 'trios', label: 'Trios' },
-    { id: 'quators', label: 'Quatuors' }
-];
-
-// Noms des fichiers GIF déposés (le libellé = code : D2, T1, X5…).
-const FICHIERS_RESSOURCES = {
-    duos: ['D2', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'D10', 'D11', 'D12', 'D13', 'D14', 'D15', 'D17', 'D18', 'D19', 'D20a', 'D20b', 'D24', 'D25', 'D26', 'D27', 'D28', 'D29', 'D30', 'D31', 'D32', 'D33', 'D34', 'D35', 'D36', 'D37', 'D38', 'D39', 'D40', 'D41', 'D42', 'D43', 'D44', 'D45', 'D46a', 'D46b'],
-    trios: ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8', 'T9', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T19', 'T20', 'T21', 'T22'],
-    quators: ['X1', 'X2', 'X3', 'X4', 'X5', 'X6', 'X7', 'X8', 'X9', 'X10', 'X11', 'X12']
-};
-
-function entreesDepuisFichiers(dossierId) {
-    return (FICHIERS_RESSOURCES[dossierId] || []).map(f => ({
-        titre: f,
-        type: 'image',
-        src: `assets/Acro/Ressources/${dossierId}/${f}.gif`
-    }));
-}
-
-// Catalogue par défaut : les dossiers de départ remplis avec les GIF déposés.
-export const RESSOURCES_DEFAUT = DOSSIERS_RESSOURCES.map(d => ({
-    id: d.id,
-    label: d.label,
-    entrees: entreesDepuisFichiers(d.id)
-}));
+// Catalogue par défaut : VIDE (le professeur construit sa propre arborescence).
+export const RESSOURCES_DEFAUT = [];
 
 // Tolère les listes renvoyées en objets par Firebase.
 function listeDeRessources(v) {
@@ -143,8 +122,6 @@ function entreeRessource(e) {
 
 // Nom lisible d'un identifiant de dossier (libellé par défaut).
 export function libelleDossier(id) {
-    const connu = DOSSIERS_RESSOURCES.find(d => d.id === id);
-    if (connu) return connu.label;
     const brut = String(id || '').replace(/[-_]+/g, ' ').trim();
     if (!brut) return 'Dossier';
     return brut.charAt(0).toUpperCase() + brut.slice(1);
@@ -160,45 +137,48 @@ export function slugDossier(nom) {
         .replace(/^-+|-+$/g, '');
 }
 
+// Normalise UN dossier (et récursivement ses sous-dossiers), identifiants
+// dédupliqués globalement pour que chaque dossier soit adressable par `id`.
+function normaliserDossier(dossier, vus) {
+    if (!dossier || typeof dossier !== 'object') return null;
+    let id = slugDossier(dossier.id) || slugDossier(dossier.label) || 'dossier';
+    if (vus.has(id)) {
+        let n = 2;
+        while (vus.has(`${id}-${n}`)) n++;
+        id = `${id}-${n}`;
+    }
+    vus.add(id);
+    return {
+        id,
+        label: String(dossier.label ?? libelleDossier(id)),
+        entrees: listeDeRessources(dossier.entrees).map(entreeRessource).filter(Boolean),
+        dossiers: listeDeRessources(dossier.dossiers).map(d => normaliserDossier(d, vus)).filter(Boolean)
+    };
+}
+
 /**
- * Normalise la ressourcethèque en LISTE de dossiers `{ id, label, entrees }`.
- * - absente / null → catalogue par défaut (copie fraîche) ;
+ * Normalise la ressourcethèque en LISTE de dossiers `{ id, label, entrees, dossiers }`.
+ * - absente / null → liste VIDE (aucun contenu imposé) ;
  * - OBJET (ancienne forme `{ duos:[…], trios:[…], quators:[…] }`) → migrée en
- *   liste (clé → `id`, libellé via `libelleDossier`) ;
- * - LISTE (forme courante) → normalisée, identifiants dédupliqués.
+ *   dossiers plats (clé → `id`, libellé via `libelleDossier`, sans sous-dossier) ;
+ * - LISTE (forme courante) → normalisée récursivement, identifiants dédupliqués.
  * Une entrée sans `src` est écartée ; un dossier vide reste vide.
  */
 export function normaliserRessources(ressources) {
-    if (!ressources) {
-        return RESSOURCES_DEFAUT.map(d => ({ ...d, entrees: d.entrees.map(e => ({ ...e })) }));
-    }
+    if (!ressources) return [];
 
     // Ancienne forme : objet `{ dossierId: [entrees] }`.
     if (!Array.isArray(ressources) && typeof ressources === 'object') {
         return Object.keys(ressources).map(id => ({
             id,
             label: libelleDossier(id),
-            entrees: listeDeRessources(ressources[id]).map(entreeRessource).filter(Boolean)
+            entrees: listeDeRessources(ressources[id]).map(entreeRessource).filter(Boolean),
+            dossiers: []
         }));
     }
 
-    // Forme courante : liste de dossiers (identifiants dédupliqués).
     const vus = new Set();
-    return listeDeRessources(ressources).map(dossier => {
-        if (!dossier || typeof dossier !== 'object') return null;
-        let id = slugDossier(dossier.id) || slugDossier(dossier.label) || 'dossier';
-        if (vus.has(id)) {
-            let n = 2;
-            while (vus.has(`${id}-${n}`)) n++;
-            id = `${id}-${n}`;
-        }
-        vus.add(id);
-        return {
-            id,
-            label: String(dossier.label ?? libelleDossier(id)),
-            entrees: listeDeRessources(dossier.entrees).map(entreeRessource).filter(Boolean)
-        };
-    }).filter(Boolean);
+    return listeDeRessources(ressources).map(d => normaliserDossier(d, vus)).filter(Boolean);
 }
 
 // Niveaux d'ÉVALUATION du professeur (grille de la prestation).

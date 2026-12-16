@@ -1146,46 +1146,77 @@ function renderCartePalier(palier) {
 // ============================================================
 // RESSOURCETHÈQUE (édition prof — dossiers dynamiques)
 // ============================================================
+function trouverDossierDans(dossiers, id) {
+    for (const d of (Array.isArray(dossiers) ? dossiers : [])) {
+        if (d && d.id === id) return d;
+        if (d && Array.isArray(d.dossiers)) {
+            const trou = trouverDossierDans(d.dossiers, id);
+            if (trou) return trou;
+        }
+    }
+    return null;
+}
+
 function dossierRessourcesProf(id) {
-    const r = Array.isArray(config?.ressources) ? config.ressources : [];
-    return r.find(d => d && d.id === id) || null;
+    return trouverDossierDans(config?.ressources, id);
+}
+
+function retirerDossierDans(dossiers, id) {
+    for (let i = 0; i < dossiers.length; i++) {
+        const d = dossiers[i];
+        if (d && d.id === id) { dossiers.splice(i, 1); return true; }
+        if (d && Array.isArray(d.dossiers) && retirerDossierDans(d.dossiers, id)) return true;
+    }
+    return false;
+}
+
+function renderDossierRessource(dossier) {
+    const entrees = (Array.isArray(dossier.entrees) ? dossier.entrees : [])
+        .map(e => (e && typeof e === 'object') ? e : { titre: '', type: 'image', src: '' });
+    const lignes = entrees.map((e, i) => `
+        <div class="flex flex-wrap items-center gap-1.5 bg-slate-950 border border-slate-700 rounded-lg p-1.5">
+            <input value="${echapper(e.titre || '')}" onchange="window.acrosportProfRessourceMaj('${echapper(dossier.id)}', ${i}, 'titre', this.value)"
+                   placeholder="Titre" class="flex-1 min-w-[90px] bg-slate-800 border border-slate-600 rounded px-2 py-1 text-[11px] font-bold text-white">
+            <select onchange="window.acrosportProfRessourceMaj('${echapper(dossier.id)}', ${i}, 'type', this.value)"
+                    class="bg-slate-800 border border-slate-600 rounded px-1 py-1 text-[11px] font-bold text-white">
+                <option value="image" ${e.type !== 'video' ? 'selected' : ''}>Image</option>
+                <option value="video" ${e.type === 'video' ? 'selected' : ''}>Vidéo</option>
+            </select>
+            <input value="${echapper(e.src || '')}" onchange="window.acrosportProfRessourceMaj('${echapper(dossier.id)}', ${i}, 'src', this.value)"
+                   placeholder="assets/Acro/Ressources/… ou https://…"
+                   class="flex-1 min-w-[140px] bg-slate-800 border border-slate-600 rounded px-2 py-1 text-[11px] font-mono text-white">
+            <button onclick="window.acrosportProfRessourceRetirer('${echapper(dossier.id)}', ${i})"
+                    class="px-1.5 py-1 rounded bg-slate-700 text-[10px] font-black text-slate-300 active:scale-95">✖</button>
+        </div>`).join('');
+
+    const sousDossiers = (Array.isArray(dossier.dossiers) ? dossier.dossiers : [])
+        .map(sd => renderDossierRessource(sd)).join('');
+
+    return `
+        <div class="bg-slate-900 border border-slate-700 rounded-xl p-2 space-y-1.5">
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="text-[13px]">📁</span>
+                <input value="${echapper(dossier.label || '')}" onchange="window.acrosportProfDossierRenommer('${echapper(dossier.id)}', this.value)"
+                       class="flex-1 min-w-[120px] bg-slate-800 border border-slate-600 rounded px-2 py-1 text-[12px] font-black text-white">
+                <span class="text-[10px] text-slate-500 font-mono">${echapper(dossier.id)}/</span>
+                <span class="text-[10px] font-bold text-slate-500">(${entrees.length})</span>
+                <button onclick="window.acrosportProfDossierSupprimer('${echapper(dossier.id)}')"
+                        class="px-2 py-1 rounded-lg bg-red-950 text-[10px] font-black text-red-300 border border-red-800 active:scale-95">🗑️</button>
+            </div>
+            ${lignes || '<p class="text-[10px] text-slate-600">Aucune photo/vidéo.</p>'}
+            <div class="flex flex-wrap gap-1.5">
+                <button onclick="window.acrosportProfRessourceAjouter('${echapper(dossier.id)}')"
+                        class="bg-slate-700 px-2 py-1 rounded-lg text-[10px] font-black text-white active:scale-95">＋ Joindre photo/vidéo</button>
+                <button onclick="window.acrosportProfDossierAjouter('${echapper(dossier.id)}')"
+                        class="bg-slate-700 px-2 py-1 rounded-lg text-[10px] font-black text-white active:scale-95">＋ Sous-dossier</button>
+            </div>
+            ${sousDossiers ? `<div class="space-y-1.5 ml-4 pl-2 border-l-2 border-slate-700">${sousDossiers}</div>` : ''}
+        </div>`;
 }
 
 function renderRessourcesConfig() {
     const dossiers = Array.isArray(config.ressources) ? config.ressources : [];
-    const blocs = dossiers.map(dossier => {
-        const entrees = (Array.isArray(dossier.entrees) ? dossier.entrees : [])
-            .map(e => (e && typeof e === 'object') ? e : { titre: '', type: 'image', src: '' });
-        const lignes = entrees.map((e, i) => `
-            <div class="flex flex-wrap items-center gap-1.5 bg-slate-950 border border-slate-700 rounded-lg p-1.5">
-                <input value="${echapper(e.titre || '')}" onchange="window.acrosportProfRessourceMaj('${echapper(dossier.id)}', ${i}, 'titre', this.value)"
-                       placeholder="Titre" class="flex-1 min-w-[90px] bg-slate-800 border border-slate-600 rounded px-2 py-1 text-[11px] font-bold text-white">
-                <select onchange="window.acrosportProfRessourceMaj('${echapper(dossier.id)}', ${i}, 'type', this.value)"
-                        class="bg-slate-800 border border-slate-600 rounded px-1 py-1 text-[11px] font-bold text-white">
-                    <option value="image" ${e.type !== 'video' ? 'selected' : ''}>Image</option>
-                    <option value="video" ${e.type === 'video' ? 'selected' : ''}>Vidéo</option>
-                </select>
-                <input value="${echapper(e.src || '')}" onchange="window.acrosportProfRessourceMaj('${echapper(dossier.id)}', ${i}, 'src', this.value)"
-                       placeholder="assets/Acro/Ressources/… ou https://…"
-                       class="flex-1 min-w-[140px] bg-slate-800 border border-slate-600 rounded px-2 py-1 text-[11px] font-mono text-white">
-                <button onclick="window.acrosportProfRessourceRetirer('${echapper(dossier.id)}', ${i})"
-                        class="px-1.5 py-1 rounded bg-slate-700 text-[10px] font-black text-slate-300 active:scale-95">✖</button>
-            </div>`).join('');
-        return `
-            <div class="bg-slate-900 border border-slate-700 rounded-xl p-2 space-y-1.5">
-                <div class="flex flex-wrap items-center gap-2">
-                    <input value="${echapper(dossier.label || '')}" onchange="window.acrosportProfDossierRenommer('${echapper(dossier.id)}', this.value)"
-                           class="flex-1 min-w-[120px] bg-slate-800 border border-slate-600 rounded px-2 py-1 text-[12px] font-black text-white">
-                    <span class="text-[10px] text-slate-500 font-mono">assets/Acro/Ressources/${echapper(dossier.id)}/</span>
-                    <span class="text-[10px] font-bold text-slate-500">(${entrees.length})</span>
-                    <button onclick="window.acrosportProfDossierSupprimer('${echapper(dossier.id)}')"
-                            class="px-2 py-1 rounded-lg bg-red-950 text-[10px] font-black text-red-300 border border-red-800 active:scale-95">🗑️</button>
-                </div>
-                ${lignes || '<p class="text-[10px] text-slate-600">Aucune ressource.</p>'}
-                <button onclick="window.acrosportProfRessourceAjouter('${echapper(dossier.id)}')"
-                        class="bg-slate-700 px-2 py-1 rounded-lg text-[10px] font-black text-white active:scale-95">＋ Ajouter une ressource</button>
-            </div>`;
-    }).join('');
+    const blocs = dossiers.map(d => renderDossierRessource(d)).join('');
 
     return `<div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 space-y-3">
         <div class="flex flex-wrap items-center gap-2">
@@ -1193,10 +1224,11 @@ function renderRessourcesConfig() {
             <span class="ml-auto text-[10px] font-bold text-emerald-400">💾 enregistré automatiquement</span>
         </div>
         <p class="text-[11px] text-slate-500">
-            Dépose tes GIF dans <span class="font-mono">assets/Acro/Ressources/&lt;dossier&gt;/</span> puis saisis le chemin ; vidéos en lien (PeerTube/YouTube/Drive) ou mp4 local.
+            Crée tes dossiers (et sous-dossiers), puis joins des photos/vidéos : chemin local
+            <span class="font-mono">assets/Acro/Ressources/&lt;dossier&gt;/…</span> ou lien (PeerTube/YouTube/Drive).
             Chaque groupe consulte ce contenu au kiosk.
         </p>
-        <div class="space-y-2">${blocs}</div>
+        <div class="space-y-2">${blocs || '<p class="text-[10px] text-slate-600">Aucun dossier pour le moment.</p>'}</div>
         <button onclick="window.acrosportProfDossierAjouter()"
                 class="w-full bg-slate-700 py-2 rounded-xl font-black text-xs text-white active:scale-95">＋ Créer un dossier</button>
     </div>`;
@@ -1230,13 +1262,21 @@ window.acrosportProfRessourceRetirer = function (dossier, index) {
     planifierSauvegardeConfig();
 };
 
-window.acrosportProfDossierAjouter = function () {
+window.acrosportProfDossierAjouter = function (parentId) {
     if (!config) return;
     if (!Array.isArray(config.ressources)) config.ressources = [];
-    const nom = prompt('Nom du nouveau dossier ?', 'Prises');
+    const nom = prompt(parentId ? 'Nom du sous-dossier ?' : 'Nom du nouveau dossier ?', '');
     if (!nom) return;
     const id = slugDossier(nom) || `dossier-${Date.now().toString(36)}`;
-    config.ressources.push({ id, label: String(nom).trim() || id, entrees: [] });
+    const nouveau = { id, label: String(nom).trim() || id, entrees: [], dossiers: [] };
+    if (parentId) {
+        const parent = dossierRessourcesProf(parentId);
+        if (!parent) return;
+        if (!Array.isArray(parent.dossiers)) parent.dossiers = [];
+        parent.dossiers.push(nouveau);
+    } else {
+        config.ressources.push(nouveau);
+    }
     afficherInterface();
     planifierSauvegardeConfig();
 };
@@ -1252,9 +1292,9 @@ window.acrosportProfDossierRenommer = function (id, valeur) {
 
 window.acrosportProfDossierSupprimer = function (id) {
     if (!config) return;
-    if (!confirm('Supprimer ce dossier et ses ressources ? (les fichiers sur disque restent)')) return;
+    if (!confirm('Supprimer ce dossier, ses sous-dossiers et ses ressources ?')) return;
     if (Array.isArray(config.ressources)) {
-        config.ressources = config.ressources.filter(d => !d || d.id !== id);
+        retirerDossierDans(config.ressources, id);
     }
     afficherInterface();
     planifierSauvegardeConfig();

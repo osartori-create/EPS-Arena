@@ -118,6 +118,8 @@
             <select id="selectClasse" class="bg-slate-800 border border-slate-600 rounded px-3 py-1 text-xs font-bold text-white outline-none">
                 <option value="">-- Classe --</option>
             </select>
+            <button id="btnHeaderLive" onclick="window.ouvrirLiveHeader()" class="hidden bg-blue-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-blue-400">📊 Live</button>
+            <button id="btnHeaderTV" onclick="window.ouvrirTVHeader()" class="hidden bg-indigo-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-indigo-400">📺 TV</button>
             <button id="btnTransmettre" class="hidden bg-emerald-600 px-4 py-2 rounded-xl font-black text-xs uppercase text-white border-2 border-emerald-400">📡 Publier la classe</button>
             <!-- Pastille « session en cours » : rouvre le QR après un ✖, sans
                  créer de nouvelle session. Libellé/visibilité : session-panneau.js. -->
@@ -252,8 +254,6 @@
                 <div class="flex gap-2 font-black text-xs uppercase">
                     <button id="subtab-settings" onclick="switchActivitySubTab('settings')" class="px-4 py-2 rounded-lg bg-blue-600 text-white">⚙️ Réglages</button>
                     <button id="subtab-vitesses" onclick="window.relaisOpenVitesses()" class="px-4 py-2 rounded-lg bg-slate-700 text-slate-300 hidden">⚡ Vitesses élèves</button>
-                    <button id="subtab-live" onclick="switchActivitySubTab('live')" class="px-4 py-2 rounded-lg bg-slate-700 text-slate-300">📊 Live</button>
-                    <button id="subtab-tv" onclick="switchActivitySubTab('tv')" class="px-4 py-2 rounded-lg bg-slate-700 text-slate-300">📺 TV</button>
                 </div>
             </div>
 
