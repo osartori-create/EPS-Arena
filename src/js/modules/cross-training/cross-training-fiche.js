@@ -189,8 +189,17 @@ export const GRIS_CADRE = '#bebebe'; // imprimé qui doit disparaître au seuill
 // (Les cases à cocher gardent RATIO_PAPIER = 0,6 : le rouge foncé y est admis.)
 export const RATIO_ENCRE = 0.55;
 export const PART_ECHANTILLON_ECRIT = 0.84; // part centrale de la case échantillonnée
-export const GRILLE_ECRITE = 20;            // 20 × 20 points par case écrite (puis normalisation 16×16)
-export const MIN_ENCRE = 8;                 // en dessous : case vide (un chiffre fin en pose ≥ 20)
+// Résolution de l'échantillonnage : la case est lue à ~1 point par pixel
+// (coteEchantillon), bornée ci-dessous. Le 20 fixe d'avant sous-échantillonnait
+// une case de 38 px (1 point tous les 1,6 px) : un trait de stylo de 1–2 px se
+// fragmentait en pointillés et la distance de chamfer perdait le chiffre. Une
+// case de 61 px (image native 1280) passe ainsi à 52 points, puis la
+// normalisation 16×16 ramène tous les tracés à la même taille.
+export const GRILLE_ECRITE_MIN = 20;   // plancher (case lointaine, image 640 px)
+export const GRILLE_ECRITE_MAX = 56;   // plafond (case de 61 px : 1 point par pixel)
+export const PART_ENCRE_MIN = 0.02;    // part minimale de points encrés = case non vide
+// 2 % de la grille : 8 points sur 20×20 (l'ancien MIN_ENCRE), 36 sur 42×42 —
+// un chiffre au trait fin en pose toujours ≥ 4 %, une tache de poussière non.
 
 /**
  * Le champ REP est-il ÉCRIT À LA MAIN (trois cases manuscrites + bande de
@@ -635,18 +644,46 @@ function classerCases(base, h, pixels) {
 // ============================================================
 // CASES ÉCRITES : ÉCHANTILLONNAGE, BANDE DE RÉFÉRENCE, LECTURE
 // ============================================================
+// Nombre de points de la grille d'une case écrite : la case est projetée par
+// l'homographie dans l'image, on mesure sa taille en pixels et on prend ~1
+// point par pixel sur la part échantillonnée (borné à GRILLE_ECRITE_MIN/MAX).
+// Un échantillonnage plus fin que le pixel n'apporte rien ; plus grossier
+// (l'ancien 20 fixe) perd les traits fins par fragmentation.
+// @param {{x:number,y:number,cote:number}} zone - case en mm
+// @param {number[]} h - homographie bande (mm) → image (px)
+// @returns {number}
+export function coteEchantillon(zone, h) {
+    const demi = zone.cote / 2;
+    const a = appliquerHomographie(h, { x: zone.x - demi, y: zone.y - demi });
+    const b = appliquerHomographie(h, { x: zone.x + demi, y: zone.y - demi });
+    const c = appliquerHomographie(h, { x: zone.x - demi, y: zone.y + demi });
+    if (!a || !b || !c) return GRILLE_ECRITE_MIN;
+    const cotePx = Math.max(
+        Math.hypot(b.x - a.x, b.y - a.y),
+        Math.hypot(c.x - a.x, c.y - a.y)
+    );
+    const points = Math.round(cotePx * PART_ECHANTILLON_ECRIT) + 1;
+    return Math.max(GRILLE_ECRITE_MIN, Math.min(GRILLE_ECRITE_MAX, points));
+}
+
+// Encre minimale d'une grille : 2 % des points (PART_ENCRE_MIN), au moins 4.
+function encreMinimale(cote) {
+    return Math.max(4, Math.round(PART_ENCRE_MIN * cote * cote));
+}
+
 // Une case écrite (10 mm) est échantillonnée sur sa part centrale
-// (PART_ECHANTILLON_ECRIT) en GRILLE_ECRITE × GRILLE_ECRITE points, seuillés
+// (PART_ECHANTILLON_ECRIT) en cote × cote points (coteEchantillon), seuillés
 // à RATIO_ENCRE × papier : seul le feutre noir (ou rouge foncé) passe, les
 // cadres et modèles gris clair restent au-dessus du seuil. Une case sans assez
-// d'encre (MIN_ENCRE) est vide.
+// d'encre (PART_ENCRE_MIN) est vide.
 function grilleCaseEcrite(zone, h, pixels, seuil) {
-    const g = grille(GRILLE_ECRITE);
+    const cote = coteEchantillon(zone, h);
+    const g = grille(cote);
     const demi = zone.cote * PART_ECHANTILLON_ECRIT / 2;
-    for (let j = 0; j < GRILLE_ECRITE; j++) {
-        const fy = GRILLE_ECRITE > 1 ? (j / (GRILLE_ECRITE - 1) - 0.5) * 2 : 0;
-        for (let i = 0; i < GRILLE_ECRITE; i++) {
-            const fx = GRILLE_ECRITE > 1 ? (i / (GRILLE_ECRITE - 1) - 0.5) * 2 : 0;
+    for (let j = 0; j < cote; j++) {
+        const fy = cote > 1 ? (j / (cote - 1) - 0.5) * 2 : 0;
+        for (let i = 0; i < cote; i++) {
+            const fx = cote > 1 ? (i / (cote - 1) - 0.5) * 2 : 0;
             const x = zone.x + fx * demi;
             const y = zone.y + fy * demi;
             const w = h[6] * x + h[7] * y + 1;
@@ -656,10 +693,10 @@ function grilleCaseEcrite(zone, h, pixels, seuil) {
                 (h[0] * x + h[1] * y + h[2]) / w,
                 (h[3] * x + h[4] * y + h[5]) / w
             );
-            if (l < seuil) g.donnees[j * GRILLE_ECRITE + i] = 1;
+            if (l < seuil) g.donnees[j * cote + i] = 1;
         }
     }
-    return compterEncre(g) >= MIN_ENCRE ? g : null;
+    return compterEncre(g) >= encreMinimale(cote) ? g : null;
 }
 
 // Les gabarits de lecture d'une bande : les chiffres écrits par l'élève dans

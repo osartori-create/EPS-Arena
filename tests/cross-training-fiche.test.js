@@ -30,7 +30,7 @@ import {
     centreDiagonales, homographieDepuisMarqueurs, choisirQuadruplet, lireFiche,
     decrireFiche, genererFicheSvg, formaterTemps,
     REP_ECRITES, BANDE_REFERENCE, GRIS_CADRE, repsEcrits, casesEcrites,
-    signatureLecture
+    signatureLecture, coteEchantillon, GRILLE_ECRITE_MIN, GRILLE_ECRITE_MAX
 } from '../src/js/modules/cross-training/cross-training-fiche.js';
 import { TRACES_CHIFFRES } from '../src/js/modules/cross-training/cross-training-chiffres.js';
 import { construireConfigContratsDefaut } from '../src/js/modules/cross-training/cross-training-config.js';
@@ -960,25 +960,27 @@ const COCHES_ECRIT = [
 const REPS_ECRITES_REF = { 0: [null, 4, 5], 2: [1, 2, 0], 3: [1, 9, 9] };
 
 function zoneEcrit({ coches = COCHES_ECRIT, reps = REPS_ECRITES_REF,
-    reference = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], grise = [], encre = [0, 0, 0] } = {}) {
-    const image = imageVierge(Math.round(ZONE.largeur * ECHELLE), Math.round(ZONE.hauteur * ECHELLE));
+    reference = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], grise = [], encre = [0, 0, 0],
+    echelle = ECHELLE } = {}) {
+    const image = imageVierge(Math.round(ZONE.largeur * echelle), Math.round(ZONE.hauteur * echelle));
     coches.forEach(([groupe, valeur, ligne]) => {
         const z = caseCochee(groupe, valeur, ligne);
-        colorierCarre(image, z.x * ECHELLE, z.y * ECHELLE, z.cote * ECHELLE * 0.35, encre);
+        colorierCarre(image, z.x * echelle, z.y * echelle, z.cote * echelle * 0.35, encre);
     });
     reference.forEach((chiffre) => {
-        tracerChiffre(image, chiffre, caseEcrit('reference', chiffre), { couleur: encre });
+        tracerChiffre(image, chiffre, caseEcrit('reference', chiffre), { couleur: encre, echelle });
     });
     grise.forEach((chiffre) => {
-        tracerChiffre(image, chiffre, caseEcrit('reference', chiffre), { couleur: [190, 190, 190] });
+        tracerChiffre(image, chiffre, caseEcrit('reference', chiffre), { couleur: [190, 190, 190], echelle });
     });
     Object.entries(reps).forEach(([ligne, chiffres]) => {
         chiffres.forEach((chiffre, position) => {
             if (chiffre === null || chiffre === undefined) return;
-            tracerChiffre(image, chiffre, caseEcrit('reps-ecrit', [Number(ligne), position]), { couleur: encre });
+            tracerChiffre(image, chiffre, caseEcrit('reps-ecrit', [Number(ligne), position]),
+                { couleur: encre, echelle });
         });
     });
-    return { image, marqueurs: marqueursZone(ECHELLE) };
+    return { image, marqueurs: marqueursZone(echelle) };
 }
 
 test('REP écrits : géométrie — 3 cases de 10 mm par ligne + bande de référence de 10 cases', () => {
@@ -1202,4 +1204,35 @@ test('signatureLecture : stable malgré un chiffre écrit différent, change ave
 
 
 
+
+
+// ============================================================
+// GRILLE D'ÉCHANTILLONNAGE ADAPTATIVE DES CASES ÉCRITES
+// ============================================================
+test('coteEchantillon : ~1 point par pixel de la case, borné à 20–56', () => {
+    // Homographie d'une bande « à plat » : mm → px par une simple échelle.
+    const echelle = (pxParMm) => [pxParMm, 0, 0, 0, pxParMm, 0, 0, 0, 1];
+    const zone = { x: 50, y: 50, cote: 10 };
+
+    // 3,8 px/mm (canvas 800 px du kiosk) : case de 38 px → 0,84 × 38 + 1 = 33.
+    assert.equal(coteEchantillon(zone, echelle(3.8)), 33);
+    // 6,1 px/mm (image native 1280) : case de 61 px → 52.
+    assert.equal(coteEchantillon(zone, echelle(6.1)), 52);
+    // Case minuscule (image 640 px, bande lointaine) : plancher.
+    assert.equal(coteEchantillon(zone, echelle(1)), GRILLE_ECRITE_MIN);
+    // Case énorme (photo rapprochée) : plafond.
+    assert.equal(coteEchantillon(zone, echelle(12)), GRILLE_ECRITE_MAX);
+    // Homographie inutilisable : plancher, jamais de plantage.
+    assert.equal(coteEchantillon(zone, null), GRILLE_ECRITE_MIN);
+});
+
+test('résolutions différentes, même lecture : case de 30 px (3 px/mm) comme de 61 px (6,1 px/mm)', () => {
+    [3, 6.1].forEach((echelle) => {
+        const { image, marqueurs } = zoneEcrit({ echelle });
+        const r = lireFiche({ marqueurs, pixels: image, config: configEcrit });
+        assert.equal(r.ok, true, `${echelle} px/mm : motif ${r.motif}`);
+        assert.deepEqual(r.validations, VALIDATIONS_REF);
+        assert.deepEqual(r.ecrit.doutes, [], `${echelle} px/mm : doutes inattendus`);
+    });
+});
 
