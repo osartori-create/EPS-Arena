@@ -14,9 +14,12 @@
 // La comparaison est une DISTANCE DE CHAMFER symétrique sur une grille 16×16 :
 // chaque tracé est recadré sur sa boîte d'encre puis mis à l'échelle (contenu
 // 12 cases). La distance mesure l'écart moyen au trait le plus proche dans les
-// deux sens — robuste aux différences d'épaisseur de feutre et aux petits
-// décalages. La MARGE entre la meilleure et la deuxième hypothèse dit si la
-// lecture est sûre ou à faire vérifier par l'élève.
+// deux sens (transformée de distance euclidienne exacte) — robuste aux
+// différences d'épaisseur de feutre et aux petits décalages. Plusieurs gabarits
+// peuvent porter le même chiffre (écriture de l'élève + modèle imprimé) : le
+// classement garde la meilleure distance par chiffre, et la MARGE entre le
+// meilleur et le deuxième chiffre DISTINCT dit si la lecture est sûre ou à
+// faire vérifier par l'élève.
 //
 // Conventions françaises des modèles : 0 barré (Ø), 7 barré, 1 à crochet.
 // Ce fichier ne touche ni au DOM ni à l'image : tout est testable en Node.

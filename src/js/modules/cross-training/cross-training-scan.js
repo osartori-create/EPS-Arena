@@ -15,11 +15,18 @@
 // visibles, cadrage incomplet) est refusée avec une explication.
 //
 // REP ÉCRITS À LA MAIN : quand un chiffre est douteux (marge trop faible entre
-// deux hypothèses, centaine impossible…), l'écran de vérification le signale
-// et chaque valeur de REP reste modifiable au pavé numérique avant
-// d'enregistrer — la correction de l'élève fait foi. Ces hésitations ne
-// bloquent pas la validation : la signature de stabilité (signatureLecture)
-// ne retient que la structure de la fiche, pas la valeur des chiffres écrits.
+// deux hypothèses, centaine impossible…), l'écran de vérification le signale,
+// propose la DEUXIÈME hypothèse de lecture en un clic et laisse chaque valeur
+// de REP modifiable au pavé numérique avant d'enregistrer — la correction de
+// l'élève fait foi. Ces hésitations ne bloquent pas la validation : la
+// signature de stabilité (signatureLecture) ne retient que la structure de la
+// fiche, pas la valeur des chiffres écrits.
+//
+// RÉSOLUTION : la détection des marqueurs ArUco se fait sur l'image réduite
+// (800 px, rapide) mais les cases écrites sont relues dans la trame NATIVE de
+// la caméra (imageNative) — ~61 px par case contre 38. Sur demande, l'écran
+// de vérification peut aussi exporter un diagnostic JSON des chiffres lus
+// (grilles 16×16 + valeurs corrigées, aucune image ni numéro d'athlète).
 //
 // Affichage stabilisé : une case à cocher n'est peinte en vert qu'après deux
 // trames concordantes (jaune si passagère), un chiffre écrit en vert qu'une

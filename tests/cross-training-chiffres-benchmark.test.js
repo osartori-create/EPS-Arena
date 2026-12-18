@@ -15,6 +15,14 @@
 // Le banc mesure le taux de lecture exact et le taux de « doutes » : c'est le
 // garde-fou qui doit rester vert à chaque réglage de GRILLE_ECRITE, de
 // RATIO_ENCRE, de DISTANCE_MAX / MARGE_MIN ou du classement multi-gabarits.
+//
+// Mesures de référence (déterministes, graines fixes) :
+//   - 82,5 % AVANT les améliorations (grille fixe à 20 points, un seul gabarit
+//     par chiffre, seuil d'encre global) ;
+//   - 93,8 % après l'étape 1 (grille adaptative), 98,8 % après l'étape 3
+//     (multi-gabarits + transformée euclidienne exacte), puis 95,0 % au canvas
+//     800 px et 100 % à la trame native après l'étape 4 (seuil local) ;
+//   - 93,8 % sans bande de référence remplie (modèles imprimés seuls).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -357,20 +365,23 @@ function diagnostiquer(t, mesure, libelle) {
 test('banc d’essai : chiffres manuscrits réalistes lus à la résolution du kiosk (3,8 px/mm)', (t) => {
     const taux = diagnostiquer(t, mesurerBanc(PX_MM), 'canvas 800 px');
     // Garde-fou : le taux mesuré au banc d'essai ne doit pas retomber.
-    // (Valeur ajustée au fil des étapes — voir l'historique du fichier.)
-    assert.ok(taux >= 0.60, `lecture exacte en baisse : ${(taux * 100).toFixed(1)} % (< 60 %)`);
+    // Mesuré : 95,0 % (76/80) après les étapes 1 à 4 — la chaîne n'était
+    // qu'à 82,5 % avant (l'ancien grille fixe à 20 points).
+    assert.ok(taux >= 0.85, `lecture exacte en baisse : ${(taux * 100).toFixed(1)} % (< 85 %)`);
 });
 
 test('banc d’essai : la trame NATIVE de la caméra (6,1 px/mm) fait au moins aussi bien', (t) => {
     const taux = diagnostiquer(t, mesurerBanc(6.1), 'trame native 1280 px');
-    assert.ok(taux >= 0.60, `lecture exacte en baisse : ${(taux * 100).toFixed(1)} % (< 60 %)`);
+    // Mesuré : 100 % (80/80) ; c'est la résolution de production (étape 2).
+    assert.ok(taux >= 0.85, `lecture exacte en baisse : ${(taux * 100).toFixed(1)} % (< 85 %)`);
 });
 
 test('banc d’essai : bande de référence NON remplie — les modèles imprimés prennent le relais', (t) => {
     // L'élève a oublié de repasser ses chiffres 0..9 : seuls les modèles
     // imprimés restent comme gabarits. C'est le cas où la distance au gabarit
     // est la plus grande : DISTANCE_MAX doit rester au-dessus.
+    // Mesuré : 93,8 % (75/80), contre 91,3 % avant l'étape 3.
     const taux = diagnostiquer(t, mesurerBanc(PX_MM, { repassage: false }), 'sans référence');
-    assert.ok(taux >= 0.60, `lecture exacte en baisse : ${(taux * 100).toFixed(1)} % (< 60 %)`);
+    assert.ok(taux >= 0.85, `lecture exacte en baisse : ${(taux * 100).toFixed(1)} % (< 85 %)`);
 });
 
