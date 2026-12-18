@@ -3,6 +3,9 @@
 // Flux : numéro → rôle → (athlète : mouvement → niveau atteint) /
 // (juge, préparateur : palier atteint) / (évaluation : fiche WOD → note /20) →
 // confirmation → relais Firebase (ou QR de secours hors ligne).
+// Le numéro, le rôle et le niveau peuvent aussi venir de la FICHE PAPIER
+// À CASES lue par la caméra (cross-training-scan.js) : même écriture, mêmes
+// données, pavé numérique conservé sans fiche.
 // 100 % anonyme côté Firebase (code uniquement).
 
 import { listenContratsConfig, listenContratsEvaluations, addContratsEvaluation } from './cross-training-firebase.js';
@@ -11,6 +14,7 @@ import { creerIdEvaluation, encoderEvaluation } from '../../services/qr-evaluati
 import { niveauAtteint, scoreChaine, RANG_MAX, evaluationNiveau, evaluationWod } from './cross-training-core.js';
 import { NIVEAUX_CROSS, FAMILLES, PALIERS_JUGE, PALIERS_PREPA, construireConfigContratsDefaut } from './cross-training-config.js';
 import { afficherPaveCode } from '../../ui/eleve/saisie-code-kiosk.js';
+import { ouvrirScanFiche, fermerScanFiche } from './cross-training-scan.js';
 
 let currentClasse = '';
 let currentCode = '';
@@ -86,6 +90,7 @@ export function initContratsKiosk(classe) {
 }
 
 export function cleanupContratsKiosk() {
+    fermerScanFiche();
     if (configListener) { configListener(); configListener = null; }
     if (evaluationsListener) { evaluationsListener(); evaluationsListener = null; }
     currentClasse = '';
@@ -207,6 +212,18 @@ function afficherSaisieNumero() {
         onQuitter: (typeof window.resetToLogin === 'function') ? window.resetToLogin : null,
         labelQuitter: '← Quitter'
     });
+
+    // Alternative au pavé : la fiche papier à cases, lue par la caméra
+    // (cross-training-scan.js). Le pavé reste disponible sans fiche.
+    const zoneScan = document.createElement('div');
+    zoneScan.className = 'mt-3 space-y-1';
+    zoneScan.innerHTML = `
+        <button onclick="window.ctScanFiche()"
+                class="w-full bg-indigo-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">
+            📷 Scanner ma fiche papier
+        </button>
+        <p class="text-[11px] font-bold text-slate-500 text-center">Fiche à cases remplie au feutre : la caméra lit ton numéro, ton rôle et ton niveau.</p>`;
+    container.appendChild(zoneScan);
 }
 
 // ============================================================
@@ -540,6 +557,43 @@ function validerPalier(rang) {
     envoyer(data);
 }
 
+// Fiche papier lue par la caméra (cross-training-scan.js) : mêmes données
+// qu'une validation tactile, construites depuis le décodage de la fiche.
+function enregistrerFiche(resultat) {
+    if (!resultat || !resultat.ok) return;
+
+    currentCode = String(resultat.code || '');
+    currentRole = resultat.role;
+    currentMouvement = null;
+    currentContrat = null;
+
+    let contrat = null;
+    if (resultat.role === 'athlete') {
+        currentMouvement = mouvements().find(f => f.id === resultat.mouvementId) || null;
+        contrat = currentMouvement;
+    } else {
+        currentContrat = contratNiveau(resultat.role);
+        contrat = currentContrat;
+    }
+    if (!contrat) { afficherRoles(); return; }
+
+    const rangNum = Math.min(RANG_MAX, Math.max(1, parseInt(resultat.rang, 10) || 1));
+    const data = {
+        id: creerIdEvaluation(),
+        ...evaluationNiveau({
+            code: currentCode,
+            role: resultat.role,
+            contrat: contrat.id,
+            rang: rangNum,
+            seance: currentConfig?.seance || 1
+        })
+    };
+    dernierEnvoi = resultat.role === 'athlete'
+        ? { type: 'niveau', mouvement: contrat, rang: rangNum, data }
+        : { type: 'palier', contrat, rang: rangNum, data };
+    envoyer(data);
+}
+
 function validerEvaluation() {
     const mouvements = FAMILLES.map(f => {
         const mouvement = document.getElementById(`ct-eval-mvt-${f.id}`)?.value || '';
@@ -707,6 +761,12 @@ window.ctValiderEvaluation = () => validerEvaluation();
 window.ctEleveSuivant = () => { currentCode = ''; afficherSaisieNumero(); };
 window.ctQuitter = () => { if (typeof window.resetToLogin === 'function') window.resetToLogin(); };
 window.ctSecoursContinue = () => afficherConfirmation();
+window.ctScanFiche = () => {
+    ouvrirScanFiche({
+        config: currentConfig,
+        onValider: (resultat) => enregistrerFiche(resultat)
+    });
+};
 
 
 

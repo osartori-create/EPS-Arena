@@ -30,6 +30,11 @@
          Elle est mise en cache par le service worker, sinon le QR ne pourrait
          pas s'afficher la première fois hors ligne. -->
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <!-- Détection des marqueurs ArUco de la fiche papier « à cases »
+         (cross-training-scan.js). Mêmes bibliothèques que le module Scan
+         Caméra et que eleve.html. -->
+    <script src="./libs/cv.js"></script>
+    <script src="./libs/aruco.js"></script>
     <script>
         // Service worker : rend le kiosk réellement utilisable sans réseau.
         // Sans lui, tout rechargement au mur exigeait une connexion.

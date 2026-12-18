@@ -8,6 +8,7 @@
 import { listenContratsConfig, getContratsConfigSnapshot, setContratsConfig, listenContratsEvaluations, setDecisionContratsEvaluation, supprimerContratsEvaluation } from './cross-training-firebase.js';
 import { db, ref, set, getEtab } from '../../core/firebase-service.js';
 import { NIVEAUX_CROSS, FAMILLES, PALIERS_JUGE, PALIERS_PREPA, construireConfigContratsDefaut, nouveauMouvementDefaut } from './cross-training-config.js';
+import { genererFicheSvg, NB_MOUVEMENTS_FICHE } from './cross-training-fiche.js';
 import { niveauAtteint, RANG_MAX } from './cross-training-core.js';
 import { getExistingEleves, getPhotoUrl } from '../../services/admin-service.js';
 import { registerModule } from '../registry.js';
@@ -587,7 +588,29 @@ function renderConfig() {
         <button onclick="window.ctAjouterMouvement()" class="w-full bg-blue-600 py-3 rounded-2xl font-black text-white text-sm active:scale-95">＋ Ajouter un mouvement</button>
         <div class="space-y-3">${rolesNiveau}</div>
         <p class="text-[10px] text-slate-500 px-1">Les vignettes pointent vers <span class="font-mono">assets/cross-training/vignettes/&lt;mouvement&gt;.jpg</span> (découpes du poster des 9 mouvements). Modifie la maquette ici, puis « 📡 Transmettre ». Les vidéos viennent de la playlist « Cross training collège ».</p>
+        ${blocFichePapier(liste)}
     `;
+}
+
+// Bloc « fiche papier à cases » de l'onglet Config : le modèle A4 est imprimé
+// ici, puis lu par la caméra du kiosk (cross-training-scan.js).
+function blocFichePapier(liste) {
+    const nbImprimes = Math.min((liste || []).length, NB_MOUVEMENTS_FICHE);
+    const alerte = (liste || []).length > NB_MOUVEMENTS_FICHE
+        ? `<p class="text-[11px] font-bold text-amber-600">La fiche n’imprime que les ${NB_MOUVEMENTS_FICHE} premiers mouvements : seuls eux seront lisibles au scan.</p>`
+        : '';
+    return `
+        <div class="bg-slate-800 border border-slate-700 rounded-2xl p-3 space-y-2">
+            <p class="text-xs font-black text-white">🖨 Fiche papier « à cases » (scan caméra)</p>
+            <p class="text-[11px] text-slate-400 leading-snug">
+                Un seul modèle A4, <b>générique</b> (aucun nom, aucun QR) : l’élève colorie au feutre noir son numéro
+                (une case dizaine + une case unité), son rôle, puis son mouvement (${nbImprimes} imprimés) et le niveau réussi.
+                À la tablette, il touche <b>« 📷 Scanner ma fiche papier »</b> : la caméra lit les cases et enregistre le niveau, sans rien taper.
+            </p>
+            ${alerte}
+            <button onclick="window.ctImprimerFiche()" class="w-full bg-indigo-600 py-3 rounded-2xl font-black text-white text-sm active:scale-95">🖨 Imprimer la fiche A4</button>
+            <p class="text-[10px] text-slate-500">Impression A4 (100 % ou « ajuster à la page » : les 4 marqueurs de coin servent de repère). Les libellés des mouvements viennent de la maquette : réimprime la fiche après l’avoir modifiée.</p>
+        </div>`;
 }
 
 // ============================================================
@@ -660,6 +683,31 @@ window.ctAjouterMouvement = () => {
     role.contrats.push(nouveauMouvementDefaut());
     persisterConfig();
     render();
+};
+
+// Ouverture de la fiche A4 « à cases » dans une fenêtre d'impression : le SVG
+// est autonome (210 × 297 mm), la fenêtre ne fait que l'afficher puis lancer
+// l'impression. Aucun publipostage : le numéro de l'élève se coche sur la fiche.
+window.ctImprimerFiche = () => {
+    const svg = genererFicheSvg({ config });
+    const fenetre = window.open('', '_blank');
+    if (!fenetre) {
+        alert('Autorise les fenêtres surgissantes pour imprimer la fiche.');
+        return;
+    }
+    fenetre.document.write(`<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>Fiche Cross Training — à cases</title>
+<style>
+  @page { size: A4 portrait; margin: 0; }
+  html, body { margin: 0; padding: 0; background: #ffffff; }
+  svg { display: block; width: 210mm; height: 297mm; }
+</style></head>
+<body>${svg}</body></html>`);
+    fenetre.document.close();
+    fenetre.focus();
+    setTimeout(() => {
+        try { fenetre.print(); } catch (e) { console.warn('[Cross-training] Impression impossible', e); }
+    }, 300);
 };
 
 // ============================================================

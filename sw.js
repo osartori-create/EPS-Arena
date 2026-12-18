@@ -65,7 +65,11 @@
 // des 9 mouvements, `assets/cross-training/vignettes`) précachées à côté de
 // celles de la gym. Un cache v14 les demanderait au réseau : hors ligne, le
 // kiosk retomberait sur l'émoticône de repli.
-const CACHE = 'eps-arena-contrats-v15';
+// v16 : fiche papier « à cases » du Cross Training (cross-training-fiche.js +
+// cross-training-scan.js) — `cross-training-eleve.html` charge désormais
+// `libs/cv.js` et `libs/aruco.js`. Un cache v15 servirait une page kiosk sans
+// ces deux scripts : le bouton « Scanner ma fiche » resterait muet.
+const CACHE = 'eps-arena-contrats-v16';
 // Coque de secours par page kiosk : la page elle-même, rejouée hors ligne.
 // `eleve.html` n'a pas de coque dédiée (il a sa propre page).
 const COQUE_PAR_PAGE = {
@@ -94,12 +98,16 @@ const VIGNETTES_GYM = ['roulade_avt', 'roulade_arr', 'sauter', 'sauter_tourner',
 const VIGNETTES_CROSS = ['jumping-jack', 'mountain-climber', 'air-squat', 'lunges', 'plank',
     'superman', 'push-up', 'crunch', 'burpees'].map(m => `./assets/cross-training/vignettes/${m}.jpg`);
 
+// Bibliothèques du scan de la fiche papier (détection ArUco) : précachées
+// pour que « Scanner ma fiche » fonctionne hors ligne dès la première séance.
+const LIBS_SCAN = ['./libs/cv.js', './libs/aruco.js'];
+
 self.addEventListener('install', (event) => {
     event.waitUntil((async () => {
         const cache = await caches.open(CACHE);
         // Précache « au mieux » : un fichier absent ne doit pas empêcher
         // l'installation du service worker.
-        const pages = [...new Set([...Object.values(COQUE_PAR_PAGE), ...PAGES_KIOSK.map((page) => `./${page}`), ...VIGNETTES_GYM, ...VIGNETTES_CROSS])];
+        const pages = [...new Set([...Object.values(COQUE_PAR_PAGE), ...PAGES_KIOSK.map((page) => `./${page}`), ...VIGNETTES_GYM, ...VIGNETTES_CROSS, ...LIBS_SCAN])];
         await Promise.allSettled(pages.map((url) => cache.add(url)));
         await self.skipWaiting();
     })());
