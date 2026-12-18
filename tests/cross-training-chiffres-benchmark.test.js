@@ -1,0 +1,329 @@
+// tests/cross-training-chiffres-benchmark.test.js
+// BANC D'ESSAI « ÉCRITURE MANUSCRITE RÉALISTE » de la lecture des chiffres REP.
+//
+// Pourquoi ce banc ? Les suites existantes dessinent les chiffres avec les
+// MÊMES polylignes que les gabarits de secours : un tracé parfaitement net se
+// reconnaît toujours, même avec une chaîne de lecture médiocre. Ici on ajoute
+// ce qui caractérise une vraie écriture d'élève, à la résolution réelle du
+// kiosk (canvas de 800 px pour 210 mm, soit 3,8 px/mm) :
+//   - rotation ±12°, taille 0,75–1,15, translation ±1 mm, demi-épaisseur du
+//     trait 0,30–0,75 mm, gigue des sommets ±0,04 ;
+//   - un modèle gris imprimé sous le repassage de la bande de référence ;
+//   - flou de mise à l'échelle puis bruit du capteur.
+// Chaque bande porte 8 chiffres écrits (dizaines et unités des 4 lignes) et
+// sa propre bande de référence (écriture du même élève, déformée elle aussi).
+// Le banc mesure le taux de lecture exact et le taux de « doutes » : c'est le
+// garde-fou qui doit rester vert à chaque réglage de GRILLE_ECRITE, de
+// RATIO_ENCRE, de DISTANCE_MAX / MARGE_MIN ou du classement multi-gabarits.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+    ZONE, MARQUEURS_ZONE, MARQUEUR_COTE,
+    casesZone, casesEcrites, lireFiche
+} from '../src/js/modules/cross-training/cross-training-fiche.js';
+import { TRACES_CHIFFRES } from '../src/js/modules/cross-training/cross-training-chiffres.js';
+import { construireConfigContratsDefaut } from '../src/js/modules/cross-training/cross-training-config.js';
+
+// Résolution du kiosk : le canvas d'analyse fait 800 px de large pour une
+// bande de 210 mm → 3,81 px/mm (une case écrite de 10 mm = 38 px).
+const PX_MM = 3.8;
+const configEcrit = construireConfigContratsDefaut(); // reps: 'ecrit' par défaut
+
+// ============================================================
+// OUTILS — HASARD REJOUABLE, IMAGE, DESSIN AU FEUTRE
+// ============================================================
+// Générateur pseudo-aléatoire à graine (mulberry32) : le banc est déterministe
+// d'une exécution à l'autre, donc son taux de réussite est stable.
+function alea32(graine) {
+    let a = graine >>> 0;
+    return () => {
+        a = (a + 0x6D2B79F5) >>> 0;
+        let t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+}
+
+function imageVierge(largeur, hauteur, niveau = 255) {
+    const data = new Uint8ClampedArray(largeur * hauteur * 4);
+    data.fill(niveau);
+    return { width: largeur, height: hauteur, data };
+}
+
+function ecrirePixel(image, x, y, couleur) {
+    if (x < 0 || y < 0 || x >= image.width || y >= image.height) return;
+    const i = (y * image.width + x) * 4;
+    image.data[i] = couleur[0];
+    image.data[i + 1] = couleur[1];
+    image.data[i + 2] = couleur[2];
+}
+
+// Case entièrement coloriée (carré plein au centre de la case).
+function colorierCarre(image, cx, cy, demi, couleur = [0, 0, 0]) {
+    for (let y = Math.round(cy - demi); y <= Math.round(cy + demi); y++) {
+        for (let x = Math.round(cx - demi); x <= Math.round(cx + demi); x++) {
+            ecrirePixel(image, x, y, couleur);
+        }
+    }
+}
+
+// Marqueurs (centre + coins) d'une bande « à plat » : echelle px/mm.
+function marqueursZone(echelle) {
+    return MARQUEURS_ZONE.map((m) => {
+        const cx = m.x * echelle;
+        const cy = m.y * echelle;
+        const demi = MARQUEUR_COTE * echelle / 2;
+        return {
+            id: m.id,
+            centre: { x: cx, y: cy },
+            corners: [
+                { x: cx - demi, y: cy - demi }, { x: cx + demi, y: cy - demi },
+                { x: cx + demi, y: cy + demi }, { x: cx - demi, y: cy + demi }
+            ]
+        };
+    });
+}
+
+// Flou boîte 3×3 : la mise à l'échelle vidéo → canvas du kiosk étale le trait.
+function flou3x3(image) {
+    const src = new Float32Array(image.width * image.height);
+    for (let i = 0; i < src.length; i++) src[i] = image.data[i * 4];
+    for (let y = 0; y < image.height; y++) {
+        for (let x = 0; x < image.width; x++) {
+            let s = 0;
+            let n = 0;
+            for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                    const yy = y + dy;
+                    const xx = x + dx;
+                    if (yy < 0 || yy >= image.height || xx < 0 || xx >= image.width) continue;
+                    s += src[yy * image.width + xx];
+                    n += 1;
+                }
+            }
+            const i = (y * image.width + x) * 4;
+            image.data[i] = s / n;
+            image.data[i + 1] = s / n;
+            image.data[i + 2] = s / n;
+        }
+    }
+    return image;
+}
+
+// Bruit du capteur : ± amplitude sur le canal rouge (la lecture est en luminance).
+function bruit(image, amplitude, rnd) {
+    for (let y = 0; y < image.height; y++) {
+        for (let x = 0; x < image.width; x++) {
+            const i = (y * image.width + x) * 4;
+            const n = (rnd() * 2 - 1) * amplitude;
+            image.data[i] = Math.max(0, Math.min(255, image.data[i] + n));
+        }
+    }
+    return image;
+}
+
+// Trace un chiffre « à la main » dans une case (repère mm de la bande) :
+// polylignes du modèle, tournées, mises à l'échelle, décalées, un peu
+// déformées, puis épaissies au feutre. Sans `alea` : tracé net du modèle
+// imprimé (gris clair), comme sur la fiche sortie de l'imprimante.
+function tracerManuel(image, chiffre, z, {
+    alea = null,
+    rayon = 0.5,           // demi-épaisseur du trait (mm)
+    couleur = [0, 0, 0],
+    contenu = 0.78,        // part du côté de la case occupée par le tracé
+    angleMax = 12,         // rotation maximale (°)
+    echelleMin = 0.75,
+    echelleMax = 1.15,
+    decalageMax = 1.0,     // translation maximale (mm)
+    gigue = 0.04           // perturbation des sommets (repère 0..1)
+} = {}) {
+    const traces = TRACES_CHIFFRES[chiffre];
+    if (!traces) return;
+    const rnd = alea || (() => 0.5);
+    const angle = alea ? ((rnd() * 2 - 1) * angleMax * Math.PI) / 180 : 0;
+    const echelle = alea ? echelleMin + rnd() * (echelleMax - echelleMin) : 1;
+    const dx = alea ? (rnd() * 2 - 1) * decalageMax : 0;
+    const dy = alea ? (rnd() * 2 - 1) * decalageMax : 0;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const cote = z.cote * contenu * echelle;
+    const poser = (xmm, ymm) => {
+        const cx = Math.round(xmm * PX_MM);
+        const cy = Math.round(ymm * PX_MM);
+        const r = rayon * PX_MM;
+        for (let py = -Math.ceil(r); py <= Math.ceil(r); py++) {
+            for (let px = -Math.ceil(r); px <= Math.ceil(r); px++) {
+                if (px * px + py * py > r * r) continue;
+                ecrirePixel(image, cx + px, cy + py, couleur);
+            }
+        }
+    };
+    const transformer = (x, y) => {
+        const xr = x - 0.5;
+        const yr = y - 0.5;
+        return [
+            z.x + (xr * cos - yr * sin) * cote + dx,
+            z.y + (xr * sin + yr * cos) * cote + dy
+        ];
+    };
+    traces.forEach((poly) => {
+        // Gigue : chaque sommet se décale un peu (main qui tremble, lettres
+        // irrégulières) — les points du tracé restent dans le repère 0..1.
+        const points = poly.map(([x, y]) => {
+            if (!alea || !gigue) return [x, y];
+            return [
+                Math.max(0, Math.min(1, x + (rnd() * 2 - 1) * gigue)),
+                Math.max(0, Math.min(1, y + (rnd() * 2 - 1) * gigue))
+            ];
+        });
+        for (let k = 0; k + 1 < points.length; k++) {
+            const [ax, ay] = points[k];
+            const [bx, by] = points[k + 1];
+            const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) * cote / 0.25));
+            for (let i = 0; i <= n; i++) {
+                const t = i / n;
+                const [px, py] = transformer(ax + (bx - ax) * t, ay + (by - ay) * t);
+                poser(px, py);
+            }
+        }
+    });
+}
+
+
+// Ombre en dégradé : le bas de la bande (bande de référence des chiffres)
+// reçoit `part` de moins de lumière que le haut — élève ou tablette entre la
+// lampe et la feuille. C'est ce qui dérègle un seuil d'encre pris en haut.
+function ombrer(image, part) {
+    if (!(part > 0)) return image;
+    for (let y = 0; y < image.height; y++) {
+        const k = 1 - part * (y / Math.max(1, image.height - 1));
+        for (let x = 0; x < image.width; x++) {
+            const i = (y * image.width + x) * 4;
+            image.data[i] *= k;
+            image.data[i + 1] *= k;
+            image.data[i + 2] *= k;
+        }
+    }
+    return image;
+}
+
+// ============================================================
+// UNE BANDE ÉCRITE « COMME EN SALLE »
+// ============================================================
+// `chiffres` = 4 lignes × 3 positions (centaines null = case vide).
+function construireBande(graine, chiffres, { ombre = 0 } = {}) {
+    const largeur = Math.round(ZONE.largeur * PX_MM);
+    const hauteur = Math.round(ZONE.hauteur * PX_MM);
+    const image = imageVierge(largeur, hauteur);
+    const rnd = alea32(graine);
+
+    // Coches : numéro 23, niveau N2 sur les 4 lignes (lignes remplies).
+    const cochees = casesZone(configEcrit);
+    const trouver = (groupe, valeur, ligne) => cochees.find(z => z.groupe === groupe
+        && z.valeur === valeur && (ligne === undefined || z.ligne === ligne));
+    [trouver('dizaine', 2), trouver('unite', 3)].forEach((z) => {
+        colorierCarre(image, z.x * PX_MM, z.y * PX_MM, z.cote * PX_MM * 0.35);
+    });
+    for (let ligne = 0; ligne < 4; ligne++) {
+        const z = trouver('niveau', 2, ligne);
+        colorierCarre(image, z.x * PX_MM, z.y * PX_MM, z.cote * PX_MM * 0.35);
+    }
+
+    const ecrites = casesEcrites(configEcrit);
+    const caseE = (groupe, cle) => ecrites.find(c => c.groupe === groupe
+        && (groupe === 'reference' ? c.valeur === cle : c.ligne === cle[0] && c.position === cle[1]));
+
+    // Bande de référence : le modèle gris imprimé, repassé au feutre par
+    // l'élève (même écriture que ses REP, déformation plus contenue car il
+    // suit le modèle).
+    for (let d = 0; d < 10; d++) {
+        const z = caseE('reference', d);
+        tracerManuel(image, d, z, { contenu: 0.72, rayon: 0.25, couleur: [190, 190, 190] });
+        tracerManuel(image, d, z, {
+            alea: rnd,
+            rayon: 0.35 + rnd() * 0.30,
+            angleMax: 8, echelleMin: 0.85, echelleMax: 1.10, decalageMax: 0.7, gigue: 0.02
+        });
+    }
+
+    // Cases REP : trois chiffres par ligne, écrits librement.
+    chiffres.forEach((chiffresLigne, ligne) => {
+        chiffresLigne.forEach((d, position) => {
+            if (d === null || d === undefined) return;
+            tracerManuel(image, d, caseE('reps-ecrit', [ligne, position]), {
+                alea: rnd,
+                rayon: 0.30 + rnd() * 0.45,
+                angleMax: 12, echelleMin: 0.75, echelleMax: 1.15, decalageMax: 1.0, gigue: 0.04
+            });
+        });
+    });
+
+    if (ombre) ombrer(image, ombre);
+    flou3x3(image);
+    bruit(image, 9, rnd);
+    return { image, marqueurs: marqueursZone(PX_MM) };
+}
+
+// Une série de bandes : chaque chiffre 0..9 est vu le même nombre de fois
+// (dizaines et unités des 4 lignes = 8 chiffres par bande).
+function serie(nbImages) {
+    return Array.from({ length: nbImages }, (_, k) => [
+        [null, (k * 8) % 10, (k * 8 + 1) % 10],
+        [null, (k * 8 + 2) % 10, (k * 8 + 3) % 10],
+        [null, (k * 8 + 4) % 10, (k * 8 + 5) % 10],
+        [null, (k * 8 + 6) % 10, (k * 8 + 7) % 10]
+    ]);
+}
+
+
+// ============================================================
+// LE BANC
+// ============================================================
+test('banc d’essai : chiffres manuscrits réalistes lus à la résolution du kiosk (3,8 px/mm)', (t) => {
+    let total = 0;
+    let justes = 0;
+    let doutes = 0;
+    const confusions = new Map();
+
+    // Une bande sur deux est photographiée avec une ombre en dégradé
+    // (haut clair, bas plus sombre) : 32 % de lumière en moins en bas.
+    const NB_IMAGES = 10; // 10 bandes × 8 chiffres = 80 lectures, chaque chiffre 8 fois
+    serie(NB_IMAGES).forEach((chiffres, k) => {
+        const graine = 101 + k * 7919;
+        const { image, marqueurs } = construireBande(graine, chiffres, { ombre: k % 2 ? 0.32 : 0 });
+        const r = lireFiche({ marqueurs, pixels: image, config: configEcrit });
+        assert.equal(r.ok, true, `bande ${k + 1} : lecture refusée (${r.motif})`);
+        chiffres.forEach((chiffresLigne, ligne) => {
+            const lue = r.ecrit.lignes[ligne];
+            assert.ok(lue, `bande ${k + 1} ligne ${ligne + 1} : aucun chiffre lu`);
+            [1, 2].forEach((position) => {
+                const attendu = chiffresLigne[position];
+                const lu = lue.chiffres[position];
+                total += 1;
+                if (lu.chiffre === attendu) justes += 1;
+                else {
+                    const cle = `${attendu} → ${lu.chiffre === null ? '?' : lu.chiffre}`;
+                    confusions.set(cle, (confusions.get(cle) || 0) + 1);
+                }
+                if (lu.doute) doutes += 1;
+            });
+        });
+    });
+
+    const taux = justes / total;
+    t.diagnostic(`lecture exacte : ${justes}/${total} (${(taux * 100).toFixed(1)} %)`);
+    t.diagnostic(`doutes signalés : ${doutes}/${total} (${((doutes / total) * 100).toFixed(1)} %)`);
+    if (confusions.size) {
+        const pires = [...confusions].sort((a, b) => b[1] - a[1])
+            .map(([cle, n]) => `${cle} (${n})`).join(', ');
+        t.diagnostic(`confusions : ${pires}`);
+    }
+
+    // Garde-fou : le taux mesuré au banc d'essai ne doit pas retomber.
+    // (Valeur ajustée au fil des étapes — voir l'historique du fichier.)
+    assert.ok(taux >= 0.60, `lecture exacte en baisse : ${(taux * 100).toFixed(1)} % (< 60 %)`);
+});
+
