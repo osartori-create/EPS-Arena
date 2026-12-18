@@ -4,9 +4,10 @@
 // (juge, préparateur : palier atteint) / (évaluation : fiche WOD → note /20) →
 // confirmation → relais Firebase (ou QR de secours hors ligne).
 // Le numéro et les niveaux réussis peuvent aussi venir de la FICHE PAPIER
-// À CASES lue par la caméra (cross-training-scan.js) : une zone « athlète »
-// porte plusieurs lignes cochées, donc plusieurs validations d'un seul scan
-// (mêmes écritures que le pavé, qui reste disponible sans fiche).
+// À CASES lue par la caméra (cross-training-scan.js) : une bande « athlète »
+// porte une ligne par exercice de la leçon (niveau + REP + NO REP) et le temps
+// du WOD, donc plusieurs validations d'un seul scan (mêmes écritures que le
+// pavé, qui reste disponible sans fiche).
 // 100 % anonyme côté Firebase (code uniquement).
 
 import { listenContratsConfig, listenContratsEvaluations, addContratsEvaluation } from './cross-training-firebase.js';
@@ -16,6 +17,7 @@ import { niveauAtteint, scoreChaine, RANG_MAX, evaluationNiveau, evaluationWod }
 import { NIVEAUX_CROSS, FAMILLES, PALIERS_JUGE, PALIERS_PREPA, construireConfigContratsDefaut } from './cross-training-config.js';
 import { afficherPaveCode } from '../../ui/eleve/saisie-code-kiosk.js';
 import { ouvrirScanFiche, fermerScanFiche } from './cross-training-scan.js';
+import { formaterTemps } from './cross-training-fiche.js';
 
 let currentClasse = '';
 let currentCode = '';
@@ -230,7 +232,7 @@ function afficherSaisieNumero() {
                 class="w-full bg-indigo-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">
             📷 Scanner ma fiche papier
         </button>
-        <p class="text-[11px] font-bold text-slate-500 text-center">Fiche à cases remplie au feutre : la caméra lit ton numéro et les niveaux réussis (une case par exercice).</p>`;
+        <p class="text-[11px] font-bold text-slate-500 text-center">Fiche à cases remplie au feutre : la caméra lit ton numéro, le temps et chaque exercice (niveau, répétitions écrites au feutre noir ou cochées, NO REP).</p>`;
     container.appendChild(zoneScan);
 }
 
@@ -565,9 +567,10 @@ function validerPalier(rang) {
     envoyer(data);
 }
 
-// Fiche papier lue par la caméra (cross-training-scan.js) : une zone « athlète »
-// porte le numéro et PLUSIEURS lignes cochées (un niveau réussi par exercice).
-// Chaque ligne devient une évaluation de niveau, avec son propre identifiant
+// Fiche papier lue par la caméra (cross-training-scan.js) : une bande « athlète »
+// porte le numéro, le temps du WOD et une ligne par exercice de la leçon
+// (niveau + total REP + total NO REP). Chaque ligne remplie devient une
+// évaluation de niveau accompagnée de ses mesures, avec son propre identifiant
 // d'idempotence : rejouer le même QR de secours n'écrit jamais de doublon.
 function enregistrerFiche(resultat) {
     if (!resultat || !resultat.ok) return;
@@ -577,11 +580,14 @@ function enregistrerFiche(resultat) {
     currentMouvement = null;
     currentContrat = null;
 
+    const temps = Math.max(0, parseInt(resultat.temps, 10) || 0);
     const elements = [];
     (resultat.validations || []).forEach((v) => {
         const f = mouvements().find(m => m.id === v.mouvementId);
         if (!f) return;
         const rangNum = Math.min(RANG_MAX, Math.max(1, parseInt(v.rang, 10) || 1));
+        const reps = Math.max(0, parseInt(v.reps, 10) || 0);
+        const noRep = Math.max(0, parseInt(v.noRep, 10) || 0);
         const data = {
             id: creerIdEvaluation(),
             ...evaluationNiveau({
@@ -589,14 +595,17 @@ function enregistrerFiche(resultat) {
                 role: 'athlete',
                 contrat: f.id,
                 rang: rangNum,
-                seance: currentConfig?.seance || 1
+                seance: currentConfig?.seance || 1,
+                reps,
+                norep: noRep,
+                temps: temps > 0 ? temps : null
             })
         };
-        elements.push({ mouvement: f, rang: rangNum, data });
+        elements.push({ mouvement: f, rang: rangNum, reps, noRep, temps, data });
     });
     if (elements.length === 0) { afficherRoles(); return; }
 
-    dernierEnvoi = { type: 'fiche', elements, data: elements[0].data };
+    dernierEnvoi = { type: 'fiche', elements, temps, data: elements[0].data };
     envoyerFiche(elements.map(e => e.data));
 }
 
@@ -677,11 +686,13 @@ function afficherConfirmation() {
     } else if (envoi.type === 'fiche') {
         const elements = envoi.elements || [];
         const lignes = elements.map(e =>
-            `<li><b>${niveauLabel(e.rang)}</b> · ${echapper(e.mouvement.label)}</li>`).join('');
+            `<li><b>${niveauLabel(e.rang)}</b> · ${echapper(e.mouvement.label)}`
+            + ` · ${e.reps} rep${e.reps > 1 ? 's' : ''} · ${e.noRep} NO REP</li>`).join('');
         const n = elements.length;
+        const tempsTxt = formaterTemps(envoi.temps);
         corps = `
             <div class="text-6xl mb-3">🎉</div>
-            <h2 class="text-2xl font-black text-blue-600 mb-2">${n} niveau${n > 1 ? 'x' : ''} enregistré${n > 1 ? 's' : ''} !</h2>
+            <h2 class="text-2xl font-black text-blue-600 mb-2">${n} exercice${n > 1 ? 's' : ''} enregistré${n > 1 ? 's' : ''}${tempsTxt ? ` · ${tempsTxt}` : ''} !</h2>
             <ul class="text-left inline-block text-slate-700 text-sm mb-3 space-y-1">${lignes}</ul>`;
     } else if (envoi.type === 'niveau') {
         const f = envoi.mouvement;

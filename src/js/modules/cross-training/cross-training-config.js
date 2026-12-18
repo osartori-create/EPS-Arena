@@ -16,6 +16,11 @@ export const FAMILLES = [
     { id: 'gainage', label: 'Gainage' }
 ];
 
+// Fiche papier « par leçon » : nombre maximal d'exercices imprimés sur une
+// bande (la fiche en porte 2 : une par athlète, à couper). Voir
+// cross-training-fiche.js et `config.fiche`.
+export const NB_EXERCICES_FICHE = 4;
+
 // Les niveaux, dans l'ordre (rang 1 = N1 … rang 4 = N4).
 export const NIVEAUX_CROSS = [
     { id: 'n1', rang: 1, label: 'N1', couleur: '#22c55e' },
@@ -290,12 +295,22 @@ function preparateurDefaut() {
 // CONFIGURATION PAR DÉFAUT
 // ============================================================
 export function construireConfigContratsDefaut() {
+    const ath = mouvementsDefaut();
     return {
         actif: true,
         seance: 1,
         sequence: 'Séquence 1',
+        // Fiche papier de la leçon : les exercices retenus (2 à 4, ids des
+        // contrats de l'athlète), l'impression du temps (minutes + secondes) et
+        // le mode du champ REP : 'ecrit' (trois cases manuscrites + bande de
+        // référence, défaut) ou 'cases' (centaines/dizaines/unités à cocher).
+        fiche: {
+            exercices: ath.slice(0, NB_EXERCICES_FICHE).map(m => m.id),
+            temps: true,
+            reps: 'ecrit'
+        },
         roles: [
-            { id: 'athlete', label: 'Athlète', actif: true, contrats: mouvementsDefaut() },
+            { id: 'athlete', label: 'Athlète', actif: true, contrats: ath },
             { id: 'juge', label: 'Juge & Coach', actif: true, contrats: jugeDefaut() },
             { id: 'preparateur', label: 'Prépa Warm-Up', actif: true, contrats: preparateurDefaut() }
         ]
@@ -383,6 +398,26 @@ export function normaliserConfigContrats(cfg) {
             });
         });
     });
+
+    // Fiche papier « par leçon » : une config transmise avant cette version
+    // n'a pas de bloc `fiche`. On retient les 4 premiers mouvements de
+    // l'athlète et on imprime le temps ; un id d'exercice supprimé entre-temps
+    // est écarté, et la sélection est bornée à NB_EXERCICES_FICHE.
+    const athlete = cfg.roles.find(r => r && r.id === 'athlete');
+    const contrats = (athlete && Array.isArray(athlete.contrats)) ? athlete.contrats : [];
+    const ids = contrats.map(c => c && c.id).filter(Boolean);
+    if (!cfg.fiche || typeof cfg.fiche !== 'object') cfg.fiche = {};
+    if (Array.isArray(cfg.fiche.exercices)) {
+        cfg.fiche.exercices = cfg.fiche.exercices.filter(id => ids.includes(id)).slice(0, NB_EXERCICES_FICHE);
+    } else {
+        cfg.fiche.exercices = [];
+    }
+    if (!cfg.fiche.exercices.length) cfg.fiche.exercices = ids.slice(0, NB_EXERCICES_FICHE);
+    if (cfg.fiche.temps === undefined) cfg.fiche.temps = true;
+    cfg.fiche.temps = cfg.fiche.temps !== false;
+    // Mode du champ REP : une config d'avant l'écriture manuscrite reçoit le
+    // mode « écrit » ; toute valeur inconnue retombe aussi sur « écrit ».
+    cfg.fiche.reps = cfg.fiche.reps === 'cases' ? 'cases' : 'ecrit';
 
     return cfg;
 }

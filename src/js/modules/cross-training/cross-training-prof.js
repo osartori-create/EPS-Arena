@@ -8,7 +8,7 @@
 import { listenContratsConfig, getContratsConfigSnapshot, setContratsConfig, listenContratsEvaluations, setDecisionContratsEvaluation, supprimerContratsEvaluation } from './cross-training-firebase.js';
 import { db, ref, set, getEtab } from '../../core/firebase-service.js';
 import { NIVEAUX_CROSS, FAMILLES, PALIERS_JUGE, PALIERS_PREPA, construireConfigContratsDefaut, nouveauMouvementDefaut } from './cross-training-config.js';
-import { genererFicheSvg, NB_MOUVEMENTS_FICHE } from './cross-training-fiche.js';
+import { genererFicheSvg, NB_EXERCICES_FICHE, exercicesLecon, formaterTemps } from './cross-training-fiche.js';
 import { niveauAtteint, RANG_MAX } from './cross-training-core.js';
 import { getExistingEleves, getPhotoUrl } from '../../services/admin-service.js';
 import { registerModule } from '../registry.js';
@@ -284,6 +284,17 @@ function renderSuivi() {
     `;
 }
 
+// Mesures lues sur la fiche papier quand l'évaluation vient d'un scan :
+// « 45 reps · 3 NO REP · 4:35 » (vide pour une saisie au pavé).
+function mesuresFiche(ev) {
+    const morceaux = [];
+    if (ev.reps !== undefined && ev.reps !== null) morceaux.push(`${ev.reps} reps`);
+    if (ev.norep !== undefined && ev.norep !== null) morceaux.push(`${ev.norep} NO REP`);
+    const temps = formaterTemps(ev.temps);
+    if (temps) morceaux.push(temps);
+    return morceaux.join(' · ');
+}
+
 function renderEvaluations() {
     const entrees = Object.entries(evaluations || {}).sort((a, b) => (b[1].timestamp || 0) - (a[1].timestamp || 0));
     const items = entrees.map(([cle, ev]) => {
@@ -293,11 +304,12 @@ function renderEvaluations() {
         const detail = ev.role === 'evaluation' ? `note ${ev.note ?? '?'}/20 (D1 ${ev.D1} · D2 ${ev.D2} · D3 ${ev.D3})` : labelRang(rang);
         const decision = ev.valideParProf === true ? '· ✅ Validée' : (ev.valideParProf === false ? '· ❌ Invalidée' : '');
         const etat = ev.role === 'athlete' && ev.valide === false ? '· 💪 non atteint' : '';
+        const mesures = mesuresFiche(ev);
         return `
             <div class="bg-slate-900/60 rounded-lg p-2 flex items-center gap-2">
                 <div class="flex-1 min-w-0">
                     <p class="text-xs font-bold text-slate-100">#${echapper(String(ev.code || '?'))} · ${echapper(nomContrat)} <span class="text-slate-400">(${echapper(ev.role || '?')})</span></p>
-                    <p class="text-[10px] text-slate-400">${echapper(detail)} ${labelRang(rang)} ${rang}/${RANG_MAX} · ${ev.timestamp ? new Date(ev.timestamp).toLocaleString('fr-FR') : ''} ${decision} ${etat}</p>
+                    <p class="text-[10px] text-slate-400">${echapper(detail)} ${labelRang(rang)} ${rang}/${RANG_MAX}${mesures ? ` · ${echapper(mesures)}` : ''} · ${ev.timestamp ? new Date(ev.timestamp).toLocaleString('fr-FR') : ''} ${decision} ${etat}</p>
                 </div>
                 <button onclick="window.ctDecision('${echapper(cle)}', true)" class="px-2 py-1 rounded bg-emerald-700 text-white text-[10px] font-black">✅</button>
                 <button onclick="window.ctDecision('${echapper(cle)}', false)" class="px-2 py-1 rounded bg-amber-700 text-white text-[10px] font-black">❌</button>
@@ -593,31 +605,71 @@ function renderConfig() {
     `;
 }
 
-// Bloc « fiche papier à cases » de l'onglet Config : le modèle A4 est imprimé
-// ici, puis lu par la caméra du kiosk (cross-training-scan.js).
+// Bloc « fiche papier à cases » de l'onglet Config : la fiche de LA LEÇON est
+// imprimée ici (une page A4 = deux bandes identiques, une par athlète), puis
+// lue par la caméra du kiosk (cross-training-scan.js). Le professeur choisit
+// les exercices de la leçon (2 à 4), l'impression du temps du WOD et le mode
+// du champ REP : écrit au feutre noir (défaut : 3 cases + bande de référence)
+// ou à cocher (centaines, dizaines, unités).
 function blocFichePapier(liste) {
-    const nbImprimes = Math.min((liste || []).length, NB_MOUVEMENTS_FICHE);
-    const alerte = (liste || []).length > NB_MOUVEMENTS_FICHE
-        ? `<p class="text-[11px] font-bold text-amber-600">La fiche n’imprime que les ${NB_MOUVEMENTS_FICHE} premiers mouvements : seuls eux seront lisibles au scan.</p>`
-        : '';
+    const fiche = (config && config.fiche) || {};
+    const retenus = Array.isArray(fiche.exercices) ? fiche.exercices : [];
+    const temps = fiche.temps !== false;
+    const ecrit = fiche.reps !== 'cases';
+    const complet = retenus.length >= NB_EXERCICES_FICHE;
+
+    const choix = (liste || []).map((m) => {
+        const coche = retenus.includes(m.id);
+        // 4 exercices au plus ; on ne descend pas sous 2 exercices.
+        const bloque = coche ? retenus.length <= 2 : complet;
+        return `
+            <label class="flex items-center gap-2 text-xs font-bold ${bloque ? 'text-slate-500' : 'text-slate-200'}">
+                <input type="checkbox" ${coche ? 'checked' : ''} ${bloque ? 'disabled' : ''}
+                       onchange="window.ctFicheExercice('${echapper(m.id)}', this.checked)" class="accent-indigo-500">
+                ${echapper(m.label || m.id)}
+            </label>`;
+    }).join('');
+
+    const ordre = exercicesLecon(config).map((m, i) => `EX ${i + 1} = ${m.label}`).join(' · ');
+
     return `
         <div class="bg-slate-800 border border-slate-700 rounded-2xl p-3 space-y-2">
-            <p class="text-xs font-black text-white">🖨 Fiche papier « à cases » (scan caméra)</p>
+            <p class="text-xs font-black text-white">🖨 Fiche papier « à cases » de la leçon</p>
             <p class="text-[11px] text-slate-400 leading-snug">
-                Un seul modèle A4, <b>générique</b> (aucun nom, aucun QR), en <b>trois zones identiques</b> (une par trio).
-                L’athlète colorie au feutre noir son numéro (une case dizaine + une case unité), puis pour chaque exercice
-                réussi le niveau atteint (N1..N4) — <b>une seule case par ligne</b>. À la tablette, il cadre UNE zone
-                (bien remplie dans l’image, les 4 coins visibles) et touche <b>« 📷 Scanner ma fiche papier »</b> :
-                la caméra enregistre d’un coup tous les niveaux cochés.
-                ${nbImprimes} exercices imprimés (l’ordre de la maquette = « EXERCICE n » rappelé au tableau).
+                Une page A4 porte <b>deux bandes identiques</b> : la feuille se coupe au milieu, une demi-feuille par athlète.
+                L’athlète colorie au feutre (case pleine ou simple croix, noir ou rouge foncé) son numéro, le temps du WOD
+                s’il est imprimé, puis pour chaque exercice le niveau atteint (N1..N4) et le total de NO REP (0 à 9) —
+                <b>une seule case par colonne</b>. Le total de répétitions (0 à 199) s’<b>écrit</b> au feutre noir dans
+                trois grandes cases (défaut) ou se coche, au choix ci-dessous. À la tablette, il cadre UNE bande (bien
+                remplie dans l’image, les 4 coins visibles) et touche <b>« 📷 Scanner ma fiche papier »</b> : la caméra
+                enregistre tous les exercices d’un coup et lui fait confirmer les chiffres douteux.
             </p>
-            ${alerte}
+            <p class="text-[11px] font-black uppercase text-slate-400">Exercices de la leçon (2 à 4)</p>
+            <div class="space-y-1">${choix}</div>
+            <p class="text-[10px] text-slate-400">Ordre imprimé : ${echapper(ordre || '—')}</p>
+            <p class="text-[11px] font-black uppercase text-slate-400">Total des répétitions (REP)</p>
+            <label class="flex items-start gap-2 text-[11px] font-bold text-slate-200">
+                <input type="radio" name="ct-fiche-reps" ${ecrit ? 'checked' : ''} onchange="window.ctFicheReps('ecrit')" class="mt-0.5 accent-indigo-500">
+                <span><b>Écrits au feutre noir</b> (recommandé) — 3 cases de 10 mm par exercice (centaines 0-1, dizaines,
+                unités) + une bande « MES CHIFFRES » de 10 cases en bas de bande : l’élève y repasse une fois les modèles
+                gris <b>0 barré · 1 à crochet · 7 barré</b> — ses propres tracés servent de référence à la lecture, même
+                sans réseau. Cadres et modèles sont imprimés en gris clair : seul le feutre noir est lu.</span>
+            </label>
+            <label class="flex items-start gap-2 text-[11px] font-bold text-slate-200">
+                <input type="radio" name="ct-fiche-reps" ${ecrit ? '' : 'checked'} onchange="window.ctFicheReps('cases')" class="mt-0.5 accent-indigo-500">
+                <span><b>À cocher</b> — colonnes de cases 0..9 (centaines, dizaines, unités), format d’origine : aucune
+                écriture, mais 22 cases à cocher par exercice.</span>
+            </label>
+            <label class="flex items-center gap-2 text-[11px] font-bold text-slate-300">
+                <input type="checkbox" id="ct-fiche-temps" ${temps ? 'checked' : ''} onchange="window.ctFicheTemps(this.checked)" class="accent-indigo-500">
+                Imprimer le temps (minutes + secondes)
+            </label>
             <label class="flex items-center gap-2 text-[11px] font-bold text-slate-300">
                 <input type="checkbox" id="ct-fiche-libelles" checked class="accent-indigo-500">
                 Imprimer les libellés des mouvements
             </label>
-            <button onclick="window.ctImprimerFiche()" class="w-full bg-indigo-600 py-3 rounded-2xl font-black text-white text-sm active:scale-95">🖨 Imprimer recto/verso (2 × A4)</button>
-            <p class="text-[10px] text-slate-500">Aperçu puis impression A4 (100 % ou « ajuster à la page » : les marqueurs de coin servent de repère). Les libellés viennent de la maquette : réimprime la fiche après l’avoir modifiée.</p>
+            <button onclick="window.ctImprimerFiche()" class="w-full bg-indigo-600 py-3 rounded-2xl font-black text-white text-sm active:scale-95">🖨 Imprimer la fiche (1 A4 = 2 athlètes)</button>
+            <p class="text-[10px] text-slate-500">Aperçu puis impression A4 (100 % ou « ajuster à la page » : les marqueurs de coin servent de repère) — <b>couleur recommandée</b> : le gris clair des cases REP écrites doit sortir pâle. Réimprime la fiche si tu changes les exercices de la leçon ou le mode des REP.</p>
         </div>`;
 }
 
@@ -739,7 +791,7 @@ function ouvrirApercuImpression(pages, titre) {
                     style="background:rgba(255,255,255,0.15);color:#ffffff;border:none;border-radius:14px;padding:14px 18px;font-weight:900;font-size:14px;cursor:pointer">✕ Fermer</button>
         </div>
         <p class="ct-apercu-barre" style="margin:0;max-width:210mm;width:100%;text-align:center;color:#cbd5e1;font-size:12px;font-weight:700">
-            ${echapper(titre || 'Aperçu')} — ${pages.length} page${pages.length > 1 ? 's' : ''} A4 (recto/verso : imprime-les des deux côtés).
+            ${echapper(titre || 'Aperçu')} — ${pages.length} page${pages.length > 1 ? 's' : ''} A4.
         </p>
         ${pages.map(svg => `<div class="ct-apercu-page" style="width:100%;max-width:210mm;background:#ffffff;box-shadow:0 6px 24px rgba(0,0,0,0.35)">${svg}</div>`).join('')}
     `;
@@ -751,14 +803,46 @@ window.ctLancerImpression = () => {
 };
 window.ctFermerApercu = () => fermerApercuImpression();
 
-// Aperçu d'impression de la fiche : DEUX pages A4 identiques (recto et verso),
-// chacune portant trois zones — un recto/verso sert donc deux trios. Aucun
-// publipostage : le numéro de l'élève se coche sur la fiche.
+// Exercices retenus pour la fiche de la leçon (2 à 4). L'ordre de la maquette
+// est conservé : « EX n » reste stable d'une impression à l'autre.
+window.ctFicheExercice = (id, coche) => {
+    if (!config.fiche) config.fiche = { exercices: [], temps: true, reps: 'ecrit' };
+    const courants = Array.isArray(config.fiche.exercices) ? config.fiche.exercices.slice() : [];
+    let suivants = coche
+        ? (courants.includes(id) ? courants : courants.concat([id]))
+        : courants.filter(x => x !== id);
+    if (suivants.length < 2) suivants = courants; // au moins deux exercices
+    const ordre = mouvements().map(m => m.id);
+    config.fiche.exercices = ordre.filter(x => suivants.includes(x)).slice(0, NB_EXERCICES_FICHE);
+    persisterConfig();
+    render();
+};
+
+window.ctFicheTemps = (actif) => {
+    if (!config.fiche) config.fiche = { exercices: [], temps: true, reps: 'ecrit' };
+    config.fiche.temps = !!actif;
+    persisterConfig();
+    render();
+};
+
+// Mode du champ REP : 'ecrit' (3 cases manuscrites + bande de référence) ou
+// 'cases' (centaines / dizaines / unités à cocher). La fiche et le kiosk
+// lisent le même mode : réimprimer la fiche après le changement.
+window.ctFicheReps = (mode) => {
+    if (!config.fiche) config.fiche = { exercices: [], temps: true, reps: 'ecrit' };
+    config.fiche.reps = mode === 'cases' ? 'cases' : 'ecrit';
+    persisterConfig();
+    render();
+};
+
+// Aperçu d'impression de la fiche : UNE page A4 portant deux bandes identiques
+// (une par athlète) — la feuille se coupe au milieu. Aucun publipostage : le
+// numéro de l'élève se coche sur la fiche.
 window.ctImprimerFiche = () => {
     const caseLibelles = document.getElementById('ct-fiche-libelles');
     const libelles = !caseLibelles || caseLibelles.checked;
     const svg = genererFicheSvg({ config, libelles });
-    ouvrirApercuImpression([svg, svg], 'Fiche Cross Training — 3 zones par page');
+    ouvrirApercuImpression([svg], 'Fiche Cross Training — 1 A4 = 2 athlètes (à couper en deux)');
 };
 
 // ============================================================

@@ -44,6 +44,24 @@ test('evaluationNiveau borne le rang entre 1 et 4 et valide = true', () => {
     assert.equal(e.valide, true);
 });
 
+test('evaluationNiveau porte les mesures de la fiche (reps, norep, temps) quand elles sont fournies', () => {
+    const e = evaluationNiveau({
+        code: '23', role: 'athlete', contrat: 'air-squat', rang: 2,
+        reps: 45, norep: 3, temps: 435
+    });
+    assert.equal(e.rang, 2);
+    assert.equal(e.reps, 45);
+    assert.equal(e.norep, 3);
+    assert.equal(e.temps, 435);
+
+    // Saisie au pavé (pas de mesures) : les champs restent absents, la forme
+    // d'origine est inchangée ; une valeur vide ou nulle est ignorée.
+    const sans = evaluationNiveau({ code: '23', role: 'athlete', contrat: 'air-squat', rang: 2, temps: null });
+    assert.equal('reps' in sans, false);
+    assert.equal('norep' in sans, false);
+    assert.equal('temps' in sans, false);
+});
+
 test('tempsEnSecondes convertit mmss en secondes', () => {
     assert.equal(tempsEnSecondes(315), 195);
     assert.equal(tempsEnSecondes(130), 90);

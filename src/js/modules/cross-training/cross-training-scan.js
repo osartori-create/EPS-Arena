@@ -1,46 +1,64 @@
 // src/js/modules/cross-training/cross-training-scan.js
 // Lecture de la fiche papier « à cases » par la caméra du kiosk élève.
 //
-// La feuille A4 porte TROIS zones « athlète » identiques : on en cadre UNE
-// seule à la fois. Réutilise les briques déjà embarquées : getUserMedia
-// (caméra arrière) et le détecteur ArUco js-aruco (libs/cv.js + libs/aruco.js,
-// les mêmes que le module Scan Caméra). Le redressement et la lecture des
-// cases sont faits par cross-training-fiche.js (pur, testé en Node).
+// La feuille A4 porte DEUX bandes « athlète » identiques (la feuille se coupe
+// en deux) : on en cadre UNE seule à la fois. Réutilise les briques déjà
+// embarquées : getUserMedia (caméra arrière) et le détecteur ArUco js-aruco
+// (libs/cv.js + libs/aruco.js, les mêmes que le module Scan Caméra). Le
+// redressement et la lecture des cases sont faits par cross-training-fiche.js
+// (pur, testé en Node).
 //
 // Garde-fous : la lecture ne part qu'après CONFIANCE trames consécutives
-// identiques, puis l'élève VOIT le récapitulatif (« Numéro 23 · 3 niveaux :
-// EX 1 N2 · EX 5 N3 · EX 9 N1 ») et valide. Une lecture douteuse (deux cases
-// dans une même ligne, deux zones visibles, cadrage incomplet) est refusée
-// avec une explication.
+// identiques, puis l'élève VOIT le récapitulatif (« Numéro 23 · 4:35 —
+// EX 1 N2 · 45 reps · 3 NO REP · EX 2 N1 · 12 reps · 0 NO REP ») et valide.
+// Une lecture douteuse (deux cases dans une même colonne, deux bandes
+// visibles, cadrage incomplet) est refusée avec une explication.
+//
+// REP ÉCRITS À LA MAIN : quand un chiffre est douteux (marge trop faible entre
+// deux hypothèses, centaine impossible…), l'écran de vérification le signale
+// et chaque valeur de REP reste modifiable au pavé numérique avant
+// d'enregistrer — la correction de l'élève fait foi.
 //
 // RGPD inchangé : l'image ne quitte jamais la tablette ; seul le numéro
 // personnel part (via le kiosk, comme la saisie au pavé).
 
-import { ZONE, lireFiche, decrireFiche, centreDiagonales, appliquerHomographie } from './cross-training-fiche.js';
+import {
+    ZONE, lireFiche, decrireFiche, centreDiagonales, appliquerHomographie,
+    casesEcrites
+} from './cross-training-fiche.js';
 
-const LARGEUR_MAX = 640; // largeur maximale de l'image analysée (performance)
+// Largeur maximale de l'image analysée. 800 px pour une bande de 210 mm donnent
+// ~3,8 px/mm : une case REP manuscrite de 10 mm fait 38 px, assez pour lire un
+// chiffre au feutre (à 640 px elle n'en faisait que 30). Le détecteur ArUco
+// reste rapide à cette taille (≈ 7 ms par trame).
+const LARGEUR_MAX = 800;
 const CONFIANCE = 5;     // trames consécutives avec la même lecture
 
-// La zone doit occuper les trois quarts de la largeur de l'image au moins :
+// La bande doit occuper les trois quarts de la largeur de l'image au moins :
 // le détecteur js-aruco n'accepte un marqueur que si son contour est assez
 // long (≥ 20 % de la largeur du cadre), soit un marqueur de ~37 px sur 640.
-// D'où le « bien remplie dans l'image » : on approche la tablette de la zone
+// D'où le « bien remplie dans l'image » : on approche la tablette de la bande
 // plutôt que de photographier toute la feuille de loin.
-const CONSIGNE = 'Cadre UNE seule zone, bien remplie dans l’image : ses 4 coins doivent être visibles.';
+const CONSIGNE = 'Cadre UNE seule bande (une demi-feuille), bien remplie dans l’image : ses 4 coins doivent être visibles.';
 
 const MESSAGES = {
     cadrage: CONSIGNE,
-    plusieurs: 'Plusieurs zones visibles : approche la tablette d’UNE seule zone.',
+    plusieurs: 'Plusieurs bandes visibles : approche la tablette d’UNE seule bande.',
     numero: 'Numéro : colorie UNE seule dizaine et UNE seule unité.',
-    ligne: 'Une seule case par exercice : reprends la fiche.',
-    aucune: 'Aucune validation lue : colorie le niveau réussi d’au moins un exercice.',
-    mouvement: 'Exercice hors maquette : vérifie la fiche.'
+    temps: 'Temps : une seule case par rangée (minutes, secondes).',
+    aucune: 'Aucune ligne remplie : colorie au moins un exercice (niveau + répétitions).',
+    mouvement: 'Exercice hors fiche : vérifie que la fiche correspond à la leçon.'
 };
+
+const CHAMPS = { niveau: 'de niveau', reps: 'de répétitions', norep: 'de NO REP' };
 
 function messageErreur(resultat) {
     if (!resultat) return CONSIGNE;
     if (resultat.motif === 'ligne' && resultat.ligne) {
-        return `Exercice ${resultat.ligne} : colorie UNE seule case niveau (pas deux).`;
+        return `Exercice ${resultat.ligne} : une seule case ${CHAMPS[resultat.champ] || ''} (pas deux).`;
+    }
+    if (resultat.motif === 'niveau' && resultat.ligne) {
+        return `Exercice ${resultat.ligne} : colorie ton niveau (N1 à N4).`;
     }
     return MESSAGES[resultat.motif] || CONSIGNE;
 }
@@ -87,7 +105,10 @@ export function ouvrirScanFiche({ config = null, onValider = null, onAnnuler = n
                 <p style="margin:0 0 4px;color:#64748b;font-size:11px;font-weight:900;text-transform:uppercase">Fiche lue — vérifie avant d’enregistrer</p>
                 <p data-ct-scan="recap-numero" style="margin:0;color:#1d4ed8;font-size:34px;font-weight:900;line-height:1.1">—</p>
                 <p data-ct-scan="recap-detail" style="margin:4px 0 6px;color:#0f172a;font-size:17px;font-weight:900">—</p>
-                <p data-ct-scan="recap-lignes" style="margin:0 0 14px;color:#475569;font-size:13px;font-weight:800">—</p>
+                <p data-ct-scan="recap-lignes" style="margin:0 0 4px;color:#475569;font-size:13px;font-weight:800">—</p>
+                <p data-ct-scan="recap-doutes"
+                   style="display:none;margin:0 0 8px;padding:8px 10px;border-radius:12px;background:#fff7ed;color:#9a3412;font-size:12px;font-weight:800;text-align:left"></p>
+                <div data-ct-scan="recap-reps" style="margin:0 0 14px"></div>
                 <button type="button" data-ct-scan="enregistrer"
                         style="width:100%;background:#059669;color:#ffffff;border:none;border-radius:16px;padding:16px;font-weight:900;font-size:17px;cursor:pointer">✅ C’est bon, enregistrer</button>
                 <button type="button" data-ct-scan="reprendre"
@@ -113,6 +134,9 @@ export function ouvrirScanFiche({ config = null, onValider = null, onAnnuler = n
         recapNumero: bouton(overlay, 'recap-numero'),
         recapDetail: bouton(overlay, 'recap-detail'),
         recapLignes: bouton(overlay, 'recap-lignes'),
+        recapDoutes: bouton(overlay, 'recap-doutes'),
+        recapReps: bouton(overlay, 'recap-reps'),
+        ecrites: casesEcrites(config), // cases REP manuscrites + bande de référence
         stream: null, detector: null, rafId: 0,
         enMarche: false, signature: '', confiance: 0,
         dernier: null, marqueurs: [], resultatEnAttente: null
@@ -233,11 +257,12 @@ function analyser(image) {
         return;
     }
 
-    // Une validation lue = un couple (mouvement, niveau) ; la signature change
-    // dès qu'une ligne ou un niveau change.
+    // Une validation lue = (mouvement, niveau, reps, NO REP) ; la signature
+    // change dès qu'une case, un chiffre ou le temps change.
     const signature = [
         resultat.code,
-        ...resultat.validations.map(v => `${v.mouvementId}:${v.rang}`)
+        resultat.temps || '',
+        ...resultat.validations.map(v => `${v.mouvementId}:${v.rang}:${v.reps}:${v.noRep}`)
     ].join('|');
     if (etat.signature === signature) etat.confiance += 1;
     else { etat.signature = signature; etat.confiance = 1; }
@@ -246,7 +271,10 @@ function analyser(image) {
         accepter(resultat);
         return;
     }
-    majStatut('Fiche reconnue — ne bouge plus…');
+    const doutes = (resultat.ecrit && resultat.ecrit.doutes) || [];
+    majStatut(doutes.length
+        ? 'Fiche reconnue — des chiffres sont à vérifier…'
+        : 'Fiche reconnue — ne bouge plus…');
 }
 
 // ============================================================
@@ -260,15 +288,73 @@ function accepter(resultat) {
     arreterFlux(); // la caméra s'éteint : plus utile tant que l'élève n'a pas repris
 
     const d = decrireFiche(resultat, etat.config) || { code: resultat.code, resume: '', lignes: [] };
-    etat.recapNumero.textContent = `Numéro ${d.code}`;
+    etat.recapNumero.textContent = d.tempsTexte
+        ? `Numéro ${d.code} · ${d.tempsTexte}`
+        : `Numéro ${d.code}`;
     etat.recapDetail.textContent = d.resume || '—';
     if (etat.recapLignes) {
         etat.recapLignes.textContent = (d.lignes || [])
-            .map(l => `${l.mouvement || ('EX ' + l.exercice)} · ${l.niveau}`)
-            .join('   ');
+            .map(l => l.mouvement || ('EX ' + l.exercice))
+            .join(' · ');
     }
+    afficherVerification(d, resultat);
     etat.recap.style.display = 'block';
     etat.statut.style.display = 'none';
+}
+
+// Écran de vérification : les doutes de lecture des chiffres écrits (REP) et
+// la valeur de REP de chaque exercice, modifiable au pavé numérique. Une
+// correction de l'élève réécrit la validation avant l'enregistrement.
+function afficherVerification(description, resultat) {
+    const doutes = (description && description.doutes) || [];
+    if (etat.recapDoutes) {
+        etat.recapDoutes.style.display = doutes.length ? 'block' : 'none';
+        etat.recapDoutes.textContent = doutes.length
+            ? '⚠ À vérifier : ' + doutes.join(' · ')
+            : '';
+    }
+    const zone = etat.recapReps;
+    if (!zone) return;
+    zone.textContent = '';
+    const lignes = (description && description.lignes) || [];
+    lignes.forEach((l) => {
+        const index = (resultat.validations || []).findIndex(v => v.mouvementId === l.mouvementId);
+        if (index < 0) return;
+        const rangee = document.createElement('label');
+        rangee.setAttribute('style', 'display:flex;align-items:center;justify-content:space-between;'
+            + 'gap:8px;padding:6px 0;border-top:1px solid #e2e8f0;color:#0f172a;font-size:13px;font-weight:800');
+
+        const nom = document.createElement('span');
+        nom.textContent = `EX ${l.exercice} · ${l.niveau}`;
+
+        const champ = document.createElement('input');
+        champ.type = 'number';
+        champ.min = '0';
+        champ.max = '199';
+        champ.step = '1';
+        champ.inputMode = 'numeric';
+        champ.value = String(l.reps);
+        champ.setAttribute('aria-label', `REP de l’exercice ${l.exercice}`);
+        champ.setAttribute('style', 'width:5.5rem;text-align:center;font-weight:900;font-size:16px;'
+            + 'padding:6px;border:2px solid #cbd5e1;border-radius:10px;color:#0f172a;background:#ffffff');
+        champ.addEventListener('input', () => {
+            if (!etat || !etat.resultatEnAttente) return;
+            const valeur = Math.min(199, Math.max(0, parseInt(champ.value, 10) || 0));
+            const validation = etat.resultatEnAttente.validations[index];
+            if (!validation) return;
+            validation.reps = valeur;
+            const relu = decrireFiche(etat.resultatEnAttente, etat.config);
+            if (relu) etat.recapDetail.textContent = relu.resume || '—';
+        });
+
+        const suite = document.createElement('span');
+        suite.textContent = `reps · ${l.noRep} NO REP`;
+
+        rangee.appendChild(nom);
+        rangee.appendChild(champ);
+        rangee.appendChild(suite);
+        zone.appendChild(rangee);
+    });
 }
 
 function enregistrerLecture() {
@@ -301,7 +387,7 @@ function dessiner() {
     if (!ctx) return;
 
     if (dernier && dernier.h) {
-        // Contour de LA ZONE cadrée (repère de la zone : 210 × 96 mm).
+        // Contour de LA BANDE cadrée (repère de la bande : 210 × 148,5 mm).
         const coins = [
             { x: 0, y: 0 }, { x: ZONE.largeur, y: 0 },
             { x: ZONE.largeur, y: ZONE.hauteur }, { x: 0, y: ZONE.hauteur }
@@ -329,6 +415,38 @@ function dessiner() {
                 ctx.fillRect(x, y, w, h);
                 ctx.strokeStyle = z.cochee ? '#16a34a' : 'rgba(15,23,42,0.55)';
                 ctx.lineWidth = 1;
+                ctx.strokeRect(x, y, w, h);
+            });
+
+            // Cases ÉCRITES (REP manuscrits) : bande de référence en violet,
+            // REP lus en vert (sûr) ou orange (à vérifier), case vide en bleu.
+            (etat.ecrites || []).forEach((z) => {
+                const a = appliquerHomographie(dernier.h, { x: z.x - z.cote / 2, y: z.y - z.cote / 2 });
+                const b = appliquerHomographie(dernier.h, { x: z.x + z.cote / 2, y: z.y + z.cote / 2 });
+                if (!a || !b) return;
+                const x = Math.min(a.x, b.x);
+                const y = Math.min(a.y, b.y);
+                const w = Math.abs(b.x - a.x);
+                const h = Math.abs(b.y - a.y);
+                let fond = 'rgba(167,139,250,0.30)';
+                let trait = '#a78bfa';
+                if (z.groupe === 'reps-ecrit') {
+                    const ligne = (dernier.ecrit && dernier.ecrit.lignes)
+                        ? dernier.ecrit.lignes[z.ligne]
+                        : null;
+                    const chiffre = (ligne && ligne.chiffres) ? ligne.chiffres[z.position] : null;
+                    if (chiffre && !chiffre.vide) {
+                        fond = chiffre.doute ? 'rgba(251,146,60,0.35)' : 'rgba(34,197,94,0.30)';
+                        trait = chiffre.doute ? '#fb923c' : '#22c55e';
+                    } else {
+                        fond = 'rgba(56,189,248,0.12)';
+                        trait = 'rgba(56,189,248,0.75)';
+                    }
+                }
+                ctx.fillStyle = fond;
+                ctx.fillRect(x, y, w, h);
+                ctx.strokeStyle = trait;
+                ctx.lineWidth = 1.5;
                 ctx.strokeRect(x, y, w, h);
             });
         }

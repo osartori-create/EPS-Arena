@@ -1,158 +1,293 @@
 // src/js/modules/cross-training/cross-training-fiche.js
-// Fiche papier « à cases » du module Cross Training — FORMAT 3 ZONES.
+// Fiche papier « à cases » du module Cross Training — FICHE PAR LEÇON.
 //
-// Une feuille A4 porte TROIS zones « athlète » IDENTIQUES (une par trio) :
-// chaque zone est autonome — ses 4 marqueurs ArUco de coin, son numéro, ses
-// 9 exercices × 4 niveaux. On scanne UNE zone à la fois : la tablette
-// photographie la zone, les marqueurs donnent l'homographie (redressement,
-// rotation, échelle), puis chaque case est échantillonnée en son centre.
+// Une feuille A4 porte DEUX bandes « athlète » IDENTIQUES (210 × 148,5 mm) :
+// la feuille se coupe au milieu, chaque demi-feuille va à un athlète. Chaque
+// bande est autonome — ses 4 marqueurs ArUco de coin, son numéro, son temps
+// et une ligne par exercice de la leçon (2 à 4 exercices choisis par le
+// professeur dans l'onglet Config).
 //
 // Principe : la fiche est GÉNÉRIQUE (aucun nom, aucun QR). L'athlète colorie
-// entièrement au feutre noir :
+// UNE case par colonne — au feutre, case entièrement coloriée ou simple croix,
+// noir ou rouge foncé :
 //   - son numéro personnel : une case « dizaine » + une case « unité » ;
-//   - pour chaque exercice réussi ce jour-là, le niveau atteint (N1..N4),
-//     UNE seule case par ligne. Plusieurs lignes cochées = plusieurs
-//     validations enregistrées d'un seul scan (la progression réelle valide
-//     plusieurs mouvements par leçon).
-// On ne scanne que l'activité de l'athlète : la zone ne porte pas de bloc
-// « rôle » (Juge / Coach / Prépa se saisissent au pavé du kiosk).
+//   - le temps du WOD (si le professeur l'a activé) : minutes, dizaines puis
+//     unités de secondes (format interne « mmss », ex. 435 = 4:35) ;
+//   - pour chaque exercice de la leçon : le niveau atteint (N1..N4) et le
+//     total de NO REP (0..9) ;
+//   - le total de répétitions (0..199) : soit à COCHER (centaines 0-1,
+//     dizaines, unités — `config.fiche.reps = 'cases'`), soit ÉCRIT À LA MAIN
+//     (défaut, `reps = 'ecrit'`) dans TROIS cases de 10 mm — centaines (0 ou
+//     1), dizaines, unités — précédées d'une BANDE DE RÉFÉRENCE de dix cases
+//     où l'élève repasse les modèles gris 0..9 (voir cross-training-chiffres.js).
+//     En mode écrit, l'élève NOIRCIT les cases au feutre noir ; cadres et
+//     modèles sont imprimés en gris clair et disparaissent au seuillage.
+// Une ligne laissée vide = exercice non réalisé (elle est ignorée) ; une ligne
+// remplie donne une validation { mouvementId, rang, reps, noRep }.
 //
-// Correspondance « EXERCICE n = mouvement » : l'ordre des mouvements de la
-// maquette (`mouvementsFiche(config)`), rappelé au tableau. Les libellés
-// imprimés (option `libelles`) ne servent qu'à l'élève.
+// Correspondance « ligne n = exercice » : l'ordre de `exercicesLecon(config)`
+// (les exercices retenus pour la leçon dans l'onglet Config, 2 à 4). Les
+// libellés imprimés (option `libelles`) ne servent qu'à l'élève.
 //
 // Ce fichier ne touche ni au DOM ni à Firebase : tout est testable en Node.
-//   - ZONE / MARQUEURS_ZONE / casesZone() : la géométrie d'UNE zone
-//     (millimètres, origine en haut à gauche de la zone) — partagée par
-//     l'imprimé ET par le décodeur ;
-//   - genererFicheSvg() : l'imprimé (A4, 3 zones empilées) ;
-//   - choisirQuadruplet() : quelle zone est cadrée (les 4 identifiants de
-//     marqueurs sont répétés d'une zone à l'autre) ;
+//   - ZONE / MARQUEURS_ZONE / casesZone(config) : la géométrie d'UNE bande
+//     (millimètres, origine en haut à gauche de la bande) — partagée par
+//     l'imprimé ET par le décodeur ; casesEcrites(config) : les cases REP
+//     manuscrites et la bande de référence ;
+//   - genererFicheSvg() : l'imprimé (A4, 2 bandes empilées) ;
+//   - choisirQuadruplet() : quelle bande est cadrée (les 4 identifiants de
+//     marqueurs sont répétés d'une bande à l'autre) ;
 //   - lireFiche() : le décodage d'une image (ImageData) ;
 //   - decrireFiche() : le récapitulatif lisible affiché avant d'enregistrer.
 
 import { generateMarkerMatrix } from '../scan-camera/scan-camera-core.js';
-import { NIVEAUX_CROSS, construireConfigContratsDefaut } from './cross-training-config.js';
+import {
+    NIVEAUX_CROSS, NB_EXERCICES_FICHE, construireConfigContratsDefaut
+} from './cross-training-config.js';
+import {
+    CHIFFRES, DISTANCE_MAX, grille, compterEncre, normaliser, classer, gabaritsModeles,
+    lectureSure, traceSvgChiffre
+} from './cross-training-chiffres.js';
+
+export { NB_EXERCICES_FICHE };
 
 // ============================================================
 // GÉOMÉTRIE (millimètres, A4 portrait)
 // ============================================================
 export const FICHE = { largeur: 210, hauteur: 297 };
 
-// La zone scannée : 210 × 96 mm, trois fois sur la hauteur de la page
-// (3 × 96 + 2 × 4,5 = 297). Les marqueurs restent à 6 mm des bords de la
-// feuille pour survivre à la marge non imprimable des imprimantes.
+// La bande scannée : 210 × 148,5 mm, deux par page (2 × 148,5 = 297). La
+// feuille se coupe au milieu : une bande = un athlète. Les marqueurs restent
+// à 6 mm des bords pour survivre à la marge non imprimable des imprimantes.
 export const ZONE = Object.freeze({
     largeur: 210,
-    hauteur: 96,
-    ys: [0, 100.5, 201]
+    hauteur: 148.5,
+    ys: [0, 148.5]
 });
 export const NB_ZONES = ZONE.ys.length;
 
 // Marqueurs ArUco de calage (format js-aruco 7×7, cf. scan-camera-core.js),
-// un par coin de la zone. MÊMES identifiants dans les trois zones : le
-// décodeur choisit le quadruplet qui forme une zone cohérente (voir
+// un par coin de la bande. MÊMES identifiants dans les deux bandes : le
+// décodeur choisit le quadruplet qui forme une bande cohérente (voir
 // choisirQuadruplet). Le centre du marqueur est le point de correspondance :
 // il est retrouvé par l'intersection des diagonales, exacte en perspective.
 export const MARQUEUR_COTE = 16; // mm
 export const MARQUEURS_ZONE = [
     { id: 405, coin: 'haut-gauche', x: 14, y: 14 },
     { id: 682, coin: 'haut-droit', x: 196, y: 14 },
-    { id: 819, coin: 'bas-gauche', x: 14, y: 82 },
-    { id: 204, coin: 'bas-droit', x: 196, y: 82 }
+    { id: 819, coin: 'bas-gauche', x: 14, y: 134.5 },
+    { id: 204, coin: 'bas-droit', x: 196, y: 134.5 }
 ];
 
-export const NB_CHIFFRES = 10;        // cases 0..9 pour les dizaines et les unités
-export const NB_MOUVEMENTS_FICHE = 9; // les 9 mouvements du poster
+export const NB_CHIFFRES = 10;      // cases 0..9 (numéro, dizaines, unités)
 export const NIVEAUX_FICHE = [1, 2, 3, 4];
-
-// Positions dans la zone (mm). Les cases sont décrites par leur CENTRE.
-//   - numéro : deux rangées de 10 cases (dizaine puis unité), chiffres 0..9
-//     imprimés AU-DESSUS des colonnes (une seule fois pour les deux rangées) ;
-//   - exercices : 2 colonnes (1..5 puis 6..9), chaque ligne = libellé + 4
-//     cases N1..N4 alignées sous l'en-tête « N1 N2 N3 N4 ».
+export const NB_CENTAINES = 2;      // REP 0..199 : la centaine vaut 0 ou 1
+export const NB_DIZAINES_SEC = 6;   // secondes : les dizaines vont de 0 à 5
+// Positions dans la bande (mm). Les cases sont décrites par leur CENTRE.
+//   - bloc du haut : à gauche le NUMÉRO (2 rangées de 10 colonnes), à droite
+//     le TEMPS (3 rangées : minutes, dizaines puis unités de secondes) ; les
+//     chiffres 0..9 sont imprimés une fois au-dessus des colonnes ;
+//   - bloc des exercices : une ligne par exercice (2 rangées de cases) —
+//     niveau N1..N4, REP (centaines 0-1, dizaines puis unités) et NO REP.
 const G = Object.freeze({
-    titreY: 10.5,
-    numero: { x0: 69, pas: 8, cote: 6.5, yChiffres: 16, yDizaine: 21.4, yUnite: 29.4, etiquetteX: 63.5 },
-    enteteNiveauxY: 35.8,
-    rangees: {
-        y0: 41, pas: 10.2, cote: 7.6, largeurLibelle: 32.5,
-        colonnes: [
-            { etiquetteX: 26, xCases: [63.5, 74.7, 85.9, 97.1], exercices: [0, 1, 2, 3, 4] },
-            { etiquetteX: 106, xCases: [143.5, 154.7, 165.9, 177.1], exercices: [5, 6, 7, 8] }
-        ]
+    cote: 5,             // côté d'une case (mm)
+    pasX: 5.8,           // entraxe des colonnes de chiffres
+    pasY: 7.2,           // entraxe des rangées du bloc du haut
+    titreY: 11,          // titre de la bande (entre les deux marqueurs du haut)
+    consigneY: 17.8,
+    haut: {
+        yChiffres: 27.5, // ligne des chiffres imprimés au-dessus des colonnes
+        y0: 31.6,        // première rangée de cases
+        numero: { x0: 44, etiquetteX: 39.5 },
+        temps: { x0: 132, etiquetteX: 127 }
+    },
+    legendeY: 52.5,      // légende posée au-dessus des lignes d'exercice
+    lignes: { y0: 55.8, pas: 17.4, libelleX: 8, largeurLibelle: 30 },
+    rangee1: 3.4,        // 1re rangée de cases d'une ligne (sous ses chiffres)
+    rangee2: 11.9,       // 2e rangée : unités des REP
+    chiffres2: 8.4,      // chiffres de la 2e rangée, sous la 1re rangée
+    x: {
+        niveau: [42.5, 48.3, 54.1, 59.9],
+        centaines: [68, 73.8],
+        dizaines: 81.3,
+        norep: 141
     }
 });
 
-// Seuil de lecture : luminance moyenne (0..255) sous laquelle la case est
-// considérée comme coloriée. C'est un PLAFOND : le seuil réel suit
-// l'exposition de la photo (une case est cochée quand elle est nettement plus
-// sombre que la médiane des cases, c'est-à-dire le papier — la plupart des
-// cases restent vides). Une photo surexposée ou sombre ne fausse donc pas la
-// lecture.
-export const SEUIL_CASE = 150;
-export const RATIO_PAPIER = 0.6; // une case est cochée sous 60 % du niveau du papier
-
-// Part centrale de la case réellement échantillonnée (le filet imprimé et
-// les débordements du feutre sont ainsi ignorés).
-export const PART_ECHANTILLON = 0.45;
-
-// Position (mm) de la case « niveau k de l'exercice m » dans la zone.
-function positionCase(mouvement, niveauIdx) {
-    for (const col of G.rangees.colonnes) {
-        const rang = col.exercices.indexOf(mouvement);
-        if (rang >= 0) return { x: col.xCases[niveauIdx], y: G.rangees.y0 + rang * G.rangees.pas };
-    }
-    return null;
+function yLigne(ligne) {
+    return G.lignes.y0 + ligne * G.lignes.pas;
 }
 
 /**
- * Toutes les cases d'UNE zone, dans l'ordre de lecture du décodeur.
- * @returns {Array<{groupe:string, index:number, valeur:number|string, x:number, y:number, cote:number}>}
- */
-export function casesZone() {
-    const cases = [];
-
-    // Numéro : une case par chiffre (0..9), rangée des dizaines puis des unités.
-    for (let i = 0; i < NB_CHIFFRES; i++) {
-        const x = G.numero.x0 + i * G.numero.pas;
-        cases.push({ groupe: 'dizaine', index: i, valeur: i, x, y: G.numero.yDizaine, cote: G.numero.cote });
-        cases.push({ groupe: 'unite', index: i, valeur: i, x, y: G.numero.yUnite, cote: G.numero.cote });
-    }
-
-    // Niveaux : 9 exercices × 4 niveaux (index = exercice * 4 + niveau - 1).
-    for (let m = 0; m < NB_MOUVEMENTS_FICHE; m++) {
-        for (let k = 0; k < NIVEAUX_FICHE.length; k++) {
-            const pos = positionCase(m, k);
-            cases.push({
-                groupe: 'niveau', index: m * NIVEAUX_FICHE.length + k,
-                mouvement: m, niveau: NIVEAUX_FICHE[k], valeur: 'N' + NIVEAUX_FICHE[k],
-                x: pos.x, y: pos.y, cote: G.rangees.cote
-            });
-        }
-    }
-
-    return cases;
-}
-
-/**
- * Les mouvements imprimés sur la fiche = les (9 premiers) contrats actifs de
- * l'athlète, dans l'ordre de la config. C'est CETTE liste qui traduit
- * l'index lu sur la fiche en identifiant de contrat (`air-squat`, …).
+ * Les exercices imprimés sur la fiche = ceux retenus pour la leçon
+ * (`config.fiche.exercices`), dans l'ordre de cette sélection (l'onglet Config
+ * la range dans l'ordre de la maquette), 4 au plus. Sans sélection valide
+ * (config d'avant la fiche par leçon), les 4 premiers mouvements de l'athlète.
  * @param {object} [config]
  * @returns {Array<{id:string,label:string}>}
  */
-export function mouvementsFiche(config) {
+export function exercicesLecon(config) {
     const cfg = config || construireConfigContratsDefaut();
     const athlete = (cfg && Array.isArray(cfg.roles))
         ? cfg.roles.find(r => r && r.id === 'athlete')
         : null;
     const contrats = (athlete && Array.isArray(athlete.contrats)) ? athlete.contrats : [];
-    return contrats.slice(0, NB_MOUVEMENTS_FICHE);
+    const ids = (cfg && cfg.fiche && Array.isArray(cfg.fiche.exercices)) ? cfg.fiche.exercices : [];
+    const choisis = ids
+        .map(id => contrats.find(c => c && c.id === id))
+        .filter(Boolean)
+        .slice(0, NB_EXERCICES_FICHE);
+    if (choisis.length) return choisis;
+    return contrats.slice(0, NB_EXERCICES_FICHE);
+}
+
+/**
+ * Le champ « temps » (minutes + secondes) est-il imprimé sur la fiche ?
+ * Activé par défaut ; le professeur peut le retirer dans l'onglet Config.
+ * @param {object} [config]
+ * @returns {boolean}
+ */
+export function tempsFiche(config) {
+    const cfg = config || construireConfigContratsDefaut();
+    return !(cfg && cfg.fiche && cfg.fiche.temps === false);
 }
 
 // ============================================================
-// HOMOGRAPHIE (4 points de la zone → 4 points de l'image)
+// REP ÉCRITS À LA MAIN (défaut) — GÉOMÉTRIE DES CASES MANUSCRITES
+// ============================================================
+// Trois cases de 10 mm par exercice (centaines, dizaines, unités) et, en bas
+// de bande, une BANDE DE RÉFÉRENCE de dix cases où l'élève écrit lui-même
+// 0..9 en repassant les modèles gris : ces dix tracés sont ses gabarits de
+// lecture (cross-training-chiffres.js). Cadres et modèles sont imprimés en
+// gris clair — ils disparaissent au seuillage d'encre ; l'élève noircit.
+export const REP_ECRITES = Object.freeze({
+    cote: 10,                  // côté d'une case (mm)
+    x: Object.freeze([68.6, 82.4, 96.2]), // centres : centaines, dizaines, unités
+    decalY: 9.2,               // centre vertical d'une case sous le haut de ligne
+    etiquetteY: 2.6            // libellé (CENT. · DIZ. · UNIT.) au-dessus
+});
+
+export const BANDE_REFERENCE = Object.freeze({
+    cote: 10,
+    nb: 10,
+    x0: 57.3,                  // centre de la case du 0
+    pas: 10.6,                 // entraxe des dix cases (52,3 → 157,7 mm)
+    y: 132,                    // centre vertical (sous la 4e ligne, entre les marqueurs du bas)
+    titreY: 125.1,
+    chiffreY: 140.6,
+    contenuModele: 7.2         // taille du modèle gris imprimé dans la case
+});
+
+export const GRIS_CADRE = '#bebebe'; // imprimé qui doit disparaître au seuillage
+
+// Seuillage des cases ÉCRITES : l'encre noire est sous 45 % du niveau du
+// papier, le gris clair des cadres et des modèles (≈ 75 %) reste au-dessus.
+// (Les cases à cocher gardent RATIO_PAPIER = 0,6 : le rouge foncé y est admis.)
+export const RATIO_ENCRE = 0.45;
+export const PART_ECHANTILLON_ECRIT = 0.84; // part centrale de la case échantillonnée
+export const GRILLE_ECRITE = 20;            // 20 × 20 points par case écrite (puis normalisation 16×16)
+export const MIN_ENCRE = 10;                // en dessous : case vide (pas un chiffre)
+
+/**
+ * Le champ REP est-il ÉCRIT À LA MAIN (trois cases manuscrites + bande de
+ * référence) ? Vrai par défaut ; `config.fiche.reps = 'cases'` rétablit les
+ * cases à cocher (centaines, dizaines, unités).
+ * @param {object} [config]
+ * @returns {boolean}
+ */
+export function repsEcrits(config) {
+    const cfg = config || construireConfigContratsDefaut();
+    return !(cfg && cfg.fiche && cfg.fiche.reps === 'cases');
+}
+
+/**
+ * Les cases ÉCRITES d'une bande : trois cases REP par exercice de la leçon
+ * puis les dix cases de la bande de référence. Vide si `reps = 'cases'`.
+ * @param {object} [config]
+ * @returns {Array<{groupe:string, ligne?:number, position?:number, valeur?:number, x:number, y:number, cote:number}>}
+ */
+export function casesEcrites(config) {
+    const cfg = config || construireConfigContratsDefaut();
+    if (!repsEcrits(cfg)) return [];
+    const cases = [];
+    exercicesLecon(cfg).forEach((_, ligne) => {
+        REP_ECRITES.x.forEach((x, position) => {
+            cases.push({
+                groupe: 'reps-ecrit', ligne, position,
+                x, y: yLigne(ligne) + REP_ECRITES.decalY, cote: REP_ECRITES.cote
+            });
+        });
+    });
+    for (let i = 0; i < BANDE_REFERENCE.nb; i++) {
+        cases.push({
+            groupe: 'reference', valeur: i,
+            x: BANDE_REFERENCE.x0 + i * BANDE_REFERENCE.pas,
+            y: BANDE_REFERENCE.y, cote: BANDE_REFERENCE.cote
+        });
+    }
+    return cases;
+}
+
+/**
+ * Toutes les cases d'UNE bande, dans l'ordre de lecture du décodeur.
+ * @param {object} [config] - config du module (exercices de la leçon, temps)
+ * @returns {Array<{index:number, groupe:string, valeur:number|string, ligne?:number, x:number, y:number, cote:number}>}
+ */
+export function casesZone(config) {
+    const cfg = config || construireConfigContratsDefaut();
+    const cases = [];
+    const ajouter = (cas) => { cases.push({ index: cases.length, ...cas }); };
+
+    // Numéro : une case par chiffre (0..9), rangée des dizaines puis des unités.
+    for (let i = 0; i < NB_CHIFFRES; i++) {
+        const x = G.haut.numero.x0 + i * G.pasX;
+        ajouter({ groupe: 'dizaine', valeur: i, x, y: G.haut.y0, cote: G.cote });
+        ajouter({ groupe: 'unite', valeur: i, x, y: G.haut.y0 + G.pasY, cote: G.cote });
+    }
+
+    // Temps : minutes, dizaines de secondes (0..5) puis unités de secondes.
+    if (tempsFiche(cfg)) {
+        for (let i = 0; i < NB_CHIFFRES; i++) {
+            const x = G.haut.temps.x0 + i * G.pasX;
+            ajouter({ groupe: 'minute', valeur: i, x, y: G.haut.y0, cote: G.cote });
+            ajouter({ groupe: 'seconde-unite', valeur: i, x, y: G.haut.y0 + 2 * G.pasY, cote: G.cote });
+        }
+        for (let i = 0; i < NB_DIZAINES_SEC; i++) {
+            ajouter({
+                groupe: 'seconde-dizaine', valeur: i,
+                x: G.haut.temps.x0 + i * G.pasX, y: G.haut.y0 + G.pasY, cote: G.cote
+            });
+        }
+    }
+
+    // Une ligne par exercice de la leçon : niveau et NO REP (cases à cocher),
+    // puis les REP à cocher — sauf en mode « écrit » où les trois cases
+    // manuscrites vivent dans casesEcrites().
+    const ecrit = repsEcrits(cfg);
+    exercicesLecon(cfg).forEach((_, ligne) => {
+        const y = yLigne(ligne);
+        NIVEAUX_FICHE.forEach((rang, k) => {
+            ajouter({ groupe: 'niveau', ligne, valeur: rang, x: G.x.niveau[k], y: y + G.rangee1, cote: G.cote });
+        });
+        for (let i = 0; i < NB_CHIFFRES; i++) {
+            ajouter({ groupe: 'norep', ligne, valeur: i, x: G.x.norep + i * G.pasX, y: y + G.rangee1, cote: G.cote });
+        }
+        if (ecrit) return;
+        for (let i = 0; i < NB_CENTAINES; i++) {
+            ajouter({ groupe: 'reps-centaine', ligne, valeur: i, x: G.x.centaines[i], y: y + G.rangee1, cote: G.cote });
+        }
+        for (let i = 0; i < NB_CHIFFRES; i++) {
+            const x = G.x.dizaines + i * G.pasX;
+            ajouter({ groupe: 'reps-dizaine', ligne, valeur: i, x, y: y + G.rangee1, cote: G.cote });
+            ajouter({ groupe: 'reps-unite', ligne, valeur: i, x, y: y + G.rangee2, cote: G.cote });
+        }
+    });
+
+    return cases;
+}
+
+// ============================================================
+// HOMOGRAPHIE (4 points de la bande → 4 points de l'image)
 // ============================================================
 // Résout un système linéaire n×n (pivot partiel). Retourne null si singulier.
 function resoudre(A, b) {
@@ -253,7 +388,7 @@ export function centreDiagonales(corners) {
 }
 
 // ============================================================
-// QUELLE ZONE EST CADRÉE ? (mêmes 4 identifiants dans les 3 zones)
+// QUELLE BANDE EST CADRÉE ? (mêmes 4 identifiants dans les 2 bandes)
 // ============================================================
 function aireSignee(points) {
     let s = 0;
@@ -299,7 +434,7 @@ function dansQuad(p, quad, tolerance = 0) {
     return true;
 }
 
-// Les 4 coins (mm, repère de la zone) du carré imprimé d'un marqueur.
+// Les 4 coins (mm, repère de la bande) du carré imprimé d'un marqueur.
 function coinsMarqueur(m) {
     const demi = MARQUEUR_COTE / 2;
     return [
@@ -311,7 +446,7 @@ function coinsMarqueur(m) {
 // Cohérence de TAILLE : l'homographie prédit, pour chaque marqueur choisi, la
 // surface de son carré de 16 mm vu par la caméra. Elle doit correspondre à la
 // surface réellement détectée (à ~±35 % près). C'est ce qui élimine les
-// quadruplets « bricolés » avec des marqueurs pris dans deux zones voisines :
+// quadruplets « bricolés » avec des marqueurs pris dans deux bandes voisines :
 // leur homographie étire ou écrase les marqueurs (rapport ≈ 0,5 ou ≈ 1,7).
 // Les marqueurs sans coins (appel direct avec le seul centre) ne sont pas
 // contrôlables : on les laisse passer.
@@ -331,18 +466,18 @@ function tailleCoherente(h, refs, coinsModele) {
 }
 
 /**
- * Choisit le quadruplet de marqueurs qui forme UNE ZONE cohérente.
+ * Choisit le quadruplet de marqueurs qui forme UNE BANDE cohérente.
  *
  * Les quatre identifiants (405 / 682 / 819 / 204) existent dans chacune des
- * trois zones : avec plusieurs zones visibles, plusieurs quadruplets sont
+ * deux bandes : avec la feuille entière visible, plusieurs quadruplets sont
  * possibles. On ne garde que les quadruplets :
  *   - convexes et de SENS DIRECT (haut-gauche → haut-droit → bas-droit →
  *     bas-gauche : une caméra ne fabrique pas d'image en miroir) ;
  *   - « vides » : aucun autre marqueur de la fiche à l'intérieur (les
- *     quadruplets mélangeant deux zones voisines en contiennent toujours) ;
+ *     quadruplets mélangeant deux bandes voisines en contiennent toujours) ;
  *   - cohérents en taille (voir tailleCoherente).
- * `candidats` compte les quadruplets valables : au-delà de 1, plusieurs zones
- * entières sont visibles et la lecture est refusée (on scanne une zone à la
+ * `candidats` compte les quadruplets valables : au-delà de 1, les deux bandes
+ * entières sont visibles et la lecture est refusée (on scanne une bande à la
  * fois).
  *
  * @param {Array<{id:number, centre?:{x:number,y:number}, corners?:Array}>} marqueurs
@@ -402,7 +537,7 @@ export function choisirQuadruplet(marqueurs) {
 }
 
 /**
- * Homographie zone (mm) → image (px) pour la zone cadrée.
+ * Homographie bande (mm) → image (px) pour la bande cadrée.
  * @param {Array} marqueurs - marqueurs ArUco détectés (centres ou coins)
  * @returns {number[]|null}
  */
@@ -414,6 +549,22 @@ export function homographieDepuisMarqueurs(marqueurs) {
 // ============================================================
 // LECTURE D'UNE IMAGE (ImageData : { width, height, data })
 // ============================================================
+// Une case est lue par FRACTION de points sombres, pas par une moyenne :
+//   - une case entièrement coloriée au feutre donne ~100 % ;
+//   - une simple CROIX (deux traits) donne ~30-45 % — elle est acceptée,
+//     c'est ce que font la plupart des élèves ;
+//   - une case vide donne 0 % (son filet imprimé est en dehors de la part
+//     échantillonnée).
+// Un point est « sombre » quand sa luminance passe sous RATIO_PAPIER fois le
+// niveau du papier : le rouge foncé (255,0,0 → luminance 76) est sombre, le
+// rouge pâle (255,150,150 → 181) non. Le seuil suit l'exposition de la photo
+// (papier grisé en salle) : le niveau du papier est la médiane des cases.
+export const RATIO_PAPIER = 0.6;   // sombre sous 60 % du niveau du papier
+export const SEUIL_CASE = 150;     // plafond absolu du seuil (photos claires)
+export const PART_ECHANTILLON = 0.72; // part centrale de la case échantillonnée
+export const GRILLE = 7;           // 7 × 7 points par case
+export const FRACTION_MIN = 0.22;  // au moins 22 % de points sombres = cochée
+
 function luminance(pixels, x, y) {
     const px = Math.round(x);
     const py = Math.round(y);
@@ -423,21 +574,27 @@ function luminance(pixels, x, y) {
     return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
 }
 
-// Luminance moyenne de la partie centrale d'une case : 9 points répartis en
-// grille, tous situés DANS le filet imprimé.
-function luminositeCase(zone, h, pixels) {
+// Les GRILLE×GRILLE luminances de la partie centrale d'une case (le filet
+// imprimé et les débordements du feutre sont ainsi ignorés).
+function luminancesCase(zone, h, pixels) {
     const demi = zone.cote * PART_ECHANTILLON / 2;
-    let somme = 0;
-    let n = 0;
-    for (const dx of [-1, 0, 1]) {
-        for (const dy of [-1, 0, 1]) {
-            const q = appliquerHomographie(h, { x: zone.x + dx * demi, y: zone.y + dy * demi });
-            if (!q) return 255;
-            somme += luminance(pixels, q.x, q.y);
-            n++;
+    const valeurs = [];
+    for (let iy = 0; iy < GRILLE; iy++) {
+        const fy = GRILLE > 1 ? (iy / (GRILLE - 1) - 0.5) * 2 : 0;
+        for (let ix = 0; ix < GRILLE; ix++) {
+            const fx = GRILLE > 1 ? (ix / (GRILLE - 1) - 0.5) * 2 : 0;
+            const x = zone.x + fx * demi;
+            const y = zone.y + fy * demi;
+            const w = h[6] * x + h[7] * y + 1;
+            if (Math.abs(w) < 1e-12) { valeurs.push(255); continue; }
+            valeurs.push(luminance(
+                pixels,
+                (h[0] * x + h[1] * y + h[2]) / w,
+                (h[3] * x + h[4] * y + h[5]) / w
+            ));
         }
     }
-    return n ? somme / n : 255;
+    return valeurs;
 }
 
 function mediane(valeurs) {
@@ -446,100 +603,323 @@ function mediane(valeurs) {
     return tri.length % 2 ? tri[milieu] : (tri[milieu - 1] + tri[milieu]) / 2;
 }
 
+// Classe toutes les cases : `fraction` = part de points sombres, `cochee`
+// quand elle dépasse FRACTION_MIN. Rend aussi `papier` (niveau du papier lu
+// sur la bande), qui sert de référence au seuillage des cases écrites.
+function classerCases(base, h, pixels) {
+    const echantillons = base.map(z => luminancesCase(z, h, pixels));
+    const moyennes = echantillons.map(v => v.reduce((a, b) => a + b, 0) / (v.length || 1));
+    // Niveau du papier = médiane des cases (la grande majorité sont vides).
+    const papier = mediane(moyennes);
+    const seuil = Math.min(SEUIL_CASE, papier * RATIO_PAPIER);
+    const cases = base.map((z, i) => {
+        const v = echantillons[i];
+        const sombres = v.reduce((acc, l) => acc + (l < seuil ? 1 : 0), 0);
+        const fraction = v.length ? sombres / v.length : 0;
+        return { ...z, fraction, cochee: fraction >= FRACTION_MIN };
+    });
+    return { cases, papier };
+}
+
+// ============================================================
+// CASES ÉCRITES : ÉCHANTILLONNAGE, BANDE DE RÉFÉRENCE, LECTURE
+// ============================================================
+// Une case écrite (10 mm) est échantillonnée sur sa part centrale
+// (PART_ECHANTILLON_ECRIT) en GRILLE_ECRITE × GRILLE_ECRITE points, seuillés
+// à RATIO_ENCRE × papier : seul le feutre noir (ou rouge foncé) passe, les
+// cadres et modèles gris clair restent au-dessus du seuil. Une case sans assez
+// d'encre (MIN_ENCRE) est vide.
+function grilleCaseEcrite(zone, h, pixels, seuil) {
+    const g = grille(GRILLE_ECRITE);
+    const demi = zone.cote * PART_ECHANTILLON_ECRIT / 2;
+    for (let j = 0; j < GRILLE_ECRITE; j++) {
+        const fy = GRILLE_ECRITE > 1 ? (j / (GRILLE_ECRITE - 1) - 0.5) * 2 : 0;
+        for (let i = 0; i < GRILLE_ECRITE; i++) {
+            const fx = GRILLE_ECRITE > 1 ? (i / (GRILLE_ECRITE - 1) - 0.5) * 2 : 0;
+            const x = zone.x + fx * demi;
+            const y = zone.y + fy * demi;
+            const w = h[6] * x + h[7] * y + 1;
+            if (Math.abs(w) < 1e-12) continue;
+            const l = luminance(
+                pixels,
+                (h[0] * x + h[1] * y + h[2]) / w,
+                (h[3] * x + h[4] * y + h[5]) / w
+            );
+            if (l < seuil) g.donnees[j * GRILLE_ECRITE + i] = 1;
+        }
+    }
+    return compterEncre(g) >= MIN_ENCRE ? g : null;
+}
+
+// Les gabarits de lecture d'une bande : les chiffres écrits par l'élève dans
+// la bande de référence (prioritaires : c'est SON écriture) complétés par les
+// modèles imprimés pour les chiffres qu'il n'a pas écrits.
+function gabaritsFiche(casesEcritesZone, h, pixels, seuil) {
+    const reference = [];
+    const prises = [];
+    casesEcritesZone.filter(z => z.groupe === 'reference').forEach((z) => {
+        const g = grilleCaseEcrite(z, h, pixels, seuil);
+        const normalisee = g ? normaliser(g) : null;
+        if (!normalisee) return;
+        reference.push({ chiffre: z.valeur, grille: normalisee });
+        prises.push(z.valeur);
+    });
+    const manquants = CHIFFRES.filter(c => !prises.includes(c));
+    const modele = gabaritsModeles().filter(m => manquants.includes(m.chiffre));
+    return {
+        gabarits: reference.concat(modele),
+        prises,
+        manquantes: manquants
+    };
+}
+
+const POSITIONS_REPS = ['centaines', 'dizaines', 'unités'];
+const CENTAINES = Object.freeze([0, 1]);
+
+// Lit les trois cases REP écrites d'une ligne et rend les chiffres reconnus,
+// leurs doutes et la valeur (0..199).
+function lireRepEcrites(zonesLigne, h, pixels, seuil, gabarits, numeroLigne) {
+    const chiffres = [];
+    const doutes = [];
+    let encre = false;
+    (zonesLigne || []).forEach((z, position) => {
+        const g = grilleCaseEcrite(z, h, pixels, seuil);
+        if (!g) {
+            chiffres.push({ position, vide: true, chiffre: null, doute: false, distance: null, marge: null, seconde: null });
+            return;
+        }
+        encre = true;
+        const normalisee = normaliser(g);
+        const libre = classer(normalisee, gabarits);
+        // Centaines : seuls 0 et 1 sont possibles (REP ≤ 199).
+        const borne = position === 0 ? classer(normalisee, gabarits, CENTAINES) : libre;
+        const retenu = borne || libre;
+        if (!retenu) {
+            chiffres.push({ position, vide: false, chiffre: null, doute: true, distance: null, marge: null, seconde: null });
+            doutes.push(`EX ${numeroLigne} ${POSITIONS_REPS[position]} : chiffre illisible`);
+            return;
+        }
+        const seconde = retenu.scores[1] ? retenu.scores[1].chiffre : null;
+        let doute = !lectureSure(retenu);
+        if (position === 0 && libre && !CENTAINES.includes(libre.chiffre)) doute = true;
+        if (doute) {
+            const quoi = `EX ${numeroLigne} ${POSITIONS_REPS[position]}`;
+            if (position === 0 && libre && !CENTAINES.includes(libre.chiffre)) {
+                doutes.push(`${quoi} : centaine impossible (0 ou 1)`);
+            } else if (retenu.distance > DISTANCE_MAX) {
+                doutes.push(`${quoi} : tracé peu lisible`);
+            } else {
+                doutes.push(`${quoi} : ${retenu.chiffre} ou ${seconde === null ? '?' : seconde} ?`);
+            }
+        }
+        chiffres.push({
+            position, vide: false, chiffre: retenu.chiffre,
+            distance: retenu.distance, marge: retenu.marge, doute, seconde
+        });
+    });
+    const valeur = (k) => {
+        const c = chiffres[k];
+        return c && Number.isInteger(c.chiffre) ? c.chiffre : 0;
+    };
+    return { reps: valeur(0) * 100 + valeur(1) * 10 + valeur(2), chiffres, doutes, encre };
+}
+
 /**
- * Lit UNE zone de la fiche dans une image.
+ * Lit UNE bande de la fiche dans une image.
  *
  * Règles :
- *   - une seule zone entière doit être visible (sinon « plusieurs » ou
+ *   - une seule bande entière doit être visible (sinon « plusieurs » ou
  *     « cadrage ») ;
  *   - exactement une case dizaine et une case unité, numéro ≠ 00 ;
- *   - pour chaque exercice : zéro ou UNE case niveau (deux cases dans la même
- *     ligne = refus explicite « ligne ») ;
- *   - au moins une ligne cochée (« aucune » sinon).
- * Chaque ligne cochée donne une validation `{ mouvementId, rang }`.
+ *   - temps (si imprimé) : une case au plus par rangée ; aucune = pas de temps ;
+ *   - par exercice : une case au plus par colonne (niveau, NO REP) ; une ligne
+ *     vide est ignorée ; une ligne remplie doit porter un niveau ;
+ *   - REP : à cocher (une case au plus par colonne, comme le niveau) ou
+ *     ÉCRITS (défaut) — trois chiffres lus au feutre noir, gabarits pris dans
+ *     la bande de référence de l'élève puis, à défaut, sur les modèles
+ *     imprimés ; les lectures douteuses ne refusent rien, elles remontent
+ *     dans `ecrit.doutes` pour l'écran de vérification ;
+ *   - au moins une ligne remplie (« aucune » sinon).
+ * Chaque ligne remplie donne une validation `{ mouvementId, rang, reps, noRep }`.
+ * En mode écrit, `ecrit` porte le détail : cases de référence prises, chiffres
+ * reconnus par ligne (distance, marge, doute, seconde hypothèse) et la liste
+ * des doutes rédigés.
  *
  * @param {object} args
  * @param {Array<{id:number, centre?:{x:number,y:number}, corners?:Array}>} args.marqueurs - marqueurs ArUco détectés (px image)
  * @param {{width:number,height:number,data:ArrayLike<number>}} args.pixels - l'image analysée (ImageData)
- * @param {object} [args.config] - config du module (pour l'ordre des mouvements)
- * @returns {{ok:true, code:string, validations:Array<{mouvementId:string,rang:number}>, h:number[], cases:Array, coches:object, candidats:number}
- *          |{ok:false, motif:string, h?:number[], cases?:Array, coches?:object, ligne?:number, candidats?:number}}
+ * @param {object} [args.config] - config du module (exercices de la leçon, temps, reps)
+ * @returns {{ok:true, code:string, temps:number|null, validations:Array, h:number[], cases:Array, coches:object, candidats:number, ecrit:object|null}
+ *          |{ok:false, motif:string, h?:number[], cases?:Array, ligne?:number, champ?:string, candidats?:number}}
  */
 export function lireFiche({ marqueurs, pixels, config } = {}) {
+    const cfg = config || construireConfigContratsDefaut();
     const choix = choisirQuadruplet(marqueurs);
     if (!choix) return { ok: false, motif: 'cadrage' };
     const h = choix.h;
     if (!pixels || !pixels.data) return { ok: false, motif: 'cadrage', h, candidats: choix.candidats };
 
-    const base = casesZone();
-    const luminances = base.map(z => luminositeCase(z, h, pixels));
-    // Niveau du papier = médiane des cases (la grande majorité sont vides).
-    const seuil = Math.min(SEUIL_CASE, mediane(luminances) * RATIO_PAPIER);
-    const cases = base.map((z, i) => ({ ...z, cochee: luminances[i] < seuil }));
-    const coches = groupe => cases.filter(z => z.groupe === groupe && z.cochee).map(z => z.index);
-    const tot = { dizaine: coches('dizaine'), unite: coches('unite'), niveau: coches('niveau') };
+    const base = casesZone(cfg);
+    const { cases, papier } = classerCases(base, h, pixels);
     const echec = (motif, extra = {}) => ({
-        ok: false, motif, ...extra, h, cases, coches: tot, candidats: choix.candidats
+        ok: false, motif, ...extra, h, cases, candidats: choix.candidats
     });
-
     if (choix.candidats > 1) return echec('plusieurs');
 
-    if (tot.dizaine.length !== 1 || tot.unite.length !== 1) return echec('numero');
-    const code = String(tot.dizaine[0] * 10 + tot.unite[0]);
+    // Valeurs cochées d'un groupe (et d'une ligne d'exercice).
+    const coche = (groupe, ligne) => cases
+        .filter(z => z.groupe === groupe && (ligne === undefined || z.ligne === ligne) && z.cochee)
+        .map(z => z.valeur);
+
+    // --- numéro : une case par rangée, numéro ≠ 00 ---
+    const dizaine = coche('dizaine');
+    const unite = coche('unite');
+    if (dizaine.length !== 1 || unite.length !== 1) return echec('numero');
+    const code = String(dizaine[0] * 10 + unite[0]);
     if (code === '0') return echec('numero');
 
-    const liste = mouvementsFiche(config || construireConfigContratsDefaut());
+    // --- temps (si le champ est imprimé) : une case au plus par rangée ---
+    let temps = null;
+    if (tempsFiche(cfg)) {
+        const minutes = coche('minute');
+        const secDizaines = coche('seconde-dizaine');
+        const secUnites = coche('seconde-unite');
+        if (minutes.length > 1 || secDizaines.length > 1 || secUnites.length > 1) return echec('temps');
+        if (minutes.length + secDizaines.length + secUnites.length > 0) {
+            const valeur = (minutes[0] || 0) * 100 + (secDizaines[0] || 0) * 10 + (secUnites[0] || 0);
+            temps = valeur > 0 ? valeur : null; // 0:00 n'est pas un temps
+        }
+    }
+
+    // --- REP écrits : gabarits (bande de référence + modèles) et seuil d'encre ---
+    const ecrit = repsEcrits(cfg);
+    let seuilEncre = 0;
+    let gabarits = [];
+    let ecrites = [];
+    let infoEcrit = null;
+    if (ecrit) {
+        seuilEncre = Math.min(SEUIL_CASE, papier * RATIO_ENCRE);
+        ecrites = casesEcrites(cfg);
+        const lu = gabaritsFiche(ecrites, h, pixels, seuilEncre);
+        gabarits = lu.gabarits;
+        infoEcrit = {
+            reference: { prises: lu.prises, manquantes: lu.manquantes },
+            lignes: [], doutes: []
+        };
+    }
+
+    // --- une ligne par exercice de la leçon ---
+    const exercices = exercicesLecon(cfg);
     const validations = [];
-    for (let m = 0; m < NB_MOUVEMENTS_FICHE; m++) {
-        const dansLigne = tot.niveau.filter(k => Math.floor(k / NIVEAUX_FICHE.length) === m);
-        if (dansLigne.length > 1) return echec('ligne', { ligne: m + 1 });
-        if (dansLigne.length === 0) continue;
-        const mouvement = liste[m];
-        if (!mouvement) return echec('mouvement', { ligne: m + 1 });
-        validations.push({
-            mouvementId: mouvement.id,
-            rang: NIVEAUX_FICHE[dansLigne[0] % NIVEAUX_FICHE.length]
-        });
+    const lignes = [];
+    for (let ligne = 0; ligne < exercices.length; ligne++) {
+        const niveaux = coche('niveau', ligne);
+        const noReps = coche('norep', ligne);
+
+        // Deux cases dans la même colonne : refus explicite.
+        if (niveaux.length > 1) return echec('ligne', { ligne: ligne + 1, champ: 'niveau' });
+        if (noReps.length > 1) return echec('ligne', { ligne: ligne + 1, champ: 'norep' });
+
+        let reps;
+        let remplie;
+        if (ecrit) {
+            // REP écrits au feutre : trois chiffres lus sur les cases de la ligne.
+            const zonesLigne = ecrites.filter(z => z.groupe === 'reps-ecrit' && z.ligne === ligne);
+            const lue = lireRepEcrites(zonesLigne, h, pixels, seuilEncre, gabarits, ligne + 1);
+            reps = lue.reps;
+            remplie = niveaux.length + noReps.length + (lue.encre ? 1 : 0) > 0;
+            infoEcrit.lignes[ligne] = lue.encre ? lue : null;
+            if (lue.encre) infoEcrit.doutes.push(...lue.doutes);
+        } else {
+            const centaines = coche('reps-centaine', ligne);
+            const dizaines = coche('reps-dizaine', ligne);
+            const unites = coche('reps-unite', ligne);
+            if (centaines.length > 1 || dizaines.length > 1 || unites.length > 1) {
+                return echec('ligne', { ligne: ligne + 1, champ: 'reps' });
+            }
+            reps = (centaines[0] || 0) * 100 + (dizaines[0] || 0) * 10 + (unites[0] || 0);
+            remplie = niveaux.length + centaines.length + dizaines.length + unites.length + noReps.length > 0;
+        }
+
+        if (!remplie) { lignes.push(null); continue; } // exercice non réalisé
+        if (niveaux.length === 0) return echec('niveau', { ligne: ligne + 1 });
+
+        const mouvement = exercices[ligne];
+        if (!mouvement) return echec('mouvement', { ligne: ligne + 1 });
+
+        const noRep = noReps[0] || 0;
+        validations.push({ mouvementId: mouvement.id, rang: niveaux[0], reps, noRep });
+        lignes.push({ niveau: niveaux[0], reps, noRep });
     }
     if (validations.length === 0) return echec('aucune');
 
-    return { ok: true, code, validations, h, cases, coches: tot, candidats: choix.candidats };
+    return {
+        ok: true, code, temps, validations,
+        h, cases, candidats: choix.candidats,
+        coches: { dizaine: dizaine[0], unite: unite[0], temps, lignes },
+        ecrit: infoEcrit
+    };
 }
 
 /**
- * Récapitulatif lisible d'une zone lue (affiché avant d'enregistrer).
+ * Formate un temps interne « mmss » (435 → « 4:35 »). Vide si absent.
+ * @param {number|string} mmss
+ * @returns {string}
+ */
+export function formaterTemps(mmss) {
+    const v = parseInt(mmss, 10);
+    if (!(v > 0)) return '';
+    return `${Math.floor(v / 100)}:${String(v % 100).padStart(2, '0')}`;
+}
+
+/**
+ * Récapitulatif lisible d'une bande lue (affiché avant d'enregistrer).
  * @param {object} resultat - retour de lireFiche()
  * @param {object} [config]
- * @returns {{code:string, nombre:number, lignes:Array<{exercice:number, mouvementId:string, mouvement:string, rang:number, niveau:string, texte:string}>, resume:string}|null}
+ * @returns {{code:string, nombre:number, temps:number|null, tempsTexte:string, lignes:Array, resume:string}|null}
  */
 export function decrireFiche(resultat, config) {
     if (!resultat || !resultat.ok) return null;
-    const mouvements = mouvementsFiche(config || construireConfigContratsDefaut());
+    const exercices = exercicesLecon(config || construireConfigContratsDefaut());
     const lignes = (resultat.validations || []).map((v) => {
-        const idx = mouvements.findIndex(m => m.id === v.mouvementId);
-        const mouvement = idx >= 0 ? mouvements[idx] : null;
+        const idx = exercices.findIndex(m => m.id === v.mouvementId);
+        const mouvement = idx >= 0 ? exercices[idx] : null;
         const niveau = NIVEAUX_CROSS.find(n => n.rang === v.rang);
         const label = niveau ? niveau.label : ('N' + v.rang);
+        const reps = Number(v.reps) || 0;
+        const noRep = Number(v.noRep) || 0;
         return {
             exercice: idx + 1,
             mouvementId: v.mouvementId,
             mouvement: mouvement ? mouvement.label : '',
             rang: v.rang,
             niveau: label,
-            texte: `EX ${idx + 1} ${label}`
+            reps,
+            noRep,
+            texte: `EX ${idx + 1} ${label} · ${reps} rep${reps > 1 ? 's' : ''} · ${noRep} NO REP`
         };
     });
+    const tempsTexte = formaterTemps(resultat.temps);
+    const morceaux = lignes.map(l => l.texte);
+    if (tempsTexte) morceaux.push(tempsTexte);
+    // REP écrits : les chiffres à faire confirmer par l'élève (écran de
+    // vérification), liste vide en mode « cases à cocher ».
+    const doutes = (resultat.ecrit && Array.isArray(resultat.ecrit.doutes))
+        ? resultat.ecrit.doutes.slice()
+        : [];
     return {
         code: resultat.code,
         nombre: lignes.length,
+        temps: resultat.temps || null,
+        tempsTexte,
         lignes,
-        resume: `${lignes.length} niveau${lignes.length > 1 ? 'x' : ''} : `
-            + lignes.map(l => l.texte).join(' · ')
+        doutes,
+        resume: morceaux.join(' · ')
     };
 }
 
 // ============================================================
-// IMPRIMÉ — SVG A4 (210 × 297 mm), TROIS ZONES EMPILÉES
+// IMPRIMÉ — SVG A4 (210 × 297 mm), DEUX BANDES EMPILÉES
 // ============================================================
 function echapperSvg(txt) {
     return String(txt ?? '')
@@ -588,64 +968,154 @@ function tronquer(texte, largeurMm, taille) {
     return t.slice(0, max - 1).trimEnd() + '…';
 }
 
-// Le contenu d'UNE zone (coordonnées locales 0..210 × 0..96).
-function zoneSvg({ mouvements, libelles }) {
-    const boites = casesZone().map(z =>
+// Le contenu d'UNE bande (coordonnées locales 0..210 × 0..148,5).
+function zoneSvg({ config, libelles }) {
+    const exercices = exercicesLecon(config);
+    const avecTemps = tempsFiche(config);
+    const ecrit = repsEcrits(config);
+    const sequence = String((config && config.sequence) || '').trim();
+
+    const boites = casesZone(config).map(z =>
         `<rect x="${nombre(z.x - z.cote / 2)}" y="${nombre(z.y - z.cote / 2)}"`
         + ` width="${z.cote}" height="${z.cote}" fill="none" stroke="#000000" stroke-width="0.45"/>`
     ).join('');
 
+    // Cases ÉCRITES : cadre gris clair (il disparaît au seuillage d'encre de la
+    // lecture — cf. RATIO_ENCRE) ; dans la bande de référence, le modèle du
+    // chiffre est imprimé en gris dans la case pour que l'élève le repasse au
+    // feutre noir (même tracé que les gabarits de secours).
+    const casesEcritesSvg = ecrit ? casesEcrites(config).map((z) => {
+        const cadre = `<rect x="${nombre(z.x - z.cote / 2)}" y="${nombre(z.y - z.cote / 2)}"`
+            + ` width="${z.cote}" height="${z.cote}" rx="1" fill="none"`
+            + ` stroke="${GRIS_CADRE}" stroke-width="0.35"/>`;
+        if (z.groupe !== 'reference') return cadre;
+        return cadre + traceSvgChiffre(z.valeur, {
+            cx: z.x, cy: z.y, contenu: BANDE_REFERENCE.contenuModele, couleur: GRIS_CADRE, trait: 0.5
+        });
+    }).join('') : '';
+
     const textes = [];
-    // Titre + consigne (entre les deux marqueurs du haut).
-    textes.push(ligneTexte(26, G.titreY, 'CROSS TRAINING · FICHE ATHLÈTE', { taille: 3.1, gras: true }));
-    textes.push(ligneTexte(184, G.titreY, 'Feutre noir : 1 case max par exercice', { taille: 2.3, ancre: 'end' }));
 
-    // Numéro : chiffres au-dessus des colonnes, étiquette des deux rangées.
-    textes.push(ligneTexte(26, G.numero.yChiffres, 'MON NUMÉRO', { taille: 2.4, gras: true }));
+    // Titre et consigne (entre les deux marqueurs du haut).
+    const titre = sequence ? `CROSS TRAINING · ${sequence.toUpperCase()}` : 'CROSS TRAINING · FICHE';
+    textes.push(ligneTexte(26, G.titreY, tronquer(titre, 105, 3), { taille: 3, gras: true }));
+    textes.push(ligneTexte(184, G.titreY, ecrit ? 'REP au feutre noir' : 'Colorie UNE case par colonne',
+        { taille: 2.4, ancre: 'end' }));
+    textes.push(ligneTexte(26, G.consigneY,
+        (ecrit
+            ? 'Numéro : dizaine + unité · Niveau : N1 à N4 · REP : 3 chiffres au feutre noir · NO REP : 0 à 9'
+            : 'Numéro : dizaine + unité · Niveau : N1 à N4 · REP : centaines, dizaines, unités · NO REP : 0 à 9')
+        + (avecTemps ? ' · Temps : minutes, secondes' : ''), { taille: 2.1 }));
+
+    // Bloc du haut : le numéro (dizaine puis unité).
+    textes.push(ligneTexte(G.haut.numero.etiquetteX, G.haut.yChiffres, 'MON NUMÉRO',
+        { taille: 2.5, gras: true, ancre: 'end' }));
     for (let i = 0; i < NB_CHIFFRES; i++) {
-        textes.push(ligneTexte(G.numero.x0 + i * G.numero.pas, G.numero.yChiffres, i,
-            { taille: 2.3, ancre: 'middle' }));
+        textes.push(ligneTexte(G.haut.numero.x0 + i * G.pasX, G.haut.yChiffres, i,
+            { taille: 2.2, ancre: 'middle' }));
     }
-    textes.push(ligneTexte(G.numero.etiquetteX, G.numero.yDizaine + 0.9, 'DIZAINE',
-        { taille: 2.4, gras: true, ancre: 'end' }));
-    textes.push(ligneTexte(G.numero.etiquetteX, G.numero.yUnite + 0.9, 'UNITÉ',
-        { taille: 2.4, gras: true, ancre: 'end' }));
+    textes.push(ligneTexte(G.haut.numero.etiquetteX, G.haut.y0 + 0.9, 'DIZAINE',
+        { taille: 2.3, gras: true, ancre: 'end' }));
+    textes.push(ligneTexte(G.haut.numero.etiquetteX, G.haut.y0 + G.pasY + 0.9, 'UNITÉ',
+        { taille: 2.3, gras: true, ancre: 'end' }));
 
-    // Colonnes d'exercices : en-tête N1..N4, libellé de chaque ligne.
-    G.rangees.colonnes.forEach((col) => {
-        col.xCases.forEach((x, k) => {
-            textes.push(ligneTexte(x, G.enteteNiveauxY, 'N' + NIVEAUX_FICHE[k],
-                { taille: 2.3, gras: true, ancre: 'middle' }));
+    // Bloc du haut : le temps (minutes, dizaines puis unités de secondes).
+    if (avecTemps) {
+        textes.push(ligneTexte(G.haut.temps.etiquetteX, G.haut.yChiffres, 'MON TEMPS',
+            { taille: 2.5, gras: true, ancre: 'end' }));
+        for (let i = 0; i < NB_CHIFFRES; i++) {
+            textes.push(ligneTexte(G.haut.temps.x0 + i * G.pasX, G.haut.yChiffres, i,
+                { taille: 2.2, ancre: 'middle' }));
+        }
+        ['MINUTES', 'SEC. DIZ.', 'SEC. UNIT.'].forEach((label, r) => {
+            textes.push(ligneTexte(G.haut.temps.etiquetteX, G.haut.y0 + r * G.pasY + 0.9, label,
+                { taille: 2.3, gras: true, ancre: 'end' }));
         });
-        col.exercices.forEach((m, rang) => {
-            const y = G.rangees.y0 + rang * G.rangees.pas;
-            const mouvement = mouvements[m];
-            const brut = libelles
-                ? `${m + 1}. ${mouvement ? mouvement.label : '—'}`
-                : `EX ${m + 1}`;
-            textes.push(ligneTexte(col.etiquetteX, y + 0.9,
-                tronquer(brut, G.rangees.largeurLibelle, 2.5), { taille: 2.5, gras: true }));
+    }
+
+    // Légende des colonnes d'exercice (imprimée une fois pour toutes les lignes).
+    textes.push(ligneTexte(G.lignes.libelleX, G.legendeY, 'EXERCICE', { taille: 2.3, gras: true }));
+    textes.push(ligneTexte(51.2, G.legendeY, 'NIVEAU', { taille: 2.3, gras: true, ancre: 'middle' }));
+    textes.push(ligneTexte(ecrit ? REP_ECRITES.x[1] : 100.8, G.legendeY,
+        ecrit ? 'REP ÉCRITS (C · D · U)' : 'REP (centaines · dizaines · unités)',
+        { taille: 2.2, gras: true, ancre: 'middle' }));
+    textes.push(ligneTexte(166, G.legendeY, 'NO REP (0 à 9)', { taille: 2.2, gras: true, ancre: 'middle' }));
+
+    // Une ligne par exercice : libellé + chiffres au-dessus de chaque colonne.
+    exercices.forEach((mouvement, ligne) => {
+        const y = yLigne(ligne);
+        const brut = libelles ? `${ligne + 1}. ${mouvement.label}` : `EX ${ligne + 1}`;
+        textes.push(ligneTexte(G.lignes.libelleX, y + G.rangee1 + 0.9,
+            tronquer(brut, G.lignes.largeurLibelle, 2.5), { taille: 2.5, gras: true }));
+
+        NIVEAUX_FICHE.forEach((rang, k) => {
+            textes.push(ligneTexte(G.x.niveau[k], y, 'N' + rang, { taille: 2.1, ancre: 'middle' }));
         });
+        for (let i = 0; i < NB_CHIFFRES; i++) {
+            textes.push(ligneTexte(G.x.norep + i * G.pasX, y, i, { taille: 2.1, ancre: 'middle' }));
+        }
+        if (ecrit) {
+            // REP écrits : les trois cases manuscrites, avec leur libellé.
+            ['CENT.', 'DIZ.', 'UNIT.'].forEach((label, k) => {
+                textes.push(ligneTexte(REP_ECRITES.x[k], y + REP_ECRITES.etiquetteY, label,
+                    { taille: 1.8, gras: true, ancre: 'middle' }));
+            });
+            return;
+        }
+        for (let i = 0; i < NB_CENTAINES; i++) {
+            textes.push(ligneTexte(G.x.centaines[i], y, i, { taille: 2.1, ancre: 'middle' }));
+        }
+        for (let i = 0; i < NB_CHIFFRES; i++) {
+            const x = G.x.dizaines + i * G.pasX;
+            textes.push(ligneTexte(x, y, i, { taille: 2.1, ancre: 'middle' }));
+            textes.push(ligneTexte(x, y + G.chiffres2, i, { taille: 2.1, ancre: 'middle' }));
+        }
     });
 
-    return MARQUEURS_ZONE.map(marqueurSvg).join('') + boites + textes.join('');
+    // Bande de référence (REP écrits) : consigne d'écriture + numéro sous
+    // chaque case (les modèles gris sont déjà dans les cases).
+    if (ecrit) {
+        textes.push(ligneTexte(105, BANDE_REFERENCE.titreY,
+            'MES CHIFFRES — repasse les modèles gris au feutre noir (0 barré · 7 barré · 1 à crochet)',
+            { taille: 2.1, gras: true, ancre: 'middle' }));
+        for (let i = 0; i < BANDE_REFERENCE.nb; i++) {
+            textes.push(ligneTexte(BANDE_REFERENCE.x0 + i * BANDE_REFERENCE.pas, BANDE_REFERENCE.chiffreY,
+                i, { taille: 2.2, gras: true, ancre: 'middle' }));
+        }
+    }
+
+    return MARQUEURS_ZONE.map(marqueurSvg).join('') + boites + casesEcritesSvg + textes.join('');
 }
 
 /**
  * Construit l'imprimé de la fiche : un SVG autonome, au format A4 exact
- * (210 × 297 mm), en noir sur blanc (aucun gris : seuillage robuste).
- * La page porte TROIS zones identiques (une par trio) ; recto/verso = deux
- * pages, soit six zones.
- * L'index des exercices suit l'ordre de la config : l'index lu sur la fiche
- * correspond donc toujours au même contrat.
- * @param {{config?:object, libelles?:boolean}} [options] - libelles=false : n'imprime que « EX 1 … EX 9 »
+ * (210 × 297 mm). Cases à cocher, marqueurs et textes en noir ; en mode
+ * « REP écrits », les cases manuscrites et leurs modèles sont en GRIS CLAIR
+ * (`GRIS_CADRE`), volontairement sous le seuil d'encre de la lecture — seul
+ * le feutre noir de l'élève est lu.
+ * La page porte DEUX bandes identiques : la feuille se coupe au milieu, une
+ * demi-feuille par athlète. Aucun publipostage : le numéro de l'athlète se
+ * coche sur la fiche.
+ * L'index des exercices suit `exercicesLecon(config)` : la ligne lue sur la
+ * fiche correspond donc toujours au même contrat.
+ * @param {{config?:object, libelles?:boolean}} [options] - libelles=false : n'imprime que « EX 1 … »
  * @returns {string} balise <svg>…</svg>
  */
 export function genererFicheSvg({ config, libelles = true } = {}) {
-    const contenu = zoneSvg({ mouvements: mouvementsFiche(config), libelles });
+    const cfg = config || construireConfigContratsDefaut();
+    const contenu = zoneSvg({ config: cfg, libelles });
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${FICHE.largeur}mm" height="${FICHE.hauteur}mm"`
         + ` viewBox="0 0 ${FICHE.largeur} ${FICHE.hauteur}" font-family="Arial, Helvetica, sans-serif" fill="#000000">`
         + `<rect width="${FICHE.largeur}" height="${FICHE.hauteur}" fill="#ffffff"/>`
         + ZONE.ys.map(y => `<g transform="translate(0 ${nombre(y)})">${contenu}</g>`).join('')
         + '</svg>';
 }
+
+
+
+
+
+
+
+
+

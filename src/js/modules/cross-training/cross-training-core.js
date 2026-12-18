@@ -39,9 +39,13 @@ export function scoreChaine(evs, contrats) {
 }
 
 // Évaluation normalisée d'une progression « niveau » (athlète, juge, prépa).
-export function evaluationNiveau({ code, role, contrat, rang, seance, timestamp }) {
+// `reps`, `norep` et `temps` (format interne « mmss ») sont FACULTATIFS : la
+// fiche papier « par leçon » les lit sur la même ligne que le niveau ; la
+// saisie au pavé les laisse de côté (champs absents). `norep` garde
+// l'orthographe de `evaluationWod` (clé persistée dans Firebase).
+export function evaluationNiveau({ code, role, contrat, rang, seance, timestamp, reps, norep, temps }) {
     const rangNum = Math.min(RANG_MAX, Math.max(1, parseInt(rang, 10) || 1));
-    return {
+    const ev = {
         code: String(code || ''),
         role: String(role || ''),
         contrat: String(contrat || ''),
@@ -51,6 +55,16 @@ export function evaluationNiveau({ code, role, contrat, rang, seance, timestamp 
         seance: parseInt(seance, 10) || 1,
         timestamp: timestamp || Date.now()
     };
+    const mesure = (valeur) => (valeur !== undefined && valeur !== null && valeur !== ''
+        ? Math.max(0, parseInt(valeur, 10) || 0)
+        : null);
+    const r = mesure(reps);
+    if (r !== null) ev.reps = r;
+    const n = mesure(norep);
+    if (n !== null) ev.norep = n;
+    const t = mesure(temps);
+    if (t !== null) ev.temps = t;
+    return ev;
 }
 
 // ============================================================

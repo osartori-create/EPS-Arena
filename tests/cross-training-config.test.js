@@ -13,7 +13,7 @@ import {
     construireConfigContratsDefaut,
     normaliserConfigContrats,
     BAREME_REPS, BAREME_TEMPS, BAREME_NIVEAUX, BAREME_NOREP,
-    PALIERS_JUGE, PALIERS_PREPA, vignetteMouvement
+    PALIERS_JUGE, PALIERS_PREPA, vignetteMouvement, NB_EXERCICES_FICHE
 } from '../src/js/modules/cross-training/cross-training-config.js';
 
 const cfg = construireConfigContratsDefaut();
@@ -126,6 +126,65 @@ test('normaliserConfigContrats purge les émoticônes héritées des anciennes c
         (r.contrats || []).forEach(c => {
             assert.equal('emoji' in c, false, `${c.id} : champ emoji retiré`);
         });
+    });
+});
+
+test('la config par défaut porte le bloc « fiche » de la leçon (4 exercices, temps imprimé, REP écrits)', () => {
+    assert.equal(NB_EXERCICES_FICHE, 4);
+    assert.equal(cfg.fiche.temps, true);
+    assert.deepEqual(cfg.fiche.exercices,
+        ['jumping-jack', 'mountain-climber', 'air-squat', 'lunges']);
+    // Le champ REP est ÉCRIT À LA MAIN par défaut (3 cases + bande de référence) ;
+    // 'cases' rétablit les cases à cocher centaines / dizaines / unités.
+    assert.equal(cfg.fiche.reps, 'ecrit');
+});
+
+test('normaliserConfigContrats crée et répare le bloc « fiche »', () => {
+    // Config d'avant la fiche par leçon : pas de bloc « fiche » → les 4
+    // premiers mouvements et le temps imprimé.
+    const ancienne = construireConfigContratsDefaut();
+    delete ancienne.fiche;
+    const n1 = normaliserConfigContrats(ancienne);
+    assert.equal(n1.fiche.temps, true);
+    assert.deepEqual(n1.fiche.exercices,
+        ['jumping-jack', 'mountain-climber', 'air-squat', 'lunges']);
+
+    // Id supprimé, plus de 4 exercices : on écarte l'inconnu et on borne à 4.
+    const cfg2 = construireConfigContratsDefaut();
+    cfg2.fiche = { exercices: ['plank', 'disparu', 'burpees', 'crunch', 'push-up', 'superman'], temps: false };
+    const n2 = normaliserConfigContrats(cfg2);
+    assert.deepEqual(n2.fiche.exercices, ['plank', 'burpees', 'crunch', 'push-up']);
+    assert.equal(n2.fiche.temps, false);
+
+    // Sélection vide ou invalide : les 4 premiers mouvements ; temps normalisé.
+    const cfg3 = construireConfigContratsDefaut();
+    cfg3.fiche = { exercices: ['disparu'], temps: 'oui' };
+    const n3 = normaliserConfigContrats(cfg3);
+    assert.deepEqual(n3.fiche.exercices,
+        ['jumping-jack', 'mountain-climber', 'air-squat', 'lunges']);
+    assert.equal(n3.fiche.temps, true);
+
+    // Les mouvements complétés à la lecture (Burpees) restent sélectionnables.
+    const ancienne2 = construireConfigContratsDefaut();
+    const athlete = ancienne2.roles.find(r => r.id === 'athlete');
+    athlete.contrats = athlete.contrats.filter(c => c.id !== 'burpees');
+    ancienne2.fiche = { exercices: ['burpees'], temps: true };
+    const n4 = normaliserConfigContrats(ancienne2);
+    assert.deepEqual(n4.fiche.exercices, ['burpees']);
+    // Config d'avant l'écriture manuscrite : le mode « écrit » est ajouté.
+    assert.equal(n4.fiche.reps, 'ecrit');
+});
+
+test('normaliserConfigContrats : le mode REP « cases » est conservé, le reste retombe sur « écrit »', () => {
+    const a = construireConfigContratsDefaut();
+    a.fiche.reps = 'cases';
+    assert.equal(normaliserConfigContrats(a).fiche.reps, 'cases');
+
+    ['ecrit', 'cases', '', null, 'manuscrit'].forEach((valeur) => {
+        const c = construireConfigContratsDefaut();
+        c.fiche.reps = valeur;
+        const attendu = valeur === 'cases' ? 'cases' : 'ecrit';
+        assert.equal(normaliserConfigContrats(c).fiche.reps, attendu, `valeur ${JSON.stringify(valeur)}`);
     });
 });
 

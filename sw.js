@@ -76,7 +76,23 @@
 // croix de sortie apparaît sur le kiosk en mode « application installée ».
 // Un cache v16 servirait l'ancien format à une seule zone : la fiche imprimée
 // ne serait pas relue.
-const CACHE = 'eps-arena-contrats-v17';
+// v18 : fiche Cross Training PAR LEÇON — une page A4 porte DEUX bandes
+// identiques (210 × 148,5 mm, la feuille se coupe en deux), chacune avec le
+// numéro, le temps du WOD et une ligne par exercice de la leçon (niveau,
+// REP 0-199, NO REP 0-9). La lecture compte la FRACTION de points sombres
+// d'une case (une croix est acceptée), config.js gagne `fiche`, le kiosk
+// envoie reps/norep/temps, et l'onglet Config choisit les exercices de la
+// leçon. Un cache v17 servirait l'ancien format à trois zones : la fiche
+// imprimée ne serait pas relue.
+// v19 : REP ÉCRITS À LA MAIN sur la fiche Cross Training — trois cases de
+// 10 mm par exercice + bande de référence « MES CHIFFRES » (modèles gris
+// 0 barré · 1 à crochet · 7 barré), lues par cross-training-chiffres.js
+// (gabarits = les chiffres écrits par l'élève, modèles imprimés en secours ;
+// aucun fichier de poids à télécharger). `config.fiche.reps` choisit « écrit »
+// (défaut) ou « cases » ; l'écran de scan fait corriger les REP douteux.
+// Un cache v18 servirait une fiche et un scan sans ces cases écrites : la
+// fiche imprimée ne serait pas relue.
+const CACHE = 'eps-arena-contrats-v19';
 // Coque de secours par page kiosk : la page elle-même, rejouée hors ligne.
 // `eleve.html` n'a pas de coque dédiée (il a sa propre page).
 const COQUE_PAR_PAGE = {
