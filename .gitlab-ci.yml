@@ -28,7 +28,7 @@ pages:
     # Module Contrats escalade « deux vitesses » : le kiosk élève et le
     # téléphone veilleur doivent être servis depuis la MÊME origine que sw.js
     # (portée racine), sinon le QR n'est pas scannable et l'offline est mort.
-    - cp contrats.html contrats-eleve.html contrats-veilleur.html gym-contrats.html gym-contrats-eleve.html sw.js public/
+    - cp contrats.html contrats-eleve.html contrats-veilleur.html gym-contrats.html gym-contrats-eleve.html cross-training.html cross-training-eleve.html sw.js public/
     # Règles de sécurité : publiées pour consultation, jamais chargées par l'app.
     # (Elles se collent dans la console Firebase — voir AUTH_ENSEIGNANT.md.)
     - cp database.rules.json database.rules.etape1.json AUTH_ENSEIGNANT.md public/

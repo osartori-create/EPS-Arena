@@ -44,6 +44,7 @@ import '../../modules/escalade/escalade-prof.js';
 import '../../modules/danse/danse-prof.js';
 import '../../modules/acrosport/acrosport-prof.js';
 import '../../modules/gym/gym-contrats-prof.js';
+import '../../modules/cross-training/cross-training-prof.js';
 import '../../modules/multi/multi-prof.js';
 import '../../modules/co/co-prof.js';
 import '../../modules/relais/index.js';
@@ -212,7 +213,7 @@ window.switchDiscipline = async function(disc) {
         'viewMultiSettings', 'viewCOSettings', 'viewEscaladeSettings',
         'viewBadmintonSettings', 'viewArcathlonSettings', 'viewEvaluationSettings',
         'viewTournoiSettings', 'viewNatationSettings', 'viewRelaisSettings',
-        'viewDemiFondSettings', 'viewPPGSettings', 'viewDanseSettings', 'viewAcrosportSettings', 'viewGymSettings'
+        'viewDemiFondSettings', 'viewPPGSettings', 'viewDanseSettings', 'viewAcrosportSettings', 'viewGymSettings', 'viewCrossTrainingSettings'
     ];
     allViews.forEach(id => {
         const el = document.getElementById(id);
@@ -248,7 +249,8 @@ window.switchDiscipline = async function(disc) {
         'ppg': 'viewPPGSettings',
         'danse': 'viewDanseSettings',
         'acrosport': 'viewAcrosportSettings',
-        'gym': 'viewGymSettings'
+        'gym': 'viewGymSettings',
+        'cross-training': 'viewCrossTrainingSettings'
     };
     const targetId = viewMap[disc];
     if (targetId) {
@@ -304,6 +306,12 @@ window.switchDiscipline = async function(disc) {
             const classe = document.getElementById('selectClasse').value;
             gymModule.initProf(classe);
         }
+    } else if (disc === 'cross-training') {
+        const ctModule = getModule('cross-training');
+        if (ctModule?.initProf) {
+            const classe = document.getElementById('selectClasse').value;
+            ctModule.initProf(classe);
+        }
     } else if (disc === 'badminton') {
         try {
             initBadmintonInterface();
@@ -330,7 +338,7 @@ window.switchDiscipline = async function(disc) {
     }
 
     // ✅ ÉTAPE 5 : mettre à jour les boutons de discipline
-    const btnIds = ['multi', 'co', 'escalade', 'acrosport', 'badminton', 'arcathlon', 'evaluation', 'tournoi', 'natation', 'relais', 'demi-fond', 'ppg', 'danse'];
+    const btnIds = ['multi', 'co', 'escalade', 'acrosport', 'badminton', 'arcathlon', 'evaluation', 'tournoi', 'natation', 'relais', 'demi-fond', 'ppg', 'danse', 'gym', 'cross-training'];
     btnIds.forEach(id => {
         const btn = document.getElementById(`btnDisc-${id}`);
         if (btn) {
@@ -456,7 +464,7 @@ window.switchDiscipline = async function(disc) {
     'viewMultiSettings', 'viewCOSettings', 'viewEscaladeSettings',
     'viewBadmintonSettings', 'viewArcathlonSettings', 'viewEvaluationSettings',
     'viewTournoiSettings', 'viewNatationSettings', 'viewRelaisSettings',
-    'viewPPGSettings', 'viewDanseSettings', 'viewAcrosportSettings', 'viewGymSettings'
+    'viewPPGSettings', 'viewDanseSettings', 'viewAcrosportSettings', 'viewGymSettings', 'viewCrossTrainingSettings'
 ];
         settingsViews.forEach(id => {
             const el = document.getElementById(id);
@@ -495,7 +503,8 @@ window.switchDiscipline = async function(disc) {
     'ppg': 'viewPPGSettings',
     'danse': 'viewDanseSettings',
     'acrosport': 'viewAcrosportSettings',
-    'gym': 'viewGymSettings'
+    'gym': 'viewGymSettings',
+    'cross-training': 'viewCrossTrainingSettings'
 };
             const targetId = map[disc];
             if (targetId) {
@@ -631,6 +640,11 @@ window.switchDiscipline = async function(disc) {
                     const conteneur = document.getElementById('live-content');
                     return import('../../modules/gym/gym-contrats-live.js').then(m => m.renderContratsLive(conteneur, classe));
                 },
+                'cross-training': () => {
+                    const classe = document.getElementById('selectClasse')?.value;
+                    const conteneur = document.getElementById('live-content');
+                    return import('../../modules/cross-training/cross-training-live.js').then(m => m.renderContratsLive(conteneur, classe));
+                },
                 'tournoi': () => {
     // Lit la variante active dans la config puis charge le bon module Live
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
@@ -704,6 +718,11 @@ window.switchDiscipline = async function(disc) {
                             const classe = document.getElementById('selectClasse')?.value;
                             const conteneur = document.getElementById('tvGlobe');
                             return import('../../modules/gym/gym-contrats-tv.js').then(m => m.renderContratsTV(conteneur, classe));
+                        },
+                        'cross-training': () => {
+                            const classe = document.getElementById('selectClasse')?.value;
+                            const conteneur = document.getElementById('tvGlobe');
+                            return import('../../modules/cross-training/cross-training-tv.js').then(m => m.renderContratsTV(conteneur, classe));
                         },
                         'tournoi': () => {
     const profCode = localStorage.getItem('eps_arena_profCode') || 'DEFAULT';
@@ -798,6 +817,13 @@ window.switchDiscipline = async function(disc) {
                     throw new Error('Module Gym non chargé.');
                 }
                 await gymModule.transmettre(activeClasse);
+            },
+            'cross-training': async () => {
+                const ctModule = getModule('cross-training');
+                if (!ctModule?.transmettre) {
+                    throw new Error('Module Cross Training non chargé.');
+                }
+                await ctModule.transmettre(activeClasse);
             },
             'multi': async () => {
                 const multiModule = getModule('multi');

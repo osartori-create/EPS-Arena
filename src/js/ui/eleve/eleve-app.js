@@ -28,6 +28,7 @@ import { initDemiFondKiosk, cleanupDemiFondKiosk } from '../../modules/demi-fond
 import { initSuiviKiosk, cleanupSuiviKiosk } from '../../modules/escalade/escalade-voies-kiosk.js';
 import { initContratsKiosk, cleanupContratsKiosk } from '../../modules/escalade/escalade-contrats-kiosk.js';
 import { initContratsKiosk as initGymContratsKiosk, cleanupContratsKiosk as cleanupGymContratsKiosk } from '../../modules/gym/gym-contrats-kiosk.js';
+import { initContratsKiosk as initCrossTrainingKiosk } from '../../modules/cross-training/cross-training-kiosk.js';
 import { initAcrosportKiosk, cleanupAcrosportKiosk } from '../../modules/acrosport/acrosport-kiosk.js';
 import { initDanseKiosk, cleanupDanseKiosk } from '../../modules/danse/danse-kiosk.js';
 import { afficherPaveCode } from './saisie-code-kiosk.js';
@@ -69,6 +70,7 @@ const demiFondModule = document.getElementById('demi-fond-module');
 const suiviModule = document.getElementById('suivi-module');
 const contratsModule = document.getElementById('contrats-module');
 const gymContratsModule = document.getElementById('gym-contrats-module');
+const crossTrainingModule = document.getElementById('cross-training-module');
 const acrosportModule = document.getElementById('acrosport-module');
 const danseModule = document.getElementById('danse-module');
 const codeInfo = document.getElementById('code-info');
@@ -218,6 +220,10 @@ export async function initApp() {
     console.log('[eleve] Activité Gym – Contrats détectée');
     masquerElementsCO();
     showLoginGym();
+} else if (config.activite === 'cross-training') {
+    console.log('[eleve] Activité Cross Training – Contrats détectée');
+    masquerElementsCO();
+    showLoginCrossTraining();
 } else if (config.activite === 'danse') {
     console.log('[eleve] Activité Danse détectée');
     masquerElementsCO();
@@ -386,7 +392,7 @@ function masquerTousLesModules() {
     // écrasée par le style inline et l'écran reste visible (empilement).
     [
         'orientshow-module', 'co-module', 'natation-module', 'relais-module',
-        'grilles-module', 'suivi-module', 'contrats-module', 'gym-contrats-module', 'acrosport-module', 'danse-module', 'atelier-module',
+        'grilles-module', 'suivi-module', 'contrats-module', 'gym-contrats-module', 'cross-training-module', 'acrosport-module', 'danse-module', 'atelier-module',
         'demi-fond-module', 'ppg-module', 'bloc-kiosk-container'
     ].forEach(id => {
         const el = document.getElementById(id);
@@ -926,6 +932,28 @@ function showLoginGym() {
         initGymContratsKiosk(selectedClass);
     } else {
         console.error('[eleve] Conteneur gym-contrats-module introuvable !');
+    }
+
+    masquerElementsCO();
+}
+
+// ============================================================
+// SPÉCIAL CROSS TRAINING – CONTRATS
+// ============================================================
+function showLoginCrossTraining() {
+    loginScreen.classList.add('hidden');
+    activityScreen.classList.remove('hidden');
+    waitingScreen.classList.add('hidden');
+
+    setContainerWidth(true);
+    masquerTousLesModules();
+
+    if (crossTrainingModule) {
+        crossTrainingModule.classList.remove('hidden');
+        crossTrainingModule.style.display = 'block';
+        initCrossTrainingKiosk(selectedClass);
+    } else {
+        console.error('[eleve] Conteneur cross-training-module introuvable !');
     }
 
     masquerElementsCO();

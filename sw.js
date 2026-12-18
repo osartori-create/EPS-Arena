@@ -59,13 +59,20 @@
 // « importing a module script failed » sur les appareils dont le cache est
 // périmé. La purge du cache ne touche NI localStorage (classes/élèves) NI
 // IndexedDB (photos).
-const CACHE = 'eps-arena-contrats-v13';
+// v14 : module « Cross Training – Contrats » — page kiosk
+// `cross-training-eleve.html`. Un cache v13 ne connaîtrait pas cette page.
+// v15 : les mouvements du Cross Training ont des VIGNETTES (découpes du poster
+// des 9 mouvements, `assets/cross-training/vignettes`) précachées à côté de
+// celles de la gym. Un cache v14 les demanderait au réseau : hors ligne, le
+// kiosk retomberait sur l'émoticône de repli.
+const CACHE = 'eps-arena-contrats-v15';
 // Coque de secours par page kiosk : la page elle-même, rejouée hors ligne.
 // `eleve.html` n'a pas de coque dédiée (il a sa propre page).
 const COQUE_PAR_PAGE = {
     'contrats-eleve.html': './contrats-eleve.html',
     'contrats-veilleur.html': './contrats-veilleur.html',
-    'gym-contrats-eleve.html': './gym-contrats-eleve.html'
+    'gym-contrats-eleve.html': './gym-contrats-eleve.html',
+    'cross-training-eleve.html': './cross-training-eleve.html'
 };
 
 // Pages kiosk : les seules interceptées en navigation, donc les seules à
@@ -74,7 +81,7 @@ const COQUE_PAR_PAGE = {
 // le service worker, il comptait donc sur celui-ci pour tenir sans réseau.
 // contrats.html, maitre.html, index.html et gym-contrats.html n'y figurent pas
 // exprès : ce sont des postes de travail, ils exigent le réseau.
-const PAGES_KIOSK = ['contrats-eleve.html', 'contrats-veilleur.html', 'gym-contrats-eleve.html', 'eleve.html'];
+const PAGES_KIOSK = ['contrats-eleve.html', 'contrats-veilleur.html', 'gym-contrats-eleve.html', 'cross-training-eleve.html', 'eleve.html'];
 
 // Vignettes du module Gym – Contrats : précachées pour que le gymnase soit
 // utilisable hors ligne dès la première séance (un élève doit voir l'élément
@@ -82,12 +89,17 @@ const PAGES_KIOSK = ['contrats-eleve.html', 'contrats-veilleur.html', 'gym-contr
 const VIGNETTES_GYM = ['roulade_avt', 'roulade_arr', 'sauter', 'sauter_tourner', 'roue', 'equilibre']
     .flatMap(f => [1, 2, 3, 4].map(n => `./assets/gym/niveaux/${f}-${n}.jpg`));
 
+// Vignettes du module Cross Training : une par mouvement (découpes du poster
+// des 9 mouvements). Précachées pour les mêmes raisons que celles de la gym.
+const VIGNETTES_CROSS = ['jumping-jack', 'mountain-climber', 'air-squat', 'lunges', 'plank',
+    'superman', 'push-up', 'crunch', 'burpees'].map(m => `./assets/cross-training/vignettes/${m}.jpg`);
+
 self.addEventListener('install', (event) => {
     event.waitUntil((async () => {
         const cache = await caches.open(CACHE);
         // Précache « au mieux » : un fichier absent ne doit pas empêcher
         // l'installation du service worker.
-        const pages = [...new Set([...Object.values(COQUE_PAR_PAGE), ...PAGES_KIOSK.map((page) => `./${page}`), ...VIGNETTES_GYM])];
+        const pages = [...new Set([...Object.values(COQUE_PAR_PAGE), ...PAGES_KIOSK.map((page) => `./${page}`), ...VIGNETTES_GYM, ...VIGNETTES_CROSS])];
         await Promise.allSettled(pages.map((url) => cache.add(url)));
         await self.skipWaiting();
     })());

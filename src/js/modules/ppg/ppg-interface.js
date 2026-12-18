@@ -6,16 +6,19 @@ import { getPhotoUrl, getExistingEleves } from '../../services/admin-service.js'
 import { getCurrentClasse } from '../../core/live-engine.js';
 import {
     BIBLIOTHEQUE_DEFAUT, fusionnerBibliotheque,
-    calculerPoints, agregerSeance, trierClassement, getMedaille
+    calculerPoints, agregerSeance, trierClassement, getMedaille,
+    calculerProgression, getAtelierById
 } from './ppg-core.js';
 
 let currentClasse = '';
 let currentEleves = [];
 let currentBibliotheque = [];
 let currentSeance = null;         // { ateliers: ['corde','pompes','gainage'], date, timestamp }
+let currentSeances = {};          // { date: { ateliers, timestamp } } — toutes les dates (onglet Suivi)
 let currentObservations = {};     // { date: { code: { corde:{...}, ... } } }
 let currentConfig = {};
 let unsubs = [];
+let onglet = 'config';            // 'config' | 'suivi'
 
 // ============================================================
 // UTILITAIRES
@@ -61,7 +64,9 @@ export function initPPGInterface() {
 
     const basePath = getPPGBasePath(currentClasse);
     const configRef = ref(db, `${basePath}/config`);
-    const seanceRef = ref(db, `${basePath}/seance/${getTodayDate()}`);
+    // Toutes les séances (et pas seulement celle du jour) : l'onglet « Suivi »
+    // affiche la progression sur l'ensemble des séances enregistrées.
+    const seancesRef = ref(db, `${basePath}/seance`);
     const obsRef = ref(db, `${basePath}/observations`);
 
     unsubs.push(onValue(configRef, snap => {
@@ -69,8 +74,9 @@ export function initPPGInterface() {
         currentBibliotheque = fusionnerBibliotheque(currentConfig.ateliers);
         rendre();
     }));
-    unsubs.push(onValue(seanceRef, snap => {
-        currentSeance = snap.val();
+    unsubs.push(onValue(seancesRef, snap => {
+        currentSeances = snap.val() || {};
+        currentSeance = currentSeances[getTodayDate()] || null;
         rendre();
     }));
     unsubs.push(onValue(obsRef, snap => {
@@ -111,6 +117,21 @@ function rendre() {
     }
 
     let html = '';
+
+    // Onglets : ⚙️ Séance (config + résultats du jour) / 📊 Suivi (progression).
+    html += `
+        <div class="flex gap-2 mb-4 flex-wrap">
+            <button onclick="window.ppgOnglet('config')" class="${onglet === 'config' ? 'bg-blue-600' : 'bg-slate-700'} px-4 py-2 rounded-xl font-black text-xs text-white active:scale-95">⚙️ Séance</button>
+            <button onclick="window.ppgOnglet('suivi')" class="${onglet === 'suivi' ? 'bg-blue-600' : 'bg-slate-700'} px-4 py-2 rounded-xl font-black text-xs text-white active:scale-95">📊 Suivi</button>
+        </div>
+    `;
+
+    if (onglet === 'suivi') {
+        html += `<div id="ppg-suivi" class="space-y-2"></div>`;
+        container.innerHTML = html;
+        rendreSuivi();
+        return;
+    }
 
     // ── Bloc 1 : configuration de la séance du jour ──
     html += `
@@ -289,6 +310,115 @@ window.ppgFiltreAtelier = function(id) {
     });
     rendreClassement(id);
 };
+
+window.ppgOnglet = function(nom) {
+    onglet = (nom === 'suivi' || nom === 'config') ? nom : 'config';
+    rendre();
+};
+
+// ============================================================
+// ONGLET SUIVI — progression par élève (toutes séances)
+// ============================================================
+function flecheTendance(tendance) {
+    if (tendance === 'hausse') return '📈';
+    if (tendance === 'baisse') return '📉';
+    if (tendance === 'nouveau') return '🆕';
+    return '➡️';
+}
+
+function calculerHistoriqueEleve(code) {
+    const dates = Object.keys(currentObservations).sort();
+    const lignes = [];
+    let prevTotal = null;
+    dates.forEach(date => {
+        const obs = (currentObservations[date] || {})[String(code)];
+        if (!obs) return;
+        const seance = currentSeances[date];
+        if (!seance || !Array.isArray(seance.ateliers) || seance.ateliers.length === 0) return;
+        const ateliers = seance.ateliers
+            .map(id => getAtelierById(id, currentBibliotheque))
+            .filter(Boolean);
+        const agg = agregerSeance(obs, ateliers);
+        const prog = calculerProgression(agg.totalPts, prevTotal);
+        prevTotal = agg.totalPts;
+        const dateStr = new Date(date + 'T00:00:00').toLocaleDateString('fr-FR', {
+            weekday: 'short', day: '2-digit', month: 'short'
+        });
+        lignes.push({ date, dateStr, total: agg.totalPts, prog });
+    });
+    return lignes;
+}
+
+async function rendreSuivi() {
+    const container = document.getElementById('ppg-suivi');
+    if (!container) return;
+
+    const elevesMap = elevesParCode(currentEleves);
+    const elevesTries = Object.values(elevesMap).sort((a, b) =>
+        (a.nom || '').localeCompare(b.nom || '') || (a.prenom || '').localeCompare(b.prenom || '')
+    );
+
+    if (elevesTries.length === 0) {
+        container.innerHTML = '<p class="text-xs text-slate-500">Aucun élève dans cette classe.</p>';
+        return;
+    }
+
+    let html = '';
+    for (const eleve of elevesTries) {
+        const code = String(eleve.codeAutoEval);
+        const lignes = calculerHistoriqueEleve(code);
+        const nbSeances = lignes.length;
+        const dernier = lignes[lignes.length - 1] || null;
+
+        let recap = '<span class="text-xs text-slate-500 italic">Aucune donnée</span>';
+        if (dernier) {
+            const fleche = flecheTendance(dernier.prog.tendance);
+            const delta = dernier.prog.deltaPts !== null
+                ? (dernier.prog.deltaPts > 0 ? `+${dernier.prog.deltaPts}` : `${dernier.prog.deltaPts}`)
+                : '';
+            const couleur = dernier.prog.tendance === 'baisse' ? 'text-red-400' : 'text-emerald-400';
+            recap = `<span class="font-black ${couleur}">${dernier.total} pts</span>
+                     <span class="text-[10px] text-slate-400">${fleche} ${delta}</span>`;
+        }
+
+        const photo = await getPhotoUrl(eleve.id);
+        const photoHtml = photo
+            ? `<img src="${photo}" class="w-12 h-12 rounded-full object-cover border-2 border-slate-600">`
+            : `<div class="w-12 h-12 rounded-full bg-slate-700 flex items-center justify-center text-xl">👤</div>`;
+
+        const historiqueHtml = lignes.length > 0
+            ? `<div class="space-y-1">${lignes.slice(-15).map(l => {
+                const delta = l.prog.deltaPts !== null
+                    ? (l.prog.deltaPts > 0 ? `+${l.prog.deltaPts}` : `${l.prog.deltaPts}`)
+                    : '';
+                const couleur = l.prog.tendance === 'hausse' ? 'text-emerald-400' : l.prog.tendance === 'baisse' ? 'text-red-400' : 'text-slate-500';
+                return `
+                    <div class="flex items-center gap-2 text-xs">
+                        <span class="min-w-[96px] text-slate-400">${l.dateStr}</span>
+                        <span class="font-black text-white">${l.total} pts</span>
+                        <span class="text-[10px] ${couleur}">${flecheTendance(l.prog.tendance)} ${delta}</span>
+                    </div>
+                `;
+            }).join('')}</div>`
+            : '<p class="text-xs text-slate-500 italic">Aucune séance enregistrée.</p>';
+
+        html += `
+            <div class="bg-slate-900 p-3 rounded-xl border border-slate-700">
+                <div class="flex items-center gap-3">
+                    ${photoHtml}
+                    <div class="flex-1 min-w-0">
+                        <div class="font-bold text-white text-sm truncate">${eleve.prenom} ${eleve.nom}</div>
+                        <div class="text-[10px] text-slate-500">#${code} · ${nbSeances} séance(s)</div>
+                    </div>
+                    <div class="text-right">${recap}</div>
+                </div>
+                <div class="mt-2 pt-2 border-t border-slate-700/60">${historiqueHtml}</div>
+            </div>
+        `;
+    }
+
+    container.innerHTML = html;
+}
 
 // ============================================================
 // ACTIONS PROF

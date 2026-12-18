@@ -60,3 +60,5 @@ bodychart.jpg
 !assets/contrats/*.png
 # Exception : vignettes de niveaux du module Gym – Contrats (découpées des posters)
 !assets/gym/niveaux/*.jpg
+# Exception : vignettes des mouvements du module Cross Training (découpées du poster)
+!assets/cross-training/vignettes/*.jpg
