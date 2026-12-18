@@ -1,31 +1,49 @@
 // src/js/modules/cross-training/cross-training-scan.js
 // Lecture de la fiche papier « à cases » par la caméra du kiosk élève.
 //
-// Réutilise les briques déjà embarquées : getUserMedia (caméra arrière) et le
-// détecteur ArUco js-aruco (libs/cv.js + libs/aruco.js, les mêmes que le
-// module Scan Caméra). Le redressement et la lecture des cases sont faits par
-// cross-training-fiche.js (pur, testé en Node).
+// La feuille A4 porte TROIS zones « athlète » identiques : on en cadre UNE
+// seule à la fois. Réutilise les briques déjà embarquées : getUserMedia
+// (caméra arrière) et le détecteur ArUco js-aruco (libs/cv.js + libs/aruco.js,
+// les mêmes que le module Scan Caméra). Le redressement et la lecture des
+// cases sont faits par cross-training-fiche.js (pur, testé en Node).
 //
 // Garde-fous : la lecture ne part qu'après CONFIANCE trames consécutives
-// identiques, puis l'élève VOIT le récapitulatif (« Numéro 23 · ATHLÈTE ·
-// Air Squat · N2 ») et valide. Une lecture douteuse (deux cases dans une même
-// ligne, cadrage incomplet) est refusée avec une explication.
+// identiques, puis l'élève VOIT le récapitulatif (« Numéro 23 · 3 niveaux :
+// EX 1 N2 · EX 5 N3 · EX 9 N1 ») et valide. Une lecture douteuse (deux cases
+// dans une même ligne, deux zones visibles, cadrage incomplet) est refusée
+// avec une explication.
 //
 // RGPD inchangé : l'image ne quitte jamais la tablette ; seul le numéro
 // personnel part (via le kiosk, comme la saisie au pavé).
 
-import { FICHE, lireFiche, decrireFiche, centreDiagonales, appliquerHomographie } from './cross-training-fiche.js';
+import { ZONE, lireFiche, decrireFiche, centreDiagonales, appliquerHomographie } from './cross-training-fiche.js';
 
 const LARGEUR_MAX = 640; // largeur maximale de l'image analysée (performance)
 const CONFIANCE = 5;     // trames consécutives avec la même lecture
 
+// La zone doit occuper les trois quarts de la largeur de l'image au moins :
+// le détecteur js-aruco n'accepte un marqueur que si son contour est assez
+// long (≥ 20 % de la largeur du cadre), soit un marqueur de ~37 px sur 640.
+// D'où le « bien remplie dans l'image » : on approche la tablette de la zone
+// plutôt que de photographier toute la feuille de loin.
+const CONSIGNE = 'Cadre UNE seule zone, bien remplie dans l’image : ses 4 coins doivent être visibles.';
+
 const MESSAGES = {
-    cadrage: 'Cadre la fiche entière : les 4 coins doivent être visibles.',
+    cadrage: CONSIGNE,
+    plusieurs: 'Plusieurs zones visibles : approche la tablette d’UNE seule zone.',
     numero: 'Numéro : colorie UNE seule dizaine et UNE seule unité.',
-    role: 'Rôle : colorie UNE seule case (athlète, juge ou prépa).',
-    mouvement: 'Mouvement : colorie UNE seule case (athlète) — aucune pour juge / prépa.',
-    niveau: 'Niveau : colorie UNE seule case (N1 à N4).'
+    ligne: 'Une seule case par exercice : reprends la fiche.',
+    aucune: 'Aucune validation lue : colorie le niveau réussi d’au moins un exercice.',
+    mouvement: 'Exercice hors maquette : vérifie la fiche.'
 };
+
+function messageErreur(resultat) {
+    if (!resultat) return CONSIGNE;
+    if (resultat.motif === 'ligne' && resultat.ligne) {
+        return `Exercice ${resultat.ligne} : colorie UNE seule case niveau (pas deux).`;
+    }
+    return MESSAGES[resultat.motif] || CONSIGNE;
+}
 
 let etat = null;
 
@@ -68,7 +86,8 @@ export function ouvrirScanFiche({ config = null, onValider = null, onAnnuler = n
             <div data-ct-scan="recap" style="display:none;background:#ffffff;border-radius:18px;padding:16px;text-align:center">
                 <p style="margin:0 0 4px;color:#64748b;font-size:11px;font-weight:900;text-transform:uppercase">Fiche lue — vérifie avant d’enregistrer</p>
                 <p data-ct-scan="recap-numero" style="margin:0;color:#1d4ed8;font-size:34px;font-weight:900;line-height:1.1">—</p>
-                <p data-ct-scan="recap-detail" style="margin:4px 0 14px;color:#0f172a;font-size:17px;font-weight:900">—</p>
+                <p data-ct-scan="recap-detail" style="margin:4px 0 6px;color:#0f172a;font-size:17px;font-weight:900">—</p>
+                <p data-ct-scan="recap-lignes" style="margin:0 0 14px;color:#475569;font-size:13px;font-weight:800">—</p>
                 <button type="button" data-ct-scan="enregistrer"
                         style="width:100%;background:#059669;color:#ffffff;border:none;border-radius:16px;padding:16px;font-weight:900;font-size:17px;cursor:pointer">✅ C’est bon, enregistrer</button>
                 <button type="button" data-ct-scan="reprendre"
@@ -93,6 +112,7 @@ export function ouvrirScanFiche({ config = null, onValider = null, onAnnuler = n
         recap: bouton(overlay, 'recap'),
         recapNumero: bouton(overlay, 'recap-numero'),
         recapDetail: bouton(overlay, 'recap-detail'),
+        recapLignes: bouton(overlay, 'recap-lignes'),
         stream: null, detector: null, rafId: 0,
         enMarche: false, signature: '', confiance: 0,
         dernier: null, marqueurs: [], resultatEnAttente: null
@@ -164,7 +184,7 @@ function demarrerCamera() {
         if (!demarre || !etat) return;
         etat.detector = new window.AR.Detector();
         etat.enMarche = true;
-        majStatut('Présente la fiche entière à la caméra.');
+        majStatut(CONSIGNE);
         boucle();
     }).catch((err) => {
         console.error('[Cross-training] Caméra du scan impossible :', err);
@@ -209,11 +229,16 @@ function analyser(image) {
     if (!resultat.ok) {
         etat.signature = '';
         etat.confiance = 0;
-        majStatut(MESSAGES[resultat.motif] || 'Présente la fiche entière à la caméra.');
+        majStatut(messageErreur(resultat));
         return;
     }
 
-    const signature = [resultat.code, resultat.role, resultat.mouvementId || '', resultat.rang].join('|');
+    // Une validation lue = un couple (mouvement, niveau) ; la signature change
+    // dès qu'une ligne ou un niveau change.
+    const signature = [
+        resultat.code,
+        ...resultat.validations.map(v => `${v.mouvementId}:${v.rang}`)
+    ].join('|');
     if (etat.signature === signature) etat.confiance += 1;
     else { etat.signature = signature; etat.confiance = 1; }
 
@@ -234,11 +259,14 @@ function accepter(resultat) {
     etat.resultatEnAttente = resultat;
     arreterFlux(); // la caméra s'éteint : plus utile tant que l'élève n'a pas repris
 
-    const d = decrireFiche(resultat, etat.config) || { code: resultat.code, role: '', mouvement: '', niveau: '' };
+    const d = decrireFiche(resultat, etat.config) || { code: resultat.code, resume: '', lignes: [] };
     etat.recapNumero.textContent = `Numéro ${d.code}`;
-    etat.recapDetail.textContent = d.mouvement
-        ? `${d.role} · ${d.mouvement} · ${d.niveau}`
-        : `${d.role} · ${d.niveau}`;
+    etat.recapDetail.textContent = d.resume || '—';
+    if (etat.recapLignes) {
+        etat.recapLignes.textContent = (d.lignes || [])
+            .map(l => `${l.mouvement || ('EX ' + l.exercice)} · ${l.niveau}`)
+            .join('   ');
+    }
     etat.recap.style.display = 'block';
     etat.statut.style.display = 'none';
 }
@@ -260,22 +288,23 @@ function reprendreLecture() {
     etat.confiance = 0;
     etat.recap.style.display = 'none';
     etat.statut.style.display = 'block';
-    majStatut('Présente la fiche entière à la caméra.');
+    majStatut(CONSIGNE);
     if (!etat.stream) demarrerCamera();
     else if (!etat.enMarche) { etat.enMarche = true; boucle(); }
 }
 
 // ============================================================
-// AFFICHAGE : CONTOUR DE LA FEUILLE, CASES ET MARQUEURS
+// AFFICHAGE : CONTOUR DE LA ZONE CADRÉE, CASES ET MARQUEURS
 // ============================================================
 function dessiner() {
     const { ctx, dernier, marqueurs } = etat;
     if (!ctx) return;
 
     if (dernier && dernier.h) {
+        // Contour de LA ZONE cadrée (repère de la zone : 210 × 96 mm).
         const coins = [
-            { x: 0, y: 0 }, { x: FICHE.largeur, y: 0 },
-            { x: FICHE.largeur, y: FICHE.hauteur }, { x: 0, y: FICHE.hauteur }
+            { x: 0, y: 0 }, { x: ZONE.largeur, y: 0 },
+            { x: ZONE.largeur, y: ZONE.hauteur }, { x: 0, y: ZONE.hauteur }
         ].map(p => appliquerHomographie(dernier.h, p)).filter(Boolean);
 
         if (coins.length === 4) {
@@ -288,7 +317,7 @@ function dessiner() {
             ctx.stroke();
 
             // Chaque case : verte si cochée, contour clair sinon.
-            (dernier.zones || []).forEach(z => {
+            (dernier.cases || []).forEach(z => {
                 const a = appliquerHomographie(dernier.h, { x: z.x - z.cote / 2, y: z.y - z.cote / 2 });
                 const b = appliquerHomographie(dernier.h, { x: z.x + z.cote / 2, y: z.y + z.cote / 2 });
                 if (!a || !b) return;

@@ -47,6 +47,7 @@ export function initContratsProf(classe) {
 }
 
 export function cleanupContratsProf() {
+    fermerApercuImpression();
     if (configListener) { configListener(); configListener = null; }
     if (evalsListener) { evalsListener(); evalsListener = null; }
     currentClasse = '';
@@ -603,13 +604,20 @@ function blocFichePapier(liste) {
         <div class="bg-slate-800 border border-slate-700 rounded-2xl p-3 space-y-2">
             <p class="text-xs font-black text-white">🖨 Fiche papier « à cases » (scan caméra)</p>
             <p class="text-[11px] text-slate-400 leading-snug">
-                Un seul modèle A4, <b>générique</b> (aucun nom, aucun QR) : l’élève colorie au feutre noir son numéro
-                (une case dizaine + une case unité), son rôle, puis son mouvement (${nbImprimes} imprimés) et le niveau réussi.
-                À la tablette, il touche <b>« 📷 Scanner ma fiche papier »</b> : la caméra lit les cases et enregistre le niveau, sans rien taper.
+                Un seul modèle A4, <b>générique</b> (aucun nom, aucun QR), en <b>trois zones identiques</b> (une par trio).
+                L’athlète colorie au feutre noir son numéro (une case dizaine + une case unité), puis pour chaque exercice
+                réussi le niveau atteint (N1..N4) — <b>une seule case par ligne</b>. À la tablette, il cadre UNE zone
+                (bien remplie dans l’image, les 4 coins visibles) et touche <b>« 📷 Scanner ma fiche papier »</b> :
+                la caméra enregistre d’un coup tous les niveaux cochés.
+                ${nbImprimes} exercices imprimés (l’ordre de la maquette = « EXERCICE n » rappelé au tableau).
             </p>
             ${alerte}
-            <button onclick="window.ctImprimerFiche()" class="w-full bg-indigo-600 py-3 rounded-2xl font-black text-white text-sm active:scale-95">🖨 Imprimer la fiche A4</button>
-            <p class="text-[10px] text-slate-500">Impression A4 (100 % ou « ajuster à la page » : les 4 marqueurs de coin servent de repère). Les libellés des mouvements viennent de la maquette : réimprime la fiche après l’avoir modifiée.</p>
+            <label class="flex items-center gap-2 text-[11px] font-bold text-slate-300">
+                <input type="checkbox" id="ct-fiche-libelles" checked class="accent-indigo-500">
+                Imprimer les libellés des mouvements
+            </label>
+            <button onclick="window.ctImprimerFiche()" class="w-full bg-indigo-600 py-3 rounded-2xl font-black text-white text-sm active:scale-95">🖨 Imprimer recto/verso (2 × A4)</button>
+            <p class="text-[10px] text-slate-500">Aperçu puis impression A4 (100 % ou « ajuster à la page » : les marqueurs de coin servent de repère). Les libellés viennent de la maquette : réimprime la fiche après l’avoir modifiée.</p>
         </div>`;
 }
 
@@ -685,29 +693,72 @@ window.ctAjouterMouvement = () => {
     render();
 };
 
-// Ouverture de la fiche A4 « à cases » dans une fenêtre d'impression : le SVG
-// est autonome (210 × 297 mm), la fenêtre ne fait que l'afficher puis lancer
-// l'impression. Aucun publipostage : le numéro de l'élève se coche sur la fiche.
+// ============================================================
+// IMPRESSION DE LA FICHE — APERÇU DANS LA PAGE (pas de fenêtre surgissante)
+// ============================================================
+// En plein écran / « application installée » sur iPad, window.open() est peu
+// fiable (et sans barre de navigateur on ne revient pas de la fenêtre ouverte).
+// L'aperçu s'ouvre donc DANS la page, dans un calque, avec juste
+// « 🖨 Imprimer » et « ✕ Fermer ». Une feuille de style @media print masque
+// tout le reste de la page : seule la fiche part à l'imprimante.
+function fermerApercuImpression() {
+    const overlay = document.getElementById('ct-apercu-impression');
+    if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay);
+    const style = document.getElementById('ct-style-impression');
+    if (style) style.remove();
+}
+
+function ouvrirApercuImpression(pages, titre) {
+    fermerApercuImpression();
+
+    const style = document.createElement('style');
+    style.id = 'ct-style-impression';
+    style.textContent = `
+        @page { size: A4 portrait; margin: 0; }
+        #ct-apercu-impression .ct-apercu-page svg { display: block; width: 100%; height: auto; }
+        @media print {
+            body > *:not(#ct-apercu-impression) { display: none !important; }
+            #ct-apercu-impression { position: static !important; inset: auto !important; background: #ffffff !important; display: block !important; padding: 0 !important; overflow: visible !important; }
+            #ct-apercu-impression .ct-apercu-barre { display: none !important; }
+            #ct-apercu-impression .ct-apercu-page { width: 210mm !important; height: 297mm !important; margin: 0 !important; box-shadow: none !important; page-break-after: always; break-after: page; }
+            #ct-apercu-impression .ct-apercu-page:last-child { page-break-after: auto; break-after: auto; }
+            #ct-apercu-impression .ct-apercu-page svg { width: 210mm !important; height: 297mm !important; }
+        }`;
+    document.head.appendChild(style);
+
+    const overlay = document.createElement('div');
+    overlay.id = 'ct-apercu-impression';
+    overlay.setAttribute('style',
+        'position:fixed;inset:0;z-index:10000;background:rgba(15,23,42,0.96);overflow:auto;padding:12px;'
+        + 'display:flex;flex-direction:column;gap:12px;align-items:center');
+    overlay.innerHTML = `
+        <div class="ct-apercu-barre" style="width:100%;max-width:210mm;display:flex;gap:8px;align-items:center">
+            <button type="button" onclick="window.ctLancerImpression()"
+                    style="flex:1;background:#4f46e5;color:#ffffff;border:none;border-radius:14px;padding:14px;font-weight:900;font-size:15px;cursor:pointer">🖨 Imprimer</button>
+            <button type="button" onclick="window.ctFermerApercu()"
+                    style="background:rgba(255,255,255,0.15);color:#ffffff;border:none;border-radius:14px;padding:14px 18px;font-weight:900;font-size:14px;cursor:pointer">✕ Fermer</button>
+        </div>
+        <p class="ct-apercu-barre" style="margin:0;max-width:210mm;width:100%;text-align:center;color:#cbd5e1;font-size:12px;font-weight:700">
+            ${echapper(titre || 'Aperçu')} — ${pages.length} page${pages.length > 1 ? 's' : ''} A4 (recto/verso : imprime-les des deux côtés).
+        </p>
+        ${pages.map(svg => `<div class="ct-apercu-page" style="width:100%;max-width:210mm;background:#ffffff;box-shadow:0 6px 24px rgba(0,0,0,0.35)">${svg}</div>`).join('')}
+    `;
+    document.body.appendChild(overlay);
+}
+
+window.ctLancerImpression = () => {
+    try { window.print(); } catch (e) { console.warn('[Cross-training] Impression impossible', e); }
+};
+window.ctFermerApercu = () => fermerApercuImpression();
+
+// Aperçu d'impression de la fiche : DEUX pages A4 identiques (recto et verso),
+// chacune portant trois zones — un recto/verso sert donc deux trios. Aucun
+// publipostage : le numéro de l'élève se coche sur la fiche.
 window.ctImprimerFiche = () => {
-    const svg = genererFicheSvg({ config });
-    const fenetre = window.open('', '_blank');
-    if (!fenetre) {
-        alert('Autorise les fenêtres surgissantes pour imprimer la fiche.');
-        return;
-    }
-    fenetre.document.write(`<!DOCTYPE html>
-<html lang="fr"><head><meta charset="utf-8"><title>Fiche Cross Training — à cases</title>
-<style>
-  @page { size: A4 portrait; margin: 0; }
-  html, body { margin: 0; padding: 0; background: #ffffff; }
-  svg { display: block; width: 210mm; height: 297mm; }
-</style></head>
-<body>${svg}</body></html>`);
-    fenetre.document.close();
-    fenetre.focus();
-    setTimeout(() => {
-        try { fenetre.print(); } catch (e) { console.warn('[Cross-training] Impression impossible', e); }
-    }, 300);
+    const caseLibelles = document.getElementById('ct-fiche-libelles');
+    const libelles = !caseLibelles || caseLibelles.checked;
+    const svg = genererFicheSvg({ config, libelles });
+    ouvrirApercuImpression([svg, svg], 'Fiche Cross Training — 3 zones par page');
 };
 
 // ============================================================

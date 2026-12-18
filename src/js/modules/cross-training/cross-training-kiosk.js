@@ -3,9 +3,10 @@
 // Flux : numéro → rôle → (athlète : mouvement → niveau atteint) /
 // (juge, préparateur : palier atteint) / (évaluation : fiche WOD → note /20) →
 // confirmation → relais Firebase (ou QR de secours hors ligne).
-// Le numéro, le rôle et le niveau peuvent aussi venir de la FICHE PAPIER
-// À CASES lue par la caméra (cross-training-scan.js) : même écriture, mêmes
-// données, pavé numérique conservé sans fiche.
+// Le numéro et les niveaux réussis peuvent aussi venir de la FICHE PAPIER
+// À CASES lue par la caméra (cross-training-scan.js) : une zone « athlète »
+// porte plusieurs lignes cochées, donc plusieurs validations d'un seul scan
+// (mêmes écritures que le pavé, qui reste disponible sans fiche).
 // 100 % anonyme côté Firebase (code uniquement).
 
 import { listenContratsConfig, listenContratsEvaluations, addContratsEvaluation } from './cross-training-firebase.js';
@@ -27,6 +28,9 @@ let evaluationsListener = null;
 let mesEvaluations = {};
 let ecranCourant = 'numero';
 let dernierEnvoi = null;
+// Secours QR d'une fiche scannée : plusieurs évaluations présentées à la suite.
+let secoursListe = [];
+let secoursIndex = 0;
 
 // État du réseau (transport « deux vitesses »).
 let enLigne = (typeof navigator === 'undefined' || navigator.onLine !== false);
@@ -66,6 +70,8 @@ export function initContratsKiosk(classe) {
     mesEvaluations = {};
 
     currentConfig = construireConfigContratsDefaut();
+    secoursListe = [];
+    secoursIndex = 0;
     afficherSaisieNumero();
 
     demarrerEcouteConnexion();
@@ -100,6 +106,8 @@ export function cleanupContratsKiosk() {
     currentContrat = null;
     mesEvaluations = {};
     dernierEnvoi = null;
+    secoursListe = [];
+    secoursIndex = 0;
     ecranCourant = 'numero';
 }
 
@@ -222,7 +230,7 @@ function afficherSaisieNumero() {
                 class="w-full bg-indigo-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">
             📷 Scanner ma fiche papier
         </button>
-        <p class="text-[11px] font-bold text-slate-500 text-center">Fiche à cases remplie au feutre : la caméra lit ton numéro, ton rôle et ton niveau.</p>`;
+        <p class="text-[11px] font-bold text-slate-500 text-center">Fiche à cases remplie au feutre : la caméra lit ton numéro et les niveaux réussis (une case par exercice).</p>`;
     container.appendChild(zoneScan);
 }
 
@@ -557,41 +565,62 @@ function validerPalier(rang) {
     envoyer(data);
 }
 
-// Fiche papier lue par la caméra (cross-training-scan.js) : mêmes données
-// qu'une validation tactile, construites depuis le décodage de la fiche.
+// Fiche papier lue par la caméra (cross-training-scan.js) : une zone « athlète »
+// porte le numéro et PLUSIEURS lignes cochées (un niveau réussi par exercice).
+// Chaque ligne devient une évaluation de niveau, avec son propre identifiant
+// d'idempotence : rejouer le même QR de secours n'écrit jamais de doublon.
 function enregistrerFiche(resultat) {
     if (!resultat || !resultat.ok) return;
 
     currentCode = String(resultat.code || '');
-    currentRole = resultat.role;
+    currentRole = 'athlete';
     currentMouvement = null;
     currentContrat = null;
 
-    let contrat = null;
-    if (resultat.role === 'athlete') {
-        currentMouvement = mouvements().find(f => f.id === resultat.mouvementId) || null;
-        contrat = currentMouvement;
-    } else {
-        currentContrat = contratNiveau(resultat.role);
-        contrat = currentContrat;
-    }
-    if (!contrat) { afficherRoles(); return; }
+    const elements = [];
+    (resultat.validations || []).forEach((v) => {
+        const f = mouvements().find(m => m.id === v.mouvementId);
+        if (!f) return;
+        const rangNum = Math.min(RANG_MAX, Math.max(1, parseInt(v.rang, 10) || 1));
+        const data = {
+            id: creerIdEvaluation(),
+            ...evaluationNiveau({
+                code: currentCode,
+                role: 'athlete',
+                contrat: f.id,
+                rang: rangNum,
+                seance: currentConfig?.seance || 1
+            })
+        };
+        elements.push({ mouvement: f, rang: rangNum, data });
+    });
+    if (elements.length === 0) { afficherRoles(); return; }
 
-    const rangNum = Math.min(RANG_MAX, Math.max(1, parseInt(resultat.rang, 10) || 1));
-    const data = {
-        id: creerIdEvaluation(),
-        ...evaluationNiveau({
-            code: currentCode,
-            role: resultat.role,
-            contrat: contrat.id,
-            rang: rangNum,
-            seance: currentConfig?.seance || 1
-        })
-    };
-    dernierEnvoi = resultat.role === 'athlete'
-        ? { type: 'niveau', mouvement: contrat, rang: rangNum, data }
-        : { type: 'palier', contrat, rang: rangNum, data };
-    envoyer(data);
+    dernierEnvoi = { type: 'fiche', elements, data: elements[0].data };
+    envoyerFiche(elements.map(e => e.data));
+}
+
+// Envoi groupé : chaque évaluation garde son écriture Firebase. Hors ligne (ou
+// si une écriture est refusée), le secours QR les présente l'une après
+// l'autre — le veilleur les scanne dans l'ordre.
+function envoyerFiche(dataList) {
+    const envois = dataList.map((data) => {
+        const p = addContratsEvaluation(currentClasse, data);
+        if (!enLigne) p.catch(err => console.warn('[Cross-training] Envoi différé (hors ligne)', err));
+        return p;
+    });
+
+    if (!enLigne) {
+        afficherSecoursQR(dataList);
+        return;
+    }
+
+    Promise.all(envois)
+        .then(() => afficherConfirmation())
+        .catch((err) => {
+            console.error('[Cross-training] Envoi Firebase refusé', err);
+            afficherSecoursQR(dataList);
+        });
 }
 
 function validerEvaluation() {
@@ -645,6 +674,15 @@ function afficherConfirmation() {
             <div class="text-6xl mb-3">📝</div>
             <h2 class="text-2xl font-black text-blue-600 mb-2">Note : ${ev.note} / 20</h2>
             <p class="text-slate-600 text-sm mb-3">D1 Performance : <b>${ev.D1}/6</b> · D2 Compétence : <b>${ev.D2}/6</b> · D3 Rôles : <b>${ev.D3}/8</b></p>`;
+    } else if (envoi.type === 'fiche') {
+        const elements = envoi.elements || [];
+        const lignes = elements.map(e =>
+            `<li><b>${niveauLabel(e.rang)}</b> · ${echapper(e.mouvement.label)}</li>`).join('');
+        const n = elements.length;
+        corps = `
+            <div class="text-6xl mb-3">🎉</div>
+            <h2 class="text-2xl font-black text-blue-600 mb-2">${n} niveau${n > 1 ? 'x' : ''} enregistré${n > 1 ? 's' : ''} !</h2>
+            <ul class="text-left inline-block text-slate-700 text-sm mb-3 space-y-1">${lignes}</ul>`;
     } else if (envoi.type === 'niveau') {
         const f = envoi.mouvement;
         corps = `
@@ -691,19 +729,35 @@ function dessinerQRCode(conteneur, texte) {
     }
 }
 
+// `data` : une évaluation, ou la LISTE des évaluations d'une fiche scannée
+// (une par ligne cochée) — présentées alors l'une après l'autre.
 function afficherSecoursQR(data) {
+    secoursListe = (Array.isArray(data) ? data : [data]).filter(Boolean);
+    secoursIndex = 0;
+    afficherSecoursCourant();
+}
+
+function afficherSecoursCourant() {
+    const liste = secoursListe;
+    const index = secoursIndex;
+    if (!liste.length) { afficherConfirmation(); return; }
+
     ecranCourant = 'secours';
     const container = viderContainer();
+    const plusieurs = liste.length > 1;
+    const libelle = index + 1 < liste.length
+        ? `✅ Code scanné — suivant (${index + 2}/${liste.length})`
+        : '✅ C’est scanné — continuer';
 
     const payload = encoderEvaluation({
-        ...data,
+        ...liste[index],
         classe: currentClasse,
         profCode: localStorage.getItem('eps_arena_profCode') || ''
     });
 
     container.innerHTML = `
         <div class="bg-slate-800 p-5 rounded-2xl border-2 border-amber-500 text-center">
-            <p class="text-[11px] font-black uppercase text-amber-600 mb-1">Pas de réseau — passage par QR</p>
+            <p class="text-[11px] font-black uppercase text-amber-600 mb-1">Pas de réseau — passage par QR${plusieurs ? ` (${index + 1}/${liste.length})` : ''}</p>
             <h2 class="text-xl font-black text-white mb-1">📤 Fais scanner ce code</h2>
             <p class="text-xs text-slate-400 mb-3">Le professeur le scanne avec son téléphone : ton résultat sera enregistré dès que le réseau revient.</p>
             <div id="ct-qr-secours" class="bg-white p-3 rounded-2xl inline-block mx-auto"></div>
@@ -712,7 +766,7 @@ function afficherSecoursQR(data) {
                 <summary class="text-[11px] font-black uppercase text-slate-500 cursor-pointer">Le scanner ne marche pas ?</summary>
                 <textarea readonly rows="4" class="mt-2 w-full bg-slate-900 border border-slate-600 rounded-lg p-2 text-[10px] font-mono text-slate-300">${echapper(payload)}</textarea>
             </details>
-            <button onclick="window.ctSecoursContinue()" class="mt-4 w-full bg-emerald-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">✅ C'est scanné — continuer</button>
+            <button onclick="window.ctSecoursContinue()" class="mt-4 w-full bg-emerald-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">${libelle}</button>
             <button onclick="window.ctRetourRoles()" class="mt-3 w-full bg-slate-700 py-3 rounded-2xl font-black text-sm text-white active:scale-95">← Changer de rôle</button>
         </div>
     `;
@@ -760,7 +814,14 @@ window.ctEvaluation = () => afficherEvaluation();
 window.ctValiderEvaluation = () => validerEvaluation();
 window.ctEleveSuivant = () => { currentCode = ''; afficherSaisieNumero(); };
 window.ctQuitter = () => { if (typeof window.resetToLogin === 'function') window.resetToLogin(); };
-window.ctSecoursContinue = () => afficherConfirmation();
+window.ctSecoursContinue = () => {
+    if (secoursIndex + 1 < secoursListe.length) {
+        secoursIndex += 1;
+        afficherSecoursCourant();
+    } else {
+        afficherConfirmation();
+    }
+};
 window.ctScanFiche = () => {
     ouvrirScanFiche({
         config: currentConfig,

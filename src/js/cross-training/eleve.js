@@ -120,6 +120,7 @@ export async function initCrossTrainingElevePage() {
     // ce lien mène à l'administration de l'espace, sur un appareil qui n'est
     // pas celui du professeur. Un kiosk non jumelé le garde (dépannage).
     masquerLienProfesseurSiJumelle();
+    preparerSortieStandalone();
 
     // ---- Pilotage par la session ----------------------------------
     // Une session connue prend la main : l'élève n'a rien à choisir, et le
@@ -174,6 +175,31 @@ async function masquerLienProfesseurSiJumelle() {
         // Session illisible : on ne cache rien, le lien reste le dépannage.
         console.warn('[Contrats] État du compte illisible :', err);
     }
+}
+
+// ============================================================
+// SORTIE — APPLICATION PLEIN ÉCRAN (display-mode: standalone)
+// ============================================================
+// Lancée depuis l'écran d'accueil de l'iPad, la page n'a plus de barre de
+// navigateur : ni flèche « retour », ni onglet à fermer. On affiche donc une
+// croix de sortie dans l'en-tête, réservée à ce mode : un navigateur classique
+// a déjà ses propres commandes.
+function preparerSortieStandalone() {
+    const autonome = (typeof window.matchMedia === 'function'
+            && window.matchMedia('(display-mode: standalone)').matches)
+        || window.navigator.standalone === true;
+    const btn = document.getElementById('btnSortieStandalone');
+    if (!btn || !autonome) return;
+
+    btn.classList.remove('hidden');
+    btn.addEventListener('click', () => {
+        // Une application installée n'est pas toujours refermable par un
+        // script : on tente window.close(), sinon retour à l'accueil du hub.
+        try { window.close(); } catch (e) { /* ignoré */ }
+        setTimeout(() => {
+            if (!window.closed) window.location.href = './maitre.html';
+        }, 250);
+    });
 }
 
 // ============================================================

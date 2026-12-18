@@ -69,7 +69,14 @@
 // cross-training-scan.js) — `cross-training-eleve.html` charge désormais
 // `libs/cv.js` et `libs/aruco.js`. Un cache v15 servirait une page kiosk sans
 // ces deux scripts : le bouton « Scanner ma fiche » resterait muet.
-const CACHE = 'eps-arena-contrats-v16';
+// v17 : fiche Cross Training au format TROIS ZONES par page A4 (une zone
+// « athlète » par trio, scannée seule) : lireFiche() rend plusieurs
+// validations, le kiosk les enregistre d'un coup, le prof imprime
+// recto/verso dans un aperçu en calque (plus de fenêtre surgissante), et une
+// croix de sortie apparaît sur le kiosk en mode « application installée ».
+// Un cache v16 servirait l'ancien format à une seule zone : la fiche imprimée
+// ne serait pas relue.
+const CACHE = 'eps-arena-contrats-v17';
 // Coque de secours par page kiosk : la page elle-même, rejouée hors ligne.
 // `eleve.html` n'a pas de coque dédiée (il a sa propre page).
 const COQUE_PAR_PAGE = {
