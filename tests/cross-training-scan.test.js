@@ -11,7 +11,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { homographieVersCanvas } from '../src/js/modules/cross-training/cross-training-scan.js';
+import { homographieVersCanvas, alternativesRep } from '../src/js/modules/cross-training/cross-training-scan.js';
 import { appliquerHomographie } from '../src/js/modules/cross-training/cross-training-fiche.js';
 
 test('homographieVersCanvas : la trame native relue retombe pile sur le canvas affiché', () => {
@@ -45,3 +45,63 @@ test('homographieVersCanvas : la trame native relue retombe pile sur le canvas a
     assert.equal(homographieVersCanvas(null, native), null);
     assert.deepEqual(homographieVersCanvas(hCanvas, null), hCanvas);
 });
+
+// ============================================================
+// SUGGESTIONS DE L'ÉCRAN DE VÉRIFICATION (2e hypothèse de lecture)
+// ============================================================
+test('alternativesRep : la deuxième hypothèse d’un chiffre douteux remplace ce chiffre dans la valeur', () => {
+    const resultat = {
+        ecrit: {
+            lignes: [
+                {
+                    chiffres: [
+                        { position: 0, vide: true, chiffre: null, doute: false, seconde: null },
+                        { position: 1, vide: false, chiffre: 4, doute: true, seconde: 9 },
+                        { position: 2, vide: false, chiffre: 5, doute: false, seconde: 6 }
+                    ]
+                },
+                null, // ligne laissée vide : aucun chiffre lu
+                {
+                    chiffres: [
+                        { position: 0, vide: true, chiffre: null, doute: false, seconde: null },
+                        { position: 1, vide: false, chiffre: 1, doute: true, seconde: 7 },
+                        { position: 2, vide: false, chiffre: 0, doute: true, seconde: 6 }
+                    ]
+                }
+            ]
+        }
+    };
+
+    // EX 1 : seul le chiffre des dizaines (4) est douteux → 95.
+    assert.deepEqual(alternativesRep(resultat, 1, 45), [{ valeur: 95, doute: true }]);
+    // EX 2 : ligne vide → rien à suggérer.
+    assert.deepEqual(alternativesRep(resultat, 2, 0), []);
+    // EX 3 : dizaines ET unités douteuses → un clic pour chaque.
+    assert.deepEqual(alternativesRep(resultat, 3, 10), [
+        { valeur: 70, doute: true },
+        { valeur: 16, doute: true }
+    ]);
+
+    // La valeur suggérée ne dépasse jamais 199 (centaine bornée à 0/1), et une
+    // seconde hypothèse identique au chiffre lu n'est pas proposée.
+    const centaine = {
+        ecrit: {
+            lignes: [{
+                chiffres: [
+                    { position: 0, vide: false, chiffre: 1, doute: true, seconde: 0 },
+                    { position: 1, vide: false, chiffre: 9, doute: true, seconde: 9 },
+                    { position: 2, vide: false, chiffre: 9, doute: true, seconde: 9 }
+                ]
+            }]
+        }
+    };
+    assert.deepEqual(alternativesRep(centaine, 1, 199), [{ valeur: 99, doute: true }]);
+    // Chiffre illisible (chiffre null, seconde null) : rien à proposer.
+    assert.deepEqual(alternativesRep({
+        ecrit: { lignes: [{ chiffres: [{ position: 1, vide: false, chiffre: null, doute: true, seconde: null }] }] }
+    }, 1, 45), []);
+    // Résultat sans écriture (mode « cases à cocher ») ou absent.
+    assert.deepEqual(alternativesRep({ ecrit: null }, 1, 45), []);
+    assert.deepEqual(alternativesRep(null, 1, 45), []);
+});
+

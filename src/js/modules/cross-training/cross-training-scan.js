@@ -460,8 +460,10 @@ function afficherVerification(description, resultat) {
     lignes.forEach((l) => {
         const index = (resultat.validations || []).findIndex(v => v.mouvementId === l.mouvementId);
         if (index < 0) return;
-        const rangee = document.createElement('label');
-        rangee.setAttribute('style', 'display:flex;align-items:center;justify-content:space-between;'
+        // `div` et non `label` : les suggestions cliquables de la ligne ne
+        // doivent pas activer le champ numérique par ricochet.
+        const rangee = document.createElement('div');
+        rangee.setAttribute('style', 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;'
             + 'gap:8px;padding:6px 0;border-top:1px solid #e2e8f0;color:#0f172a;font-size:13px;font-weight:800');
 
         const nom = document.createElement('span');
@@ -478,13 +480,7 @@ function afficherVerification(description, resultat) {
         champ.setAttribute('style', 'width:5.5rem;text-align:center;font-weight:900;font-size:16px;'
             + 'padding:6px;border:2px solid #cbd5e1;border-radius:10px;color:#0f172a;background:#ffffff');
         champ.addEventListener('input', () => {
-            if (!etat || !etat.resultatEnAttente) return;
-            const valeur = Math.min(199, Math.max(0, parseInt(champ.value, 10) || 0));
-            const validation = etat.resultatEnAttente.validations[index];
-            if (!validation) return;
-            validation.reps = valeur;
-            const relu = decrireFiche(etat.resultatEnAttente, etat.config);
-            if (relu) etat.recapDetail.textContent = relu.resume || '—';
+            appliquerRep(index, parseInt(champ.value, 10) || 0);
         });
 
         const suite = document.createElement('span');
@@ -493,8 +489,72 @@ function afficherVerification(description, resultat) {
         rangee.appendChild(nom);
         rangee.appendChild(champ);
         rangee.appendChild(suite);
+
+        // Suggestions : la DEUXIÈME hypothèse de lecture de chaque chiffre
+        // douteux, en un clic — la correction au pavé numérique reste possible.
+        const alternatives = alternativesRep(resultat, l.exercice, l.reps);
+        if (alternatives.length) {
+            const zoneSug = document.createElement('span');
+            zoneSug.setAttribute('style', 'flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;'
+                + 'gap:6px;font-size:12px;font-weight:900;color:#9a3412');
+            const quoi = document.createElement('span');
+            quoi.textContent = 'Peut-être :';
+            zoneSug.appendChild(quoi);
+            alternatives.forEach(({ valeur, doute }) => {
+                const choix = document.createElement('button');
+                choix.type = 'button';
+                choix.textContent = String(valeur);
+                choix.title = `Utiliser ${valeur} au lieu de ${l.reps}`;
+                choix.setAttribute('style', 'border-radius:10px;padding:2px 10px;font-weight:900;'
+                    + 'font-size:14px;cursor:pointer;'
+                    + (doute
+                        ? 'background:#fff7ed;color:#9a3412;border:2px solid #fdba74'
+                        : 'background:#f1f5f9;color:#334155;border:2px solid #cbd5e1'));
+                choix.addEventListener('click', () => appliquerRep(index, valeur, champ));
+                zoneSug.appendChild(choix);
+            });
+            rangee.appendChild(zoneSug);
+        }
         zone.appendChild(rangee);
     });
+}
+
+// Applique une valeur de REP à la validation en attente et rafraîchit le
+// récapitulatif (le champ numérique suit, s'il est fourni).
+function appliquerRep(index, valeur, champ = null) {
+    if (!etat || !etat.resultatEnAttente) return;
+    const validation = etat.resultatEnAttente.validations[index];
+    if (!validation) return;
+    const bornee = Math.min(199, Math.max(0, Math.round(valeur) || 0));
+    validation.reps = bornee;
+    if (champ) champ.value = String(bornee);
+    const relu = decrireFiche(etat.resultatEnAttente, etat.config);
+    if (relu && etat.recapDetail) etat.recapDetail.textContent = relu.resume || '—';
+}
+
+// Suggestions de lecture pour une ligne d'exercice : pour chaque chiffre écrit
+// lu avec hésitation (`doute`), la deuxième hypothèse du classement remplace
+// le chiffre à sa position (centaines, dizaines, unités) dans la valeur lue.
+// Exportée pour les tests (calcul pur, sans DOM).
+// @returns {Array<{valeur:number, doute:boolean}>} valeurs distinctes, au plus 3
+export function alternativesRep(resultat, exercice, valeurLue) {
+    const ecrit = resultat && resultat.ecrit;
+    const ligne = ecrit && Array.isArray(ecrit.lignes) ? ecrit.lignes[exercice - 1] : null;
+    const chiffres = ligne && Array.isArray(ligne.chiffres) ? ligne.chiffres : [];
+    const poids = [100, 10, 1];
+    const alternatives = [];
+    chiffres.forEach((c) => {
+        if (!c || c.vide || !c.doute) return;
+        if (c.seconde === null || c.seconde === undefined || c.seconde === c.chiffre) return;
+        const p = poids[c.position];
+        if (!p) return;
+        const actuel = Math.floor((Number(valeurLue) || 0) / p) % 10;
+        const valeur = (Number(valeurLue) || 0) - actuel * p + c.seconde * p;
+        if (valeur === valeurLue || valeur < 0 || valeur > 199) return;
+        if (alternatives.some(a => a.valeur === valeur)) return;
+        alternatives.push({ valeur, doute: true });
+    });
+    return alternatives.slice(0, 3);
 }
 
 function enregistrerLecture() {
