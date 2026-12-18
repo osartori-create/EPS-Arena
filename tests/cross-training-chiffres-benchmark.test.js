@@ -138,7 +138,8 @@ function tracerManuel(image, chiffre, z, {
     echelleMin = 0.75,
     echelleMax = 1.15,
     decalageMax = 1.0,     // translation maximale (mm)
-    gigue = 0.04           // perturbation des sommets (repère 0..1)
+    gigue = 0.04,          // perturbation des sommets (repère 0..1)
+    pxMm = PX_MM           // résolution du rendu (px/mm)
 } = {}) {
     const traces = TRACES_CHIFFRES[chiffre];
     if (!traces) return;
@@ -151,9 +152,9 @@ function tracerManuel(image, chiffre, z, {
     const sin = Math.sin(angle);
     const cote = z.cote * contenu * echelle;
     const poser = (xmm, ymm) => {
-        const cx = Math.round(xmm * PX_MM);
-        const cy = Math.round(ymm * PX_MM);
-        const r = rayon * PX_MM;
+        const cx = Math.round(xmm * pxMm);
+        const cy = Math.round(ymm * pxMm);
+        const r = rayon * pxMm;
         for (let py = -Math.ceil(r); py <= Math.ceil(r); py++) {
             for (let px = -Math.ceil(r); px <= Math.ceil(r); px++) {
                 if (px * px + py * py > r * r) continue;
@@ -214,9 +215,9 @@ function ombrer(image, part) {
 // UNE BANDE ÉCRITE « COMME EN SALLE »
 // ============================================================
 // `chiffres` = 4 lignes × 3 positions (centaines null = case vide).
-function construireBande(graine, chiffres, { ombre = 0 } = {}) {
-    const largeur = Math.round(ZONE.largeur * PX_MM);
-    const hauteur = Math.round(ZONE.hauteur * PX_MM);
+function construireBande(graine, chiffres, { ombre = 0, pxMm = PX_MM } = {}) {
+    const largeur = Math.round(ZONE.largeur * pxMm);
+    const hauteur = Math.round(ZONE.hauteur * pxMm);
     const image = imageVierge(largeur, hauteur);
     const rnd = alea32(graine);
 
@@ -225,11 +226,11 @@ function construireBande(graine, chiffres, { ombre = 0 } = {}) {
     const trouver = (groupe, valeur, ligne) => cochees.find(z => z.groupe === groupe
         && z.valeur === valeur && (ligne === undefined || z.ligne === ligne));
     [trouver('dizaine', 2), trouver('unite', 3)].forEach((z) => {
-        colorierCarre(image, z.x * PX_MM, z.y * PX_MM, z.cote * PX_MM * 0.35);
+        colorierCarre(image, z.x * pxMm, z.y * pxMm, z.cote * pxMm * 0.35);
     });
     for (let ligne = 0; ligne < 4; ligne++) {
         const z = trouver('niveau', 2, ligne);
-        colorierCarre(image, z.x * PX_MM, z.y * PX_MM, z.cote * PX_MM * 0.35);
+        colorierCarre(image, z.x * pxMm, z.y * pxMm, z.cote * pxMm * 0.35);
     }
 
     const ecrites = casesEcrites(configEcrit);
@@ -241,9 +242,9 @@ function construireBande(graine, chiffres, { ombre = 0 } = {}) {
     // suit le modèle).
     for (let d = 0; d < 10; d++) {
         const z = caseE('reference', d);
-        tracerManuel(image, d, z, { contenu: 0.72, rayon: 0.25, couleur: [190, 190, 190] });
+        tracerManuel(image, d, z, { contenu: 0.72, rayon: 0.25, couleur: [190, 190, 190], pxMm });
         tracerManuel(image, d, z, {
-            alea: rnd,
+            alea: rnd, pxMm,
             rayon: 0.35 + rnd() * 0.30,
             angleMax: 8, echelleMin: 0.85, echelleMax: 1.10, decalageMax: 0.7, gigue: 0.02
         });
@@ -254,7 +255,7 @@ function construireBande(graine, chiffres, { ombre = 0 } = {}) {
         chiffresLigne.forEach((d, position) => {
             if (d === null || d === undefined) return;
             tracerManuel(image, d, caseE('reps-ecrit', [ligne, position]), {
-                alea: rnd,
+                alea: rnd, pxMm,
                 rayon: 0.30 + rnd() * 0.45,
                 angleMax: 12, echelleMin: 0.75, echelleMax: 1.15, decalageMax: 1.0, gigue: 0.04
             });
@@ -264,7 +265,7 @@ function construireBande(graine, chiffres, { ombre = 0 } = {}) {
     if (ombre) ombrer(image, ombre);
     flou3x3(image);
     bruit(image, 9, rnd);
-    return { image, marqueurs: marqueursZone(PX_MM) };
+    return { image, marqueurs: marqueursZone(pxMm) };
 }
 
 // Une série de bandes : chaque chiffre 0..9 est vu le même nombre de fois
@@ -282,48 +283,60 @@ function serie(nbImages) {
 // ============================================================
 // LE BANC
 // ============================================================
-test('banc d’essai : chiffres manuscrits réalistes lus à la résolution du kiosk (3,8 px/mm)', (t) => {
-    let total = 0;
-    let justes = 0;
-    let doutes = 0;
-    const confusions = new Map();
-
-    // Une bande sur deux est photographiée avec une ombre en dégradé
-    // (haut clair, bas plus sombre) : 32 % de lumière en moins en bas.
+// Mesure le taux de lecture exacte à une résolution donnée (px/mm). Une bande
+// sur deux est photographiée avec une ombre en dégradé (haut clair, bas plus
+// sombre : 32 % de lumière en moins en bas).
+function mesurerBanc(pxMm) {
     const NB_IMAGES = 10; // 10 bandes × 8 chiffres = 80 lectures, chaque chiffre 8 fois
+    const resultat = { total: 0, justes: 0, doutes: 0, confusions: new Map() };
     serie(NB_IMAGES).forEach((chiffres, k) => {
         const graine = 101 + k * 7919;
-        const { image, marqueurs } = construireBande(graine, chiffres, { ombre: k % 2 ? 0.32 : 0 });
+        const { image, marqueurs } = construireBande(graine, chiffres, {
+            ombre: k % 2 ? 0.32 : 0, pxMm
+        });
         const r = lireFiche({ marqueurs, pixels: image, config: configEcrit });
-        assert.equal(r.ok, true, `bande ${k + 1} : lecture refusée (${r.motif})`);
+        assert.equal(r.ok, true, `bande ${k + 1} à ${pxMm} px/mm : lecture refusée (${r.motif})`);
         chiffres.forEach((chiffresLigne, ligne) => {
             const lue = r.ecrit.lignes[ligne];
             assert.ok(lue, `bande ${k + 1} ligne ${ligne + 1} : aucun chiffre lu`);
             [1, 2].forEach((position) => {
                 const attendu = chiffresLigne[position];
                 const lu = lue.chiffres[position];
-                total += 1;
-                if (lu.chiffre === attendu) justes += 1;
+                resultat.total += 1;
+                if (lu.chiffre === attendu) resultat.justes += 1;
                 else {
                     const cle = `${attendu} → ${lu.chiffre === null ? '?' : lu.chiffre}`;
-                    confusions.set(cle, (confusions.get(cle) || 0) + 1);
+                    resultat.confusions.set(cle, (resultat.confusions.get(cle) || 0) + 1);
                 }
-                if (lu.doute) doutes += 1;
+                if (lu.doute) resultat.doutes += 1;
             });
         });
     });
+    return resultat;
+}
 
+function diagnostiquer(t, mesure, libelle) {
+    const { total, justes, doutes, confusions } = mesure;
     const taux = justes / total;
-    t.diagnostic(`lecture exacte : ${justes}/${total} (${(taux * 100).toFixed(1)} %)`);
-    t.diagnostic(`doutes signalés : ${doutes}/${total} (${((doutes / total) * 100).toFixed(1)} %)`);
+    t.diagnostic(`${libelle} — lecture exacte : ${justes}/${total} (${(taux * 100).toFixed(1)} %)`);
+    t.diagnostic(`${libelle} — doutes signalés : ${doutes}/${total} (${((doutes / total) * 100).toFixed(1)} %)`);
     if (confusions.size) {
         const pires = [...confusions].sort((a, b) => b[1] - a[1])
             .map(([cle, n]) => `${cle} (${n})`).join(', ');
-        t.diagnostic(`confusions : ${pires}`);
+        t.diagnostic(`${libelle} — confusions : ${pires}`);
     }
+    return taux;
+}
 
+test('banc d’essai : chiffres manuscrits réalistes lus à la résolution du kiosk (3,8 px/mm)', (t) => {
+    const taux = diagnostiquer(t, mesurerBanc(PX_MM), 'canvas 800 px');
     // Garde-fou : le taux mesuré au banc d'essai ne doit pas retomber.
     // (Valeur ajustée au fil des étapes — voir l'historique du fichier.)
+    assert.ok(taux >= 0.60, `lecture exacte en baisse : ${(taux * 100).toFixed(1)} % (< 60 %)`);
+});
+
+test('banc d’essai : la trame NATIVE de la caméra (6,1 px/mm) fait au moins aussi bien', (t) => {
+    const taux = diagnostiquer(t, mesurerBanc(6.1), 'trame native 1280 px');
     assert.ok(taux >= 0.60, `lecture exacte en baisse : ${(taux * 100).toFixed(1)} % (< 60 %)`);
 });
 

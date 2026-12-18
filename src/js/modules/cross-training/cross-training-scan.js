@@ -29,14 +29,16 @@
 // personnel part (via le kiosk, comme la saisie au pavé).
 
 import {
-    ZONE, lireFiche, decrireFiche, centreDiagonales, appliquerHomographie,
+    ZONE, MARQUEURS_ZONE, lireFiche, decrireFiche, centreDiagonales, appliquerHomographie,
     casesEcrites, signatureLecture
 } from './cross-training-fiche.js';
 
 // Largeur maximale de l'image analysée. 800 px pour une bande de 210 mm donnent
-// ~3,8 px/mm : une case REP manuscrite de 10 mm fait 38 px, assez pour lire un
-// chiffre au feutre (à 640 px elle n'en faisait que 30). Le détecteur ArUco
-// reste rapide à cette taille (≈ 7 ms par trame).
+// ~3,8 px/mm : le détecteur ArUco reste rapide à cette taille (≈ 7 ms par
+// trame). Les CASES ÉCRITES (chiffres REP manuscrits) ne sont pas lues sur
+// cette image réduite mais sur la trame NATIVE de la caméra (1280 × 960) :
+// une case de 10 mm y fait ~61 px au lieu de 38, soit 1,6 × plus de détail
+// pour le trait de feutre ou de stylo (voir imageNative()).
 const LARGEUR_MAX = 800;
 const CONFIANCE = 5;     // trames consécutives avec la même lecture
 // Une case (à cocher ou écrite) n'est peinte en vert qu'après STABILITE_MIN
@@ -136,8 +138,12 @@ export function ouvrirScanFiche({ config = null, onValider = null, onAnnuler = n
     document.body.appendChild(video);
 
     const canvas = bouton(overlay, 'canvas');
+    // Canvas hors DOM pour relire les cases écrites dans la trame NATIVE de la
+    // caméra (willReadFrequently : un getImageData par trame).
+    const canvasNat = document.createElement('canvas');
     etat = {
         overlay, video, canvas, ctx: canvas ? canvas.getContext('2d') : null,
+        canvasNat, ctxNat: canvasNat.getContext('2d', { willReadFrequently: true }),
         config, onValider, onAnnuler,
         zoneErreur: bouton(overlay, 'erreur'),
         statut: bouton(overlay, 'statut'),
@@ -284,10 +290,101 @@ function majStabiliteChiffres(ecrit) {
     });
 }
 
+// Trame NATIVE de la caméra pour les cases écrites. La détection des marqueurs
+// reste sur l'image réduite (rapide) ; les quatre marqueurs vus, on recopie
+// dans un canvas hors DOM la seule région qui les entoure, à la résolution
+// native (1280 × 960) : une case écrite de 10 mm y fait ~61 px au lieu de 38,
+// donc un trait de stylo de 1 px n'est plus confondu avec du bruit.
+// Les marqueurs sont ramenés dans le repère de cette sous-image ; lireFiche()
+// rend une homographie dans ce même repère, que homographieVersCanvas()
+// reporte ensuite sur le canvas affiché.
+// Renvoie null si la caméra n'offre pas mieux que l'image analysée.
+function imageNative(marqueurs, image) {
+    if (!etat || !etat.video || !etat.ctxNat) return null;
+    const largeurNat = etat.video.videoWidth || 0;
+    const hauteurNat = etat.video.videoHeight || 0;
+    if (!largeurNat || !hauteurNat) return null;
+    const kx = largeurNat / image.width;
+    const ky = hauteurNat / image.height;
+    if (kx < 1.05 && ky < 1.05) return null; // déjà à la résolution analysée
+
+    // Les quatre coins de la bande doivent être vus : sinon rien à relire.
+    const vus = new Set((marqueurs || []).map(m => m.id));
+    if (!MARQUEURS_ZONE.every(m => vus.has(m.id))) return null;
+
+    // Boîte englobante des marqueurs (la bande déborde de 14 mm autour des
+    // centres : marge de 10 %), ramenée dans la trame native.
+    let x0 = largeurNat;
+    let y0 = hauteurNat;
+    let x1 = 0;
+    let y1 = 0;
+    (marqueurs || []).forEach((m) => {
+        const points = (m.corners && m.corners.length ? m.corners : [m.centre]).filter(Boolean);
+        points.forEach((c) => {
+            const x = Math.min(largeurNat, Math.max(0, c.x * kx));
+            const y = Math.min(hauteurNat, Math.max(0, c.y * ky));
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        });
+    });
+    if (!(x1 > x0) || !(y1 > y0)) return null;
+    const margeX = (x1 - x0) * 0.10;
+    const margeY = (y1 - y0) * 0.10;
+    const gauche = Math.max(0, Math.floor(x0 - margeX));
+    const haut = Math.max(0, Math.floor(y0 - margeY));
+    const droite = Math.min(largeurNat, Math.ceil(x1 + margeX));
+    const bas = Math.min(hauteurNat, Math.ceil(y1 + margeY));
+    const largeur = droite - gauche;
+    const hauteur = bas - haut;
+    if (largeur < 8 || hauteur < 8) return null;
+
+    const { canvasNat, ctxNat } = etat;
+    if (canvasNat.width !== largeur) canvasNat.width = largeur;
+    if (canvasNat.height !== hauteur) canvasNat.height = hauteur;
+    ctxNat.drawImage(etat.video, gauche, haut, largeur, hauteur, 0, 0, largeur, hauteur);
+    const pixels = ctxNat.getImageData(0, 0, largeur, hauteur);
+
+    const versSousImage = (p) => (p ? { x: p.x * kx - gauche, y: p.y * ky - haut } : p);
+    const marqueursNat = (marqueurs || []).map(m => ({
+        id: m.id,
+        corners: (m.corners || []).map(versSousImage),
+        centre: versSousImage(m.centre)
+    }));
+    return { pixels, marqueurs: marqueursNat, gauche, haut, kx, ky };
+}
+
+// Reporte dans le repère du canvas affiché (image réduite) une homographie
+// bande (mm) → sous-image native : x_canvas = (x_natif) / kx, etc.
+// Exportée pour les tests (coordonnées du dessin des cases à l'écran).
+// @param {number[]} h - homographie bande (mm) → sous-image native (px)
+// @param {{gauche:number, haut:number, kx:number, ky:number}} native
+// @returns {number[]}
+export function homographieVersCanvas(h, native) {
+    if (!h || !native) return h;
+    const { gauche, haut, kx, ky } = native;
+    return [
+        h[0] / kx, h[1] / kx, (h[2] + gauche) / kx,
+        h[3] / ky, h[4] / ky, (h[5] + haut) / ky,
+        h[6], h[7]
+    ];
+}
+
 function analyser(image) {
     const marqueurs = etat.detector.detect(image)
         .map(m => ({ id: m.id, corners: m.corners, centre: centreDiagonales(m.corners) }));
-    const resultat = lireFiche({ marqueurs, pixels: image, config: etat.config });
+
+    // Cases écrites (REP manuscrits) relues dans la trame native quand elle
+    // est disponible ; sinon (caméra 640 px, marqueurs incomplets) sur l'image
+    // analysée, comme avant.
+    const native = imageNative(marqueurs, image);
+    const brut = native
+        ? lireFiche({ marqueurs: native.marqueurs, pixels: native.pixels, config: etat.config })
+        : lireFiche({ marqueurs, pixels: image, config: etat.config });
+    const resultat = (native && brut && brut.h)
+        ? { ...brut, h: homographieVersCanvas(brut.h, native) }
+        : brut;
 
     etat.marqueurs = marqueurs;
     etat.dernier = resultat;
