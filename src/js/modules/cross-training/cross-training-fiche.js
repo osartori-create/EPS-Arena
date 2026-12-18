@@ -671,15 +671,84 @@ function encreMinimale(cote) {
     return Math.max(4, Math.round(PART_ENCRE_MIN * cote * cote));
 }
 
+// Tampon de luminances d'une case, réutilisé d'une case à l'autre : la lecture
+// est synchrone, aucune allocation par case ni par trame.
+let tamponLum = new Float32Array(GRILLE_ECRITE_MIN * GRILLE_ECRITE_MIN);
+const histogrammeLum = new Uint16Array(256);
+
+// Plancher du papier local par rapport au papier de la bande (classerCases) :
+// une case entièrement noircie, ou une ombre très profonde, ne doit pas faire
+// s'effondrer le seuil — au pire le seuil reste celui d'un papier deux fois
+// plus sombre que la médiane des cases.
+export const PART_PAPIER_MIN = 0.5;
+
+// 90e centile des luminances d'une case (histogramme 0..255 : O(n), sans tri).
+// Le papier occupe la grande majorité de la case : un chiffre au feutre, même
+// épais, laisse plus de 15 % de papier clair. Ce centile suit donc l'éclairage
+// LOCAL de la case (ombre en dégradé, lampe d'un côté) et ignore l'encre.
+function centile90(luminances, n) {
+    histogrammeLum.fill(0);
+    for (let i = 0; i < n; i++) {
+        let v = Math.round(luminances[i]);
+        if (v < 0) v = 0;
+        else if (v > 255) v = 255;
+        histogrammeLum[v] += 1;
+    }
+    const cible = n * 0.9;
+    let cumul = 0;
+    for (let v = 0; v < 256; v++) {
+        cumul += histogrammeLum[v];
+        if (cumul >= cible) return v;
+    }
+    return 255;
+}
+
+// Supprime les points encrés ISOLÉS (aucun voisin encré parmi les 8) : bruit du
+// capteur ou poussière sur la vitre. Un trait de 1 px survit (ses points se
+// touchent), une poussière de 1 px non. Un point isolé n'ayant par définition
+// aucun voisin encré, on peut l'effacer pendant le parcours sans fausser le
+// compte des voisins des autres points.
+function nettoyerIsolees(g) {
+    const { cote, donnees } = g;
+    for (let y = 0; y < cote; y++) {
+        for (let x = 0; x < cote; x++) {
+            const i = y * cote + x;
+            if (!donnees[i]) continue;
+            let voisin = false;
+            for (let dy = -1; dy <= 1 && !voisin; dy++) {
+                const yy = y + dy;
+                if (yy < 0 || yy >= cote) continue;
+                for (let dx = -1; dx <= 1; dx++) {
+                    if (!dx && !dy) continue;
+                    const xx = x + dx;
+                    if (xx < 0 || xx >= cote) continue;
+                    if (donnees[yy * cote + xx]) { voisin = true; break; }
+                }
+            }
+            if (!voisin) donnees[i] = 0;
+        }
+    }
+}
+
 // Une case écrite (10 mm) est échantillonnée sur sa part centrale
-// (PART_ECHANTILLON_ECRIT) en cote × cote points (coteEchantillon), seuillés
-// à RATIO_ENCRE × papier : seul le feutre noir (ou rouge foncé) passe, les
-// cadres et modèles gris clair restent au-dessus du seuil. Une case sans assez
-// d'encre (PART_ENCRE_MIN) est vide.
-function grilleCaseEcrite(zone, h, pixels, seuil) {
+// (PART_ECHANTILLON_ECRIT) en cote × cote points (coteEchantillon), puis
+// seuillée à RATIO_ENCRE × PAPIER LOCAL : seul le feutre noir (ou rouge foncé)
+// passe, les cadres et modèles gris clair (≈ 0,75 du papier) restent au-dessus
+// du seuil, même dans une ombre où le papier de la case est plus sombre que la
+// médiane des cases de la bande. Une case sans assez d'encre (PART_ENCRE_MIN)
+// est vide.
+// @param {{x:number,y:number,cote:number}} zone - case en mm
+// @param {number[]} h - homographie bande (mm) → image (px)
+// @param {{width:number,height:number,data:ArrayLike<number>}} pixels
+// @param {number} papier - niveau du papier de la bande (classerCases)
+// @returns {{cote:number, donnees:Uint8Array}|null} null si la case est vide
+function grilleCaseEcrite(zone, h, pixels, papier) {
     const cote = coteEchantillon(zone, h);
-    const g = grille(cote);
+    const n = cote * cote;
+    if (tamponLum.length < n) tamponLum = new Float32Array(n);
+    const lum = tamponLum;
     const demi = zone.cote * PART_ECHANTILLON_ECRIT / 2;
+    let k = 0;
     for (let j = 0; j < cote; j++) {
         const fy = cote > 1 ? (j / (cote - 1) - 0.5) * 2 : 0;
         for (let i = 0; i < cote; i++) {
@@ -687,15 +756,20 @@ function grilleCaseEcrite(zone, h, pixels, seuil) {
             const x = zone.x + fx * demi;
             const y = zone.y + fy * demi;
             const w = h[6] * x + h[7] * y + 1;
-            if (Math.abs(w) < 1e-12) continue;
-            const l = luminance(
+            if (Math.abs(w) < 1e-12) { lum[k] = 255; k += 1; continue; }
+            lum[k] = luminance(
                 pixels,
                 (h[0] * x + h[1] * y + h[2]) / w,
                 (h[3] * x + h[4] * y + h[5]) / w
             );
-            if (l < seuil) g.donnees[j * cote + i] = 1;
+            k += 1;
         }
     }
+    const papierCase = Math.max(centile90(lum, n), PART_PAPIER_MIN * papier);
+    const seuil = Math.min(SEUIL_CASE, papierCase * RATIO_ENCRE);
+    const g = grille(cote);
+    for (let i = 0; i < n; i++) if (lum[i] < seuil) g.donnees[i] = 1;
+    nettoyerIsolees(g);
     return compterEncre(g) >= encreMinimale(cote) ? g : null;
 }
 
@@ -706,11 +780,11 @@ function grilleCaseEcrite(zone, h, pixels, seuil) {
 // ce chiffre pour toute la fiche. Le classement prend désormais, pour chaque
 // chiffre, la meilleure des deux distances (classer()) — la référence aide
 // quand elle est fidèle, le modèle prend le relais sinon.
-function gabaritsFiche(casesEcritesZone, h, pixels, seuil) {
+function gabaritsFiche(casesEcritesZone, h, pixels, papier) {
     const gabarits = [];
     const prises = [];
     casesEcritesZone.filter(z => z.groupe === 'reference').forEach((z) => {
-        const g = grilleCaseEcrite(z, h, pixels, seuil);
+        const g = grilleCaseEcrite(z, h, pixels, papier);
         const normalisee = g ? normaliser(g) : null;
         if (!normalisee) return;
         gabarits.push({ chiffre: z.valeur, grille: normalisee, source: 'eleve' });
@@ -731,12 +805,12 @@ const CENTAINES = Object.freeze([0, 1]);
 
 // Lit les trois cases REP écrites d'une ligne et rend les chiffres reconnus,
 // leurs doutes et la valeur (0..199).
-function lireRepEcrites(zonesLigne, h, pixels, seuil, gabarits, numeroLigne) {
+function lireRepEcrites(zonesLigne, h, pixels, papier, gabarits, numeroLigne) {
     const chiffres = [];
     const doutes = [];
     let encre = false;
     (zonesLigne || []).forEach((z, position) => {
-        const g = grilleCaseEcrite(z, h, pixels, seuil);
+        const g = grilleCaseEcrite(z, h, pixels, papier);
         if (!g) {
             chiffres.push({ position, vide: true, chiffre: null, doute: false, distance: null, marge: null, seconde: null });
             return;
@@ -844,16 +918,16 @@ export function lireFiche({ marqueurs, pixels, config } = {}) {
         }
     }
 
-    // --- REP écrits : gabarits (bande de référence + modèles) et seuil d'encre ---
+    // --- REP écrits : gabarits (modèles + bande de référence) et papier de la bande ---
+    // Le papier sert de référence au seuillage LOCAL de chaque case écrite
+    // (grilleCaseEcrite) : le niveau du papier médian des cases de la bande.
     const ecrit = repsEcrits(cfg);
-    let seuilEncre = 0;
     let gabarits = [];
     let ecrites = [];
     let infoEcrit = null;
     if (ecrit) {
-        seuilEncre = Math.min(SEUIL_CASE, papier * RATIO_ENCRE);
         ecrites = casesEcrites(cfg);
-        const lu = gabaritsFiche(ecrites, h, pixels, seuilEncre);
+        const lu = gabaritsFiche(ecrites, h, pixels, papier);
         gabarits = lu.gabarits;
         infoEcrit = {
             reference: { prises: lu.prises, manquantes: lu.manquantes },
@@ -880,7 +954,7 @@ export function lireFiche({ marqueurs, pixels, config } = {}) {
         if (ecrit) {
             // REP écrits au feutre : trois chiffres lus sur les cases de la ligne.
             const zonesLigne = ecrites.filter(z => z.groupe === 'reps-ecrit' && z.ligne === ligne);
-            const lue = lireRepEcrites(zonesLigne, h, pixels, seuilEncre, gabarits, ligne + 1);
+            const lue = lireRepEcrites(zonesLigne, h, pixels, papier, gabarits, ligne + 1);
             reps = lue.reps;
             remplie = niveaux.length + noReps.length + (lue.encre ? 1 : 0) > 0;
             infoEcrit.lignes[ligne] = lue.encre ? lue : null;

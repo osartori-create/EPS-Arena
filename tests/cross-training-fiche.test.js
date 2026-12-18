@@ -1236,3 +1236,63 @@ test('résolutions différentes, même lecture : case de 30 px (3 px/mm) comme d
     });
 });
 
+
+// ============================================================
+// SEUIL D'ENCRE LOCAL À CHAQUE CASE ÉCRITE
+// ============================================================
+// Éclairement en dégradé : `haut` en haut de l'image, `bas` en bas.
+function assombrir(image, haut, bas) {
+    for (let y = 0; y < image.height; y++) {
+        const k = haut + (bas - haut) * (y / Math.max(1, image.height - 1));
+        for (let x = 0; x < image.width; x++) {
+            const i = (y * image.width + x) * 4;
+            image.data[i] *= k;
+            image.data[i + 1] *= k;
+            image.data[i + 2] *= k;
+        }
+    }
+    return image;
+}
+
+test('ombre forte en bas de bande : le seuil LOCAL garde les modèles gris hors de l’encre', () => {
+    // Bande de référence laissée en modèles gris (aucun repassage au feutre),
+    // et le bas de la bande reçoit 45 % de lumière en moins. Un seuil d'encre
+    // GLOBAL (médiane des cases à cocher, en haut de la bande : ~230 × 0,55
+    // ≈ 126) tombait AU-DESSUS du gris imprimé dans l'ombre (~114) : les
+    // modèles non repassés passaient pour de l'encre et devenaient gabarits.
+    // Le seuil local (90e centile de la case) suit l'éclairage de la case.
+    const { image, marqueurs } = zoneEcrit({
+        reference: [], grise: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    });
+    assombrir(image, 1, 0.55);
+    const r = lireFiche({ marqueurs, pixels: image, config: configEcrit });
+    assert.equal(r.ok, true, `motif : ${r.motif}`);
+    assert.deepEqual(r.ecrit.reference.prises, [], 'aucun modèle gris compté comme écrit');
+    assert.deepEqual(r.ecrit.reference.manquantes, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(r.validations, VALIDATIONS_REF, 'les REP au feutre restent lus');
+    assert.deepEqual(r.ecrit.doutes, []);
+});
+
+test('poussières isolées dans une case vide : aucun chiffre n’y est lu', () => {
+    // 25 points de 1 px espacés dans la case des centaines (vide) de l'EX 1 :
+    // sans le nettoyage des points isolés, ils suffisaient à dépasser le
+    // minimum d'encre (2 % de la grille) et la case passait pour écrite.
+    const { image, marqueurs } = zoneEcrit();
+    const z = caseEcrit('reps-ecrit', [0, 0]);
+    let poses = 0;
+    for (let j = -2; j <= 2; j++) {
+        for (let i = -2; i <= 2; i++) {
+            const x = Math.round((z.x + i * 1.7) * ECHELLE);
+            const y = Math.round((z.y + j * 1.7) * ECHELLE);
+            ecrirePixel(image, x, y, [0, 0, 0]);
+            poses += 1;
+        }
+    }
+    assert.equal(poses, 25);
+    const r = lireFiche({ marqueurs, pixels: image, config: configEcrit });
+    assert.equal(r.ok, true, `motif : ${r.motif}`);
+    const centaine = r.ecrit.lignes[0].chiffres[0];
+    assert.equal(centaine.vide, true, 'une case couverte de poussière reste vide');
+    assert.deepEqual(r.validations, VALIDATIONS_REF, 'les autres chiffres restent justes');
+});
+
