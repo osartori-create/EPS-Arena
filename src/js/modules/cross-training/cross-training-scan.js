@@ -17,14 +17,20 @@
 // REP ÉCRITS À LA MAIN : quand un chiffre est douteux (marge trop faible entre
 // deux hypothèses, centaine impossible…), l'écran de vérification le signale
 // et chaque valeur de REP reste modifiable au pavé numérique avant
-// d'enregistrer — la correction de l'élève fait foi.
+// d'enregistrer — la correction de l'élève fait foi. Ces hésitations ne
+// bloquent pas la validation : la signature de stabilité (signatureLecture)
+// ne retient que la structure de la fiche, pas la valeur des chiffres écrits.
+//
+// Affichage stabilisé : une case à cocher n'est peinte en vert qu'après deux
+// trames concordantes (jaune si passagère), un chiffre écrit en vert qu'une
+// fois lu sûr et stable (vert pâle sinon, orange si douteux, bleu si vide).
 //
 // RGPD inchangé : l'image ne quitte jamais la tablette ; seul le numéro
 // personnel part (via le kiosk, comme la saisie au pavé).
 
 import {
     ZONE, lireFiche, decrireFiche, centreDiagonales, appliquerHomographie,
-    casesEcrites
+    casesEcrites, signatureLecture
 } from './cross-training-fiche.js';
 
 // Largeur maximale de l'image analysée. 800 px pour une bande de 210 mm donnent
@@ -33,6 +39,11 @@ import {
 // reste rapide à cette taille (≈ 7 ms par trame).
 const LARGEUR_MAX = 800;
 const CONFIANCE = 5;     // trames consécutives avec la même lecture
+// Une case (à cocher ou écrite) n'est peinte en vert qu'après STABILITE_MIN
+// trames consécutives : une trame parasite isolée (bruit, reflet, flou de
+// mouvement) ne clignote plus en vert. Une lecture passagère est peinte en
+// jaune (case à cocher) ou vert pâle (chiffre), jamais en vert franc.
+const STABILITE_MIN = 2;
 
 // La bande doit occuper les trois quarts de la largeur de l'image au moins :
 // le détecteur js-aruco n'accepte un marqueur que si son contour est assez
@@ -139,7 +150,8 @@ export function ouvrirScanFiche({ config = null, onValider = null, onAnnuler = n
         ecrites: casesEcrites(config), // cases REP manuscrites + bande de référence
         stream: null, detector: null, rafId: 0,
         enMarche: false, signature: '', confiance: 0,
-        dernier: null, marqueurs: [], resultatEnAttente: null
+        dernier: null, marqueurs: [], resultatEnAttente: null,
+        stabilite: [], stabiliteChiffres: []
     };
 
     const fermer = bouton(overlay, 'fermer');
@@ -242,6 +254,36 @@ function boucle() {
     if (etat && etat.enMarche) etat.rafId = requestAnimationFrame(boucle);
 }
 
+// Stabilité d'affichage des cases à cocher : chaque case garde son compteur de
+// trames consécutives dans le même état (cochée ou non).
+function majStabiliteCases(cases) {
+    if (!etat) return;
+    const avant = etat.stabilite || [];
+    etat.stabilite = (cases || []).map((z, i) => {
+        const p = avant[i];
+        const meme = p && p.cochee === z.cochee;
+        return { cochee: z.cochee, compte: meme ? Math.min(99, p.compte + 1) : 1 };
+    });
+}
+
+// Stabilité d'affichage des chiffres écrits : même chiffre lu (ou même état
+// vide / doute) sur plusieurs trames consécutives.
+function majStabiliteChiffres(ecrit) {
+    if (!etat) return;
+    const avant = etat.stabiliteChiffres || [];
+    etat.stabiliteChiffres = [];
+    if (!ecrit || !Array.isArray(ecrit.lignes)) return;
+    ecrit.lignes.forEach((ligne, l) => {
+        if (!ligne || !Array.isArray(ligne.chiffres)) return;
+        etat.stabiliteChiffres[l] = ligne.chiffres.map((chiffre, p) => {
+            const cle = chiffre.vide ? 'vide' : chiffre.doute ? 'doute' : `chiffre:${chiffre.chiffre}`;
+            const prec = avant[l] && avant[l][p];
+            const meme = prec && prec.cle === cle;
+            return { cle, compte: meme ? Math.min(99, prec.compte + 1) : 1 };
+        });
+    });
+}
+
 function analyser(image) {
     const marqueurs = etat.detector.detect(image)
         .map(m => ({ id: m.id, corners: m.corners, centre: centreDiagonales(m.corners) }));
@@ -249,6 +291,9 @@ function analyser(image) {
 
     etat.marqueurs = marqueurs;
     etat.dernier = resultat;
+    if (resultat && resultat.cases) majStabiliteCases(resultat.cases);
+    else etat.stabilite = [];
+    majStabiliteChiffres(resultat && resultat.ok ? resultat.ecrit : null);
 
     if (!resultat.ok) {
         etat.signature = '';
@@ -257,13 +302,11 @@ function analyser(image) {
         return;
     }
 
-    // Une validation lue = (mouvement, niveau, reps, NO REP) ; la signature
-    // change dès qu'une case, un chiffre ou le temps change.
-    const signature = [
-        resultat.code,
-        resultat.temps || '',
-        ...resultat.validations.map(v => `${v.mouvementId}:${v.rang}:${v.reps}:${v.noRep}`)
-    ].join('|');
+    // Signature de structure (signatureLecture) : la valeur d'un chiffre écrit
+    // douteux n'y entre pas — ses hésitations d'une trame à l'autre ne
+    // bloquent plus la validation ; l'élève le vérifie ou le corrige juste
+    // après, dans l'écran de confirmation.
+    const signature = signatureLecture(resultat);
     if (etat.signature === signature) etat.confiance += 1;
     else { etat.signature = signature; etat.confiance = 1; }
 
@@ -273,7 +316,7 @@ function analyser(image) {
     }
     const doutes = (resultat.ecrit && resultat.ecrit.doutes) || [];
     majStatut(doutes.length
-        ? 'Fiche reconnue — des chiffres sont à vérifier…'
+        ? 'Fiche reconnue — des chiffres seront à vérifier…'
         : 'Fiche reconnue — ne bouge plus…');
 }
 
@@ -372,6 +415,8 @@ function reprendreLecture() {
     etat.marqueurs = [];
     etat.signature = '';
     etat.confiance = 0;
+    etat.stabilite = [];
+    etat.stabiliteChiffres = [];
     etat.recap.style.display = 'none';
     etat.statut.style.display = 'block';
     majStatut(CONSIGNE);
@@ -402,8 +447,10 @@ function dessiner() {
             ctx.closePath();
             ctx.stroke();
 
-            // Chaque case : verte si cochée, contour clair sinon.
-            (dernier.cases || []).forEach(z => {
+            // Chaque case : verte si cochée et stable depuis STABILITE_MIN
+            // trames, jaune si vue cochée à la seule trame courante (passagère),
+            // contour clair sinon.
+            (dernier.cases || []).forEach((z, i) => {
                 const a = appliquerHomographie(dernier.h, { x: z.x - z.cote / 2, y: z.y - z.cote / 2 });
                 const b = appliquerHomographie(dernier.h, { x: z.x + z.cote / 2, y: z.y + z.cote / 2 });
                 if (!a || !b) return;
@@ -411,9 +458,14 @@ function dessiner() {
                 const y = Math.min(a.y, b.y);
                 const w = Math.abs(b.x - a.x);
                 const h = Math.abs(b.y - a.y);
-                ctx.fillStyle = z.cochee ? 'rgba(34,197,94,0.85)' : 'rgba(255,255,255,0.55)';
+                const st = etat.stabilite && etat.stabilite[i];
+                const confirmee = !!(z.cochee && st && st.cochee && st.compte >= STABILITE_MIN);
+                const passagere = !!(z.cochee && !confirmee);
+                ctx.fillStyle = confirmee ? 'rgba(34,197,94,0.85)'
+                    : passagere ? 'rgba(250,204,21,0.45)' : 'rgba(255,255,255,0.55)';
                 ctx.fillRect(x, y, w, h);
-                ctx.strokeStyle = z.cochee ? '#16a34a' : 'rgba(15,23,42,0.55)';
+                ctx.strokeStyle = confirmee ? '#16a34a'
+                    : passagere ? '#eab308' : 'rgba(15,23,42,0.55)';
                 ctx.lineWidth = 1;
                 ctx.strokeRect(x, y, w, h);
             });
@@ -435,9 +487,23 @@ function dessiner() {
                         ? dernier.ecrit.lignes[z.ligne]
                         : null;
                     const chiffre = (ligne && ligne.chiffres) ? ligne.chiffres[z.position] : null;
+                    const st = etat.stabiliteChiffres && etat.stabiliteChiffres[z.ligne]
+                        ? etat.stabiliteChiffres[z.ligne][z.position]
+                        : null;
                     if (chiffre && !chiffre.vide) {
-                        fond = chiffre.doute ? 'rgba(251,146,60,0.35)' : 'rgba(34,197,94,0.30)';
-                        trait = chiffre.doute ? '#fb923c' : '#22c55e';
+                        if (chiffre.doute) {
+                            // Lu avec hésitation : à confirmer/corriger à l'écran
+                            // de vérification (cela ne bloque pas la validation).
+                            fond = 'rgba(251,146,60,0.35)';
+                            trait = '#fb923c';
+                        } else if (st && st.compte >= STABILITE_MIN) {
+                            fond = 'rgba(34,197,94,0.30)';
+                            trait = '#22c55e';
+                        } else {
+                            // Lu, mais pas encore confirmé sur deux trames.
+                            fond = 'rgba(34,197,94,0.16)';
+                            trait = '#86efac';
+                        }
                     } else {
                         fond = 'rgba(56,189,248,0.12)';
                         trait = 'rgba(56,189,248,0.75)';

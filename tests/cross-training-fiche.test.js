@@ -29,7 +29,8 @@ import {
     casesZone, exercicesLecon, tempsFiche, homographie, appliquerHomographie,
     centreDiagonales, homographieDepuisMarqueurs, choisirQuadruplet, lireFiche,
     decrireFiche, genererFicheSvg, formaterTemps,
-    REP_ECRITES, BANDE_REFERENCE, GRIS_CADRE, repsEcrits, casesEcrites
+    REP_ECRITES, BANDE_REFERENCE, GRIS_CADRE, repsEcrits, casesEcrites,
+    signatureLecture
 } from '../src/js/modules/cross-training/cross-training-fiche.js';
 import { TRACES_CHIFFRES } from '../src/js/modules/cross-training/cross-training-chiffres.js';
 import { construireConfigContratsDefaut } from '../src/js/modules/cross-training/cross-training-config.js';
@@ -139,6 +140,64 @@ function zoneAPlat(marques, { papier = 255, encre = [0, 0, 0], echelle = ECHELLE
         }
     });
     return { image, marqueurs: marqueursZone(echelle) };
+}
+
+// Flou boîte 3×3 sur la luminance : imite la mise à l'échelle vidéo → canvas du
+// kiosk (1280 px → 800 px), qui étale le filet imprimé d'un pixel environ.
+function flou3x3(image) {
+    const src = new Float32Array(image.width * image.height);
+    for (let i = 0; i < src.length; i++) src[i] = image.data[i * 4];
+    for (let y = 0; y < image.height; y++) {
+        for (let x = 0; x < image.width; x++) {
+            let s = 0;
+            let n = 0;
+            for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                    const yy = y + dy;
+                    const xx = x + dx;
+                    if (yy < 0 || yy >= image.height || xx < 0 || xx >= image.width) continue;
+                    s += src[yy * image.width + xx];
+                    n += 1;
+                }
+            }
+            const i = (y * image.width + x) * 4;
+            image.data[i] = s / n;
+            image.data[i + 1] = s / n;
+            image.data[i + 2] = s / n;
+        }
+    }
+    return image;
+}
+
+// Bande « imprimée » réaliste : tous les filets noirs (0,45 mm) sont dessinés
+// autour des cases comme sur la feuille sortie de l'imprimante, et les marques
+// sont coloriées. `decalage` (mm) décale l'impression par rapport aux marqueurs
+// ArUco — ce que produit un décalage d'impression ou une petite erreur
+// d'homographie du détecteur.
+function bandeFilets({ marques = MARQUES_REF, decalage = 0.5, flou = true } = {}) {
+    const image = imageVierge(Math.round(ZONE.largeur * ECHELLE), Math.round(ZONE.hauteur * ECHELLE));
+    const peindre = (x0, y0, x1, y1) => {
+        for (let y = Math.round(y0); y <= Math.round(y1); y++) {
+            for (let x = Math.round(x0); x <= Math.round(x1); x++) ecrirePixel(image, x, y, [0, 0, 0]);
+        }
+    };
+    const e = 0.45 * ECHELLE;
+    cases.forEach((z) => {
+        const x0 = (z.x - z.cote / 2 + decalage) * ECHELLE;
+        const y0 = (z.y - z.cote / 2 + decalage) * ECHELLE;
+        const x1 = (z.x + z.cote / 2 + decalage) * ECHELLE;
+        const y1 = (z.y + z.cote / 2 + decalage) * ECHELLE;
+        peindre(x0 - e / 2, y0 - e / 2, x1 + e / 2, y0 + e / 2);
+        peindre(x0 - e / 2, y1 - e / 2, x1 + e / 2, y1 + e / 2);
+        peindre(x0 - e / 2, y0 - e / 2, x0 + e / 2, y1 + e / 2);
+        peindre(x1 - e / 2, y0 - e / 2, x1 + e / 2, y1 + e / 2);
+    });
+    (marques || []).forEach(([groupe, valeur, ligne]) => {
+        const z = caseDe(groupe, valeur, ligne);
+        colorierCarre(image, (z.x + decalage) * ECHELLE, (z.y + decalage) * ECHELLE, z.cote * ECHELLE * 0.35);
+    });
+    if (flou) flou3x3(image);
+    return { image, marqueurs: marqueursZone(ECHELLE) };
 }
 
 // Quart de tour horaire de l'image : (x, y) → (hauteur - 1 - y, x).
@@ -521,6 +580,25 @@ test('une trace isolée dans une case ne la coche pas (fraction de points sombre
     assert.deepEqual(r.validations, VALIDATIONS_REF);
 });
 
+test('filets imprimés + léger décalage : aucune case vide n’est lue cochée', () => {
+    // Faux vert intermittent observé sur le kiosk : avec l'ancien échantillon
+    // central (0,72), le filet imprimé noir de 0,45 mm entrait dans la zone lue
+    // dès 0,4 mm de décalage d'impression/homographie (80 cases vides lues
+    // cochées). À 0,52, la marge au filet est de ~0,98 mm : seules les cases
+    // réellement coloriées sont cochées, et le code reste lisible.
+    [0, 0.3, 0.6].forEach((decalage) => {
+        const { image, marqueurs } = bandeFilets({ decalage });
+        const r = lireFiche({ marqueurs, pixels: image, config });
+        assert.equal(r.ok, true, `décalage ${decalage} mm : motif ${r.motif}`);
+        assert.equal(r.code, '23');
+        assert.equal(r.temps, 435);
+        assert.deepEqual(r.validations, VALIDATIONS_REF);
+        const cochees = r.cases.filter(c => c.cochee);
+        assert.equal(cochees.length, MARQUES_REF.length,
+            `décalage ${decalage} mm : ${cochees.length} cases cochées au lieu de ${MARQUES_REF.length}`);
+    });
+});
+
 // ============================================================
 // REJETS EXPLICITES
 // ============================================================
@@ -818,7 +896,7 @@ test('bout en bout : la page imprimée (2 bandes = 8 marqueurs) est détectée p
 // cases de 10 mm par exercice (centaines, dizaines, unités) et, en bas de
 // bande, dix cases de référence où l'élève repasse les modèles gris 0..9.
 // Cadres et modèles sont en gris clair (GRIS_CADRE) : au seuillage d'encre
-// (RATIO_ENCRE), seul le feutre noir de l'élève est lu.
+// (RATIO_ENCRE), seule l'encre sombre de l'élève est lue (feutre, stylo, crayon).
 const configEcrit = construireConfigContratsDefaut(); // reps: 'ecrit' par défaut
 const CASES_ECRITES = casesEcrites(configEcrit);
 const CASES_COCHEES = casesZone(configEcrit);
@@ -1008,6 +1086,18 @@ test('gris clair ignoré : cadre et modèles non repassés ne comptent pas comme
     assert.deepEqual(r.validations, VALIDATIONS_REF);
 });
 
+test('écriture au crayon (gris 120) lue comme le feutre, sans confondre le gris clair imprimé', () => {
+    // Repère RATIO_ENCRE = 0,55 : le crayon (120 sur papier 255, soit 47 %)
+    // passe ; le gris clair imprimé (190, soit 75 %) non — c'est la marge qui
+    // manquait à 0,45, où le crayon n'était jamais lu.
+    const { image, marqueurs } = zoneEcrit({ encre: [120, 120, 120] });
+    const r = lireFiche({ marqueurs, pixels: image, config: configEcrit });
+    assert.equal(r.ok, true, `motif : ${r.motif}`);
+    assert.deepEqual(r.ecrit.reference.prises, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(r.validations, VALIDATIONS_REF);
+    assert.deepEqual(r.ecrit.doutes, []);
+});
+
 test('une centaine écrite 2 est ramenée à 0/1 et signalée « centaine impossible »', () => {
     const { image, marqueurs } = zoneEcrit({
         reps: { 0: [2, 4, 5], 2: [1, 2, 0], 3: [1, 9, 9] }
@@ -1073,6 +1163,35 @@ test('imprimé REP écrits : cadres et modèles en GRIS CLAIR, plus de cases REP
     const svgCases = genererFicheSvg({ config });
     assert.equal(svgCases.includes(GRIS_CADRE), false);
     assert.ok(svgCases.includes('REP (centaines · dizaines · unités)'));
+});
+
+test('signatureLecture : stable malgré un chiffre écrit différent, change avec la structure', () => {
+    const lire = (options) => {
+        const { image, marqueurs } = zoneEcrit(options);
+        return lireFiche({ marqueurs, pixels: image, config: configEcrit });
+    };
+    const base = lire({ reps: REPS_ECRITES_REF });
+    // Même fiche, mais un autre chiffre écrit dans la case des dizaines de l'EX 1
+    // (4 → 9) : la valeur des chiffres n'entre pas dans la signature.
+    const autreChiffre = lire({ reps: { ...REPS_ECRITES_REF, 0: [null, 9, 5] } });
+    assert.equal(base.ok, true, `motif : ${base.motif}`);
+    assert.equal(autreChiffre.ok, true, `motif : ${autreChiffre.motif}`);
+    assert.notEqual(base.validations[0].reps, autreChiffre.validations[0].reps,
+        'la valeur lue a bien changé');
+    assert.equal(signatureLecture(base), signatureLecture(autreChiffre));
+    assert.equal(signatureLecture(base),
+        '23|435|jumping-jack:2:.XX:3|air-squat:3:XXX:0|lunges:4:XXX:9');
+
+    // Une structure différente (ici un NO REP de 8 au lieu de 9) change la signature.
+    const coches = COCHES_ECRIT.map(([groupe, valeur, ligne]) =>
+        (groupe === 'norep' && valeur === 9 ? ['norep', 8, ligne] : [groupe, valeur, ligne]));
+    const autreStructure = lire({ coches });
+    assert.equal(autreStructure.ok, true, `motif : ${autreStructure.motif}`);
+    assert.notEqual(signatureLecture(autreStructure), signatureLecture(base));
+
+    // Lecture refusée ou absente : aucune signature.
+    assert.equal(signatureLecture({ ok: false, motif: 'ligne' }), '');
+    assert.equal(signatureLecture(null), '');
 });
 
 

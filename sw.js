@@ -92,7 +92,12 @@
 // (défaut) ou « cases » ; l'écran de scan fait corriger les REP douteux.
 // Un cache v18 servirait une fiche et un scan sans ces cases écrites : la
 // fiche imprimée ne serait pas relue.
-const CACHE = 'eps-arena-contrats-v19';
+// v20 : lecture des cases à cocher resserrée (échantillon central 0,52) pour
+// que le filet imprimé ne coche plus de cases vides, seuil d'encre 0,55 pour
+// lire stylo fin et crayon, affichage stabilisé sur deux trames et chiffres
+// écrits douteux qui ne bloquent plus la validation (à vérifier à l'écran).
+// Un cache v19 resservirait un scan avec les faux verts et les doutes bloquants.
+const CACHE = 'eps-arena-contrats-v20';
 // Coque de secours par page kiosk : la page elle-même, rejouée hors ligne.
 // `eleve.html` n'a pas de coque dédiée (il a sa propre page).
 const COQUE_PAR_PAGE = {

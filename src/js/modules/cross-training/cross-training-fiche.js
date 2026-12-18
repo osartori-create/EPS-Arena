@@ -180,13 +180,17 @@ export const BANDE_REFERENCE = Object.freeze({
 
 export const GRIS_CADRE = '#bebebe'; // imprimé qui doit disparaître au seuillage
 
-// Seuillage des cases ÉCRITES : l'encre noire est sous 45 % du niveau du
-// papier, le gris clair des cadres et des modèles (≈ 75 %) reste au-dessus.
+// Seuillage des cases ÉCRITES : l'encre est sous 55 % du niveau du papier ; le
+// gris clair des cadres et des modèles (≈ 75 % du papier) reste au-dessus, même
+// flouté par la mise à l'échelle de l'image (mesuré : 0 point d'encre sur un
+// modèle gris jusqu'à 0,65). 0,55 lit le feutre noir, le stylo bleu fin et le
+// crayon foncé (≥ 21 points d'encre mesurés) là où 0,45 perdait le stylo fin
+// (9 points → case vide) et tout le crayon.
 // (Les cases à cocher gardent RATIO_PAPIER = 0,6 : le rouge foncé y est admis.)
-export const RATIO_ENCRE = 0.45;
+export const RATIO_ENCRE = 0.55;
 export const PART_ECHANTILLON_ECRIT = 0.84; // part centrale de la case échantillonnée
 export const GRILLE_ECRITE = 20;            // 20 × 20 points par case écrite (puis normalisation 16×16)
-export const MIN_ENCRE = 10;                // en dessous : case vide (pas un chiffre)
+export const MIN_ENCRE = 8;                 // en dessous : case vide (un chiffre fin en pose ≥ 20)
 
 /**
  * Le champ REP est-il ÉCRIT À LA MAIN (trois cases manuscrites + bande de
@@ -561,7 +565,14 @@ export function homographieDepuisMarqueurs(marqueurs) {
 // (papier grisé en salle) : le niveau du papier est la médiane des cases.
 export const RATIO_PAPIER = 0.6;   // sombre sous 60 % du niveau du papier
 export const SEUIL_CASE = 150;     // plafond absolu du seuil (photos claires)
-export const PART_ECHANTILLON = 0.72; // part centrale de la case échantillonnée
+// Part centrale échantillonnée : 0,52, soit 2,6 mm sur une case de 5 mm. Le
+// filet imprimé (0,45 mm, demi-épaisseur 0,225 mm) laisse ainsi 0,975 mm de
+// marge : même avec un décalage d'impression ou d'homographie de 0,6 mm et le
+// flou de la mise à l'échelle — mesurés en synthèse à 3 et 3,8 px/mm — aucune
+// case vide ne touche le filet. À 0,72, 80 cases vides passaient pour cochées
+// dès 0,4 mm de décalage. Une croix d'élève reste à ≈ 0,39 de points sombres,
+// bien au-dessus de FRACTION_MIN.
+export const PART_ECHANTILLON = 0.52;
 export const GRILLE = 7;           // 7 × 7 points par case
 export const FRACTION_MIN = 0.22;  // au moins 22 % de points sombres = cochée
 
@@ -749,7 +760,7 @@ function lireRepEcrites(zonesLigne, h, pixels, seuil, gabarits, numeroLigne) {
  * @param {Array<{id:number, centre?:{x:number,y:number}, corners?:Array}>} args.marqueurs - marqueurs ArUco détectés (px image)
  * @param {{width:number,height:number,data:ArrayLike<number>}} args.pixels - l'image analysée (ImageData)
  * @param {object} [args.config] - config du module (exercices de la leçon, temps, reps)
- * @returns {{ok:true, code:string, temps:number|null, validations:Array, h:number[], cases:Array, coches:object, candidats:number, ecrit:object|null}
+ * @returns {{ok:true, code:string, temps:number|null, validations:Array, h:number[], cases:Array, coches:object, candidats:number, ecrit:object|null, signature:string}
  *          |{ok:false, motif:string, h?:number[], cases?:Array, ligne?:number, champ?:string, candidats?:number}}
  */
 export function lireFiche({ marqueurs, pixels, config } = {}) {
@@ -812,6 +823,7 @@ export function lireFiche({ marqueurs, pixels, config } = {}) {
     const exercices = exercicesLecon(cfg);
     const validations = [];
     const lignes = [];
+    const partiesSignature = [];
     for (let ligne = 0; ligne < exercices.length; ligne++) {
         const niveaux = coche('niveau', ligne);
         const noReps = coche('norep', ligne);
@@ -822,6 +834,7 @@ export function lireFiche({ marqueurs, pixels, config } = {}) {
 
         let reps;
         let remplie;
+        let motifEcrit = '';
         if (ecrit) {
             // REP écrits au feutre : trois chiffres lus sur les cases de la ligne.
             const zonesLigne = ecrites.filter(z => z.groupe === 'reps-ecrit' && z.ligne === ligne);
@@ -830,6 +843,9 @@ export function lireFiche({ marqueurs, pixels, config } = {}) {
             remplie = niveaux.length + noReps.length + (lue.encre ? 1 : 0) > 0;
             infoEcrit.lignes[ligne] = lue.encre ? lue : null;
             if (lue.encre) infoEcrit.doutes.push(...lue.doutes);
+            // Motif de présence d'encre (case vide ou remplie), pas la valeur :
+            // voir signatureLecture().
+            motifEcrit = lue.chiffres.map(c => (c.vide ? '.' : 'X')).join('');
         } else {
             const centaines = coche('reps-centaine', ligne);
             const dizaines = coche('reps-dizaine', ligne);
@@ -850,6 +866,9 @@ export function lireFiche({ marqueurs, pixels, config } = {}) {
         const noRep = noReps[0] || 0;
         validations.push({ mouvementId: mouvement.id, rang: niveaux[0], reps, noRep });
         lignes.push({ niveau: niveaux[0], reps, noRep });
+        partiesSignature.push(ecrit
+            ? `${mouvement.id}:${niveaux[0]}:${motifEcrit}:${noRep}`
+            : `${mouvement.id}:${niveaux[0]}:${reps}:${noRep}`);
     }
     if (validations.length === 0) return echec('aucune');
 
@@ -857,8 +876,25 @@ export function lireFiche({ marqueurs, pixels, config } = {}) {
         ok: true, code, temps, validations,
         h, cases, candidats: choix.candidats,
         coches: { dizaine: dizaine[0], unite: unite[0], temps, lignes },
-        ecrit: infoEcrit
+        ecrit: infoEcrit,
+        signature: [code, temps || '', ...partiesSignature].join('|')
     };
+}
+
+/**
+ * Signature de stabilité d'une lecture : trame après trame, une fiche tenue
+ * immobile donne la même signature — numéro, temps, lignes remplies, niveaux,
+ * NO REP, cases à cocher des REP en mode « cases » et, en mode écrit, la
+ * simple PRÉSENCE d'encre dans les trois cases manuscrites. La VALEUR d'un
+ * chiffre écrit n'y figure pas : un chiffre lu avec hésitation d'une trame à
+ * l'autre (orange à l'écran) ne doit pas empêcher la fiche d'être acceptée ;
+ * l'élève le vérifie ou le corrige dans l'écran de confirmation, qui fait foi.
+ * @param {object} resultat - retour de lireFiche()
+ * @returns {string} chaîne vide si la lecture n'est pas valide
+ */
+export function signatureLecture(resultat) {
+    if (!resultat || !resultat.ok) return '';
+    return typeof resultat.signature === 'string' ? resultat.signature : '';
 }
 
 /**
