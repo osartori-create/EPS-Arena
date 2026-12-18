@@ -27,7 +27,15 @@ export const COTE_GRILLE = 16;   // côté de la grille normalisée (cases)
 export const COTE_CONTENU = 12;  // côté de la boîte d'encre dans la grille
 export const EPAISSEUR_MODELE = 0.07; // demi-épaisseur du trait des modèles (repère 0..1)
 
-export const DISTANCE_MAX = 3.2; // au-delà : le tracé ne ressemble à aucun chiffre
+// Seuils de doute, recalés sur le banc d'essai « écriture manuscrite réaliste »
+// (tests/cross-training-chiffres-benchmark.test.js, 3,8 px/mm, 10 bandes) :
+//   - distance des lectures justes : médiane 0,09 ; p90 0,17 ; max 0,39
+//     (0,32 au plus sans bande de référence remplie — modèles seuls) ;
+//   - 3,2 auparavant : jamais atteinte, le message « tracé peu lisible » ne
+//     sortait jamais. À 1,2, tout tracé lisible garde une marge de ×3 ;
+//   - marge : min 0,02 ; p10 0,20 ; médiane 0,50 → 0,14 signale ~1 chiffre
+//     sur 10 « à vérifier » (écran de confirmation, pavé numérique).
+export const DISTANCE_MAX = 1.2; // au-delà : le tracé ne ressemble à aucun chiffre
 export const MARGE_MIN = 0.14;   // en dessous : deux chiffres se disputent la lecture
 
 // ============================================================
@@ -181,51 +189,81 @@ export function normaliser(g, cote = COTE_GRILLE, contenu = COTE_CONTENU) {
 }
 
 // ============================================================
-// DISTANCE DE CHAMFER
+// TRANSFORMÉE DE DISTANCE (EUCLIDIENNE EXACTE)
 // ============================================================
+// Transformée 1D : enveloppe inférieure des paraboles
+//   d(q) = min_p (q − p)² + f(p)
+// (Felzenszwalb & Huttenlocher, « Distance Transforms of Sampled Functions »).
+// `v` et `z` sont des tampons de travail (sommets et bornes de l'enveloppe).
+function transformee1d(f, n, d, v, z) {
+    let k = 0;
+    v[0] = 0;
+    z[0] = -Infinity;
+    z[1] = Infinity;
+    for (let q = 1; q < n; q++) {
+        const fq = f[q] + q * q;
+        let s = (fq - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+        while (s <= z[k]) {
+            k -= 1;
+            s = (fq - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+        }
+        k += 1;
+        v[k] = q;
+        z[k] = s;
+        z[k + 1] = Infinity;
+    }
+    k = 0;
+    for (let q = 0; q < n; q++) {
+        while (z[k + 1] < q) k += 1;
+        const p = v[k];
+        d[q] = (q - p) * (q - p) + f[p];
+    }
+}
+
 /**
- * Transformée de distance (chamfer 3-4) : pour chaque case, distance au trait
- * le plus proche (0 sur l'encre).
+ * Transformée de distance EUCLIDIENNE exacte : pour chaque case, distance (en
+ * cases) au point d'encre le plus proche ; 0 sur l'encre. Deux passes de
+ * transformée 1D — par colonne, puis par ligne — sur les distances au carré.
+ * (L'ancien chamfer 3-4 surestimait les diagonales de ~5–8 % et n'était pas
+ * une vraie distance : deux tracés de même forme mais orientés différemment
+ * n'étaient pas comparés à la même aune.)
  * @param {{cote:number, donnees:Uint8Array}} g
- * @returns {Float32Array}
+ * @returns {Float32Array} distances euclidiennes (cases)
  */
 export function distanceTransformer(g) {
     const { cote, donnees } = g;
-    const dt = new Float32Array(cote * cote);
-    const DIAG = Math.SQRT2;
-    for (let i = 0; i < dt.length; i++) dt[i] = donnees[i] ? 0 : 1e6;
+    const n = cote;
+    const INF = 1e9;
+    const carre = new Float64Array(n * n);
+    for (let i = 0; i < carre.length; i++) carre[i] = donnees[i] ? 0 : INF;
 
-    for (let y = 0; y < cote; y++) {
-        for (let x = 0; x < cote; x++) {
-            const i = y * cote + x;
-            let d = dt[i];
-            if (x > 0) d = Math.min(d, dt[i - 1] + 1);
-            if (y > 0) {
-                d = Math.min(d, dt[i - cote] + 1);
-                if (x > 0) d = Math.min(d, dt[i - cote - 1] + DIAG);
-                if (x < cote - 1) d = Math.min(d, dt[i - cote + 1] + DIAG);
-            }
-            dt[i] = d;
-        }
+    const f = new Float64Array(n);
+    const d = new Float64Array(n);
+    const v = new Int32Array(n);
+    const z = new Float64Array(n + 1);
+
+    // 1re passe : chaque colonne (distance verticale)
+    for (let x = 0; x < n; x++) {
+        for (let y = 0; y < n; y++) f[y] = carre[y * n + x];
+        transformee1d(f, n, d, v, z);
+        for (let y = 0; y < n; y++) carre[y * n + x] = d[y];
     }
-    for (let y = cote - 1; y >= 0; y--) {
-        for (let x = cote - 1; x >= 0; x--) {
-            const i = y * cote + x;
-            let d = dt[i];
-            if (x < cote - 1) d = Math.min(d, dt[i + 1] + 1);
-            if (y < cote - 1) {
-                d = Math.min(d, dt[i + cote] + 1);
-                if (x < cote - 1) d = Math.min(d, dt[i + cote + 1] + DIAG);
-                if (x > 0) d = Math.min(d, dt[i + cote - 1] + DIAG);
-            }
-            dt[i] = d;
-        }
+    // 2e passe : chaque ligne (distance horizontale ajoutée au carré)
+    for (let y = 0; y < n; y++) {
+        for (let x = 0; x < n; x++) f[x] = carre[y * n + x];
+        transformee1d(f, n, d, v, z);
+        for (let x = 0; x < n; x++) carre[y * n + x] = d[x];
     }
+
+    const dt = new Float32Array(n * n);
+    for (let i = 0; i < dt.length; i++) dt[i] = Math.sqrt(carre[i]);
     return dt;
 }
 
 /**
- * Distance de chamfer symétrique entre deux grilles de même côté.
+ * Distance de chamfer symétrique entre deux grilles de même côté : moyenne des
+ * distances euclidiennes (distanceTransformer) des points d'encre de chaque
+ * tracé au tracé le plus proche de l'autre.
  * 0 = tracés identiques ; ~1-2 = même chiffre écrit autrement ; ≥ 3 = autre
  * chiffre ou tracé illisible. Infinity si l'une des grilles est vide.
  * @param {{cote:number, donnees:Uint8Array}} a
@@ -255,8 +293,13 @@ export function distanceChamfer(a, b, dtA, dtB) {
 // ============================================================
 /**
  * Classe une grille normalisée parmi des gabarits `{ chiffre, grille }`.
- * `marge` = écart relatif entre la 2e et la 1re hypothèse (1 = une seule
- * réponse possible, 0 = égalité parfaite entre deux chiffres).
+ *
+ * Plusieurs gabarits peuvent porter le MÊME chiffre : la grille de référence
+ * écrite par l'élève et le modèle imprimé (voir gabaritsFiche). Le classement
+ * retient, pour chaque chiffre, la MEILLEURE des distances — un tracé de
+ * référence raté ne plombe donc plus son chiffre — puis la `marge` est
+ * l'écart relatif entre le meilleur et le deuxième chiffre DISTINCT (1 = une
+ * seule réponse possible, 0 = égalité parfaite entre deux chiffres).
  * @param {{cote:number, donnees:Uint8Array}} g
  * @param {Array<{chiffre:number, grille:{cote:number,donnees:Uint8Array}, dt?:Float32Array}>} gabarits
  * @param {number[]} [filtre] - chiffres autorisés (ex. [0, 1] pour les centaines)
@@ -265,16 +308,21 @@ export function distanceChamfer(a, b, dtA, dtB) {
 export function classer(g, gabarits, filtre = null) {
     if (!g) return null;
     const dtG = distanceTransformer(g);
-    const scores = [];
+    /** @type {Map<number, number>} meilleure distance par chiffre */
+    const meilleures = new Map();
     (gabarits || []).forEach((gab) => {
         if (!gab || !gab.grille) return;
         if (filtre && !filtre.includes(gab.chiffre)) return;
         if (!gab.dt) gab.dt = distanceTransformer(gab.grille);
         const d = distanceChamfer(g, gab.grille, dtG, gab.dt);
-        if (Number.isFinite(d)) scores.push({ chiffre: gab.chiffre, distance: d });
+        if (!Number.isFinite(d)) return;
+        const deja = meilleures.get(gab.chiffre);
+        if (deja === undefined || d < deja) meilleures.set(gab.chiffre, d);
     });
-    if (!scores.length) return null;
-    scores.sort((x, y) => x.distance - y.distance);
+    if (!meilleures.size) return null;
+    const scores = [...meilleures]
+        .map(([chiffre, distance]) => ({ chiffre, distance }))
+        .sort((x, y) => x.distance - y.distance);
     const meilleur = scores[0];
     const second = scores[1] || null;
     const marge = second

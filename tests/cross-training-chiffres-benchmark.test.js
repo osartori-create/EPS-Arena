@@ -215,7 +215,9 @@ function ombrer(image, part) {
 // UNE BANDE ÉCRITE « COMME EN SALLE »
 // ============================================================
 // `chiffres` = 4 lignes × 3 positions (centaines null = case vide).
-function construireBande(graine, chiffres, { ombre = 0, pxMm = PX_MM } = {}) {
+// `repassage = false` : la bande de référence n'est PAS repassée au feutre
+// (modèles gris seuls) — cas réel de l'élève qui oublie de la remplir.
+function construireBande(graine, chiffres, { ombre = 0, pxMm = PX_MM, repassage = true } = {}) {
     const largeur = Math.round(ZONE.largeur * pxMm);
     const hauteur = Math.round(ZONE.hauteur * pxMm);
     const image = imageVierge(largeur, hauteur);
@@ -243,6 +245,7 @@ function construireBande(graine, chiffres, { ombre = 0, pxMm = PX_MM } = {}) {
     for (let d = 0; d < 10; d++) {
         const z = caseE('reference', d);
         tracerManuel(image, d, z, { contenu: 0.72, rayon: 0.25, couleur: [190, 190, 190], pxMm });
+        if (!repassage) continue;
         tracerManuel(image, d, z, {
             alea: rnd, pxMm,
             rayon: 0.35 + rnd() * 0.30,
@@ -286,13 +289,13 @@ function serie(nbImages) {
 // Mesure le taux de lecture exacte à une résolution donnée (px/mm). Une bande
 // sur deux est photographiée avec une ombre en dégradé (haut clair, bas plus
 // sombre : 32 % de lumière en moins en bas).
-function mesurerBanc(pxMm) {
+function mesurerBanc(pxMm, { repassage = true } = {}) {
     const NB_IMAGES = 10; // 10 bandes × 8 chiffres = 80 lectures, chaque chiffre 8 fois
-    const resultat = { total: 0, justes: 0, doutes: 0, confusions: new Map() };
+    const resultat = { total: 0, justes: 0, doutes: 0, confusions: new Map(), lectures: [] };
     serie(NB_IMAGES).forEach((chiffres, k) => {
         const graine = 101 + k * 7919;
         const { image, marqueurs } = construireBande(graine, chiffres, {
-            ombre: k % 2 ? 0.32 : 0, pxMm
+            ombre: k % 2 ? 0.32 : 0, pxMm, repassage
         });
         const r = lireFiche({ marqueurs, pixels: image, config: configEcrit });
         assert.equal(r.ok, true, `bande ${k + 1} à ${pxMm} px/mm : lecture refusée (${r.motif})`);
@@ -302,21 +305,34 @@ function mesurerBanc(pxMm) {
             [1, 2].forEach((position) => {
                 const attendu = chiffresLigne[position];
                 const lu = lue.chiffres[position];
+                const juste = lu.chiffre === attendu;
                 resultat.total += 1;
-                if (lu.chiffre === attendu) resultat.justes += 1;
+                if (juste) resultat.justes += 1;
                 else {
                     const cle = `${attendu} → ${lu.chiffre === null ? '?' : lu.chiffre}`;
                     resultat.confusions.set(cle, (resultat.confusions.get(cle) || 0) + 1);
                 }
                 if (lu.doute) resultat.doutes += 1;
+                resultat.lectures.push({
+                    juste, doute: lu.doute,
+                    distance: lu.distance, marge: lu.marge
+                });
             });
         });
     });
     return resultat;
 }
 
+// Quantile d'une liste de nombres (p dans [0, 1]).
+function quantile(valeurs, p) {
+    if (!valeurs.length) return NaN;
+    const tri = valeurs.slice().sort((a, b) => a - b);
+    const i = Math.min(tri.length - 1, Math.max(0, Math.round(p * (tri.length - 1))));
+    return tri[i];
+}
+
 function diagnostiquer(t, mesure, libelle) {
-    const { total, justes, doutes, confusions } = mesure;
+    const { total, justes, doutes, confusions, lectures } = mesure;
     const taux = justes / total;
     t.diagnostic(`${libelle} — lecture exacte : ${justes}/${total} (${(taux * 100).toFixed(1)} %)`);
     t.diagnostic(`${libelle} — doutes signalés : ${doutes}/${total} (${((doutes / total) * 100).toFixed(1)} %)`);
@@ -325,6 +341,16 @@ function diagnostiquer(t, mesure, libelle) {
             .map(([cle, n]) => `${cle} (${n})`).join(', ');
         t.diagnostic(`${libelle} — confusions : ${pires}`);
     }
+    // Distribution des distances et marges : sert à RECALER DISTANCE_MAX et
+    // MARGE_MIN sur une écriture réaliste (et à le vérifier à chaque réglage).
+    const ok = lectures.filter(l => l.juste && Number.isFinite(l.distance));
+    const ko = lectures.filter(l => !l.juste && Number.isFinite(l.distance));
+    const fmt = (x) => Number.isFinite(x) ? x.toFixed(2) : '—';
+    t.diagnostic(`${libelle} — distance des lectures justes : médiane ${fmt(quantile(ok.map(l => l.distance), 0.5))}`
+        + `, p90 ${fmt(quantile(ok.map(l => l.distance), 0.9))}, max ${fmt(quantile(ok.map(l => l.distance), 1))}`
+        + ` · lectures fausses : ${ko.length ? `min ${fmt(quantile(ko.map(l => l.distance), 0))}` : 'aucune'}`);
+    t.diagnostic(`${libelle} — marge des lectures justes : min ${fmt(quantile(ok.map(l => l.marge), 0))}`
+        + `, p10 ${fmt(quantile(ok.map(l => l.marge), 0.1))}, médiane ${fmt(quantile(ok.map(l => l.marge), 0.5))}`);
     return taux;
 }
 
@@ -337,6 +363,14 @@ test('banc d’essai : chiffres manuscrits réalistes lus à la résolution du k
 
 test('banc d’essai : la trame NATIVE de la caméra (6,1 px/mm) fait au moins aussi bien', (t) => {
     const taux = diagnostiquer(t, mesurerBanc(6.1), 'trame native 1280 px');
+    assert.ok(taux >= 0.60, `lecture exacte en baisse : ${(taux * 100).toFixed(1)} % (< 60 %)`);
+});
+
+test('banc d’essai : bande de référence NON remplie — les modèles imprimés prennent le relais', (t) => {
+    // L'élève a oublié de repasser ses chiffres 0..9 : seuls les modèles
+    // imprimés restent comme gabarits. C'est le cas où la distance au gabarit
+    // est la plus grande : DISTANCE_MAX doit rester au-dessus.
+    const taux = diagnostiquer(t, mesurerBanc(PX_MM, { repassage: false }), 'sans référence');
     assert.ok(taux >= 0.60, `lecture exacte en baisse : ${(taux * 100).toFixed(1)} % (< 60 %)`);
 });
 

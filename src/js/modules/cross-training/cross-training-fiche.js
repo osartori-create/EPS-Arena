@@ -699,25 +699,30 @@ function grilleCaseEcrite(zone, h, pixels, seuil) {
     return compterEncre(g) >= encreMinimale(cote) ? g : null;
 }
 
-// Les gabarits de lecture d'une bande : les chiffres écrits par l'élève dans
-// la bande de référence (prioritaires : c'est SON écriture) complétés par les
-// modèles imprimés pour les chiffres qu'il n'a pas écrits.
+// Les gabarits de lecture d'une bande : TOUS les modèles imprimés, plus les
+// chiffres écrits par l'élève dans la bande de référence (son écriture à lui).
+// Avant, un chiffre écrit dans la bande de référence REMPLAÇAIT son modèle :
+// un repassage raté (modèle mal suivi, tache, case à moitié vide) brouillait
+// ce chiffre pour toute la fiche. Le classement prend désormais, pour chaque
+// chiffre, la meilleure des deux distances (classer()) — la référence aide
+// quand elle est fidèle, le modèle prend le relais sinon.
 function gabaritsFiche(casesEcritesZone, h, pixels, seuil) {
-    const reference = [];
+    const gabarits = [];
     const prises = [];
     casesEcritesZone.filter(z => z.groupe === 'reference').forEach((z) => {
         const g = grilleCaseEcrite(z, h, pixels, seuil);
         const normalisee = g ? normaliser(g) : null;
         if (!normalisee) return;
-        reference.push({ chiffre: z.valeur, grille: normalisee });
+        gabarits.push({ chiffre: z.valeur, grille: normalisee, source: 'eleve' });
         prises.push(z.valeur);
     });
-    const manquants = CHIFFRES.filter(c => !prises.includes(c));
-    const modele = gabaritsModeles().filter(m => manquants.includes(m.chiffre));
+    gabaritsModeles().forEach((m) => {
+        gabarits.push({ chiffre: m.chiffre, grille: m.grille, dt: m.dt, source: 'modele' });
+    });
     return {
-        gabarits: reference.concat(modele),
+        gabarits,
         prises,
-        manquantes: manquants
+        manquantes: CHIFFRES.filter(c => !prises.includes(c))
     };
 }
 

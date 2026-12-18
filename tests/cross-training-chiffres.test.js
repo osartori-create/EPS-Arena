@@ -165,6 +165,41 @@ test('un modèle tracé PLUS ÉPAIS (feutre) reste reconnu', () => {
     });
 });
 
+test('distanceTransformer : distances euclidiennes exactes (pas de biais diagonal)', () => {
+    const g = grille(16);
+    g.donnees[0] = 1; // encre en (0, 0)
+    const dt = distanceTransformer(g);
+    assert.equal(dt[0], 0);
+    // (3, 4) : distance 5 pile — un chamfer 3-4 donnerait 3·√2 + 1 ≈ 5,24.
+    assert.ok(Math.abs(dt[4 * 16 + 3] - 5) < 1e-5, `d(3, 4) = ${dt[4 * 16 + 3]}`);
+    // (5, 5) : 5·√2 ; (0, 7) : 7.
+    assert.ok(Math.abs(dt[5 * 16 + 5] - Math.SQRT2 * 5) < 1e-5);
+    assert.ok(Math.abs(dt[7 * 16] - 7) < 1e-5);
+});
+
+test('classer : deux gabarits du même chiffre — le meilleur gagne, la marge reste entre chiffres DISTINCTS', () => {
+    const modeles = gabaritsModeles();
+    const huit = normaliser(rasteriserChiffre(8));
+    // Pour le 8 : son modèle ET une « référence élève » ratée (un trait isolé).
+    // Un repassage raté dans la bande de référence ne doit plus couler le 8.
+    const traitRate = normaliser(grillePleine(16, 6, 2, 3, 12));
+    const gabarits = modeles
+        .filter(m => m.chiffre !== 8)
+        .map(m => ({ ...m }))
+        .concat([
+            { chiffre: 8, grille: huit },
+            { chiffre: 8, grille: traitRate }
+        ]);
+
+    const r = classer(huit, gabarits);
+    assert.equal(r.chiffre, 8, 'le modèle fidèle doit l’emporter sur la référence ratée');
+    assert.equal(r.distance, 0);
+    assert.equal(r.scores.length, 10, 'un score par chiffre, pas un par gabarit');
+    assert.equal(new Set(r.scores.map(s => s.chiffre)).size, 10);
+    assert.ok(r.marge > 0, `marge : ${r.marge}`);
+    assert.equal(lectureSure(r), true);
+});
+
 test('traceSvgChiffre : tracé gris centré, vide pour un chiffre inconnu', () => {
     const svg = traceSvgChiffre(7, { cx: 50, cy: 20, contenu: 8 });
     assert.match(svg, /^<path d="M [\d.\- ]+ L /);
