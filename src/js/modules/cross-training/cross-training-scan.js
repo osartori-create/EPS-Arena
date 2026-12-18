@@ -29,8 +29,8 @@
 // personnel part (via le kiosk, comme la saisie au pavé).
 
 import {
-    ZONE, MARQUEURS_ZONE, lireFiche, decrireFiche, centreDiagonales, appliquerHomographie,
-    casesEcrites, signatureLecture
+    ZONE, MARQUEURS_ZONE, lireFiche, decrireFiche, diagnosticEcrit,
+    centreDiagonales, appliquerHomographie, casesEcrites, signatureLecture
 } from './cross-training-fiche.js';
 
 // Largeur maximale de l'image analysée. 800 px pour une bande de 210 mm donnent
@@ -126,6 +126,8 @@ export function ouvrirScanFiche({ config = null, onValider = null, onAnnuler = n
                         style="width:100%;background:#059669;color:#ffffff;border:none;border-radius:16px;padding:16px;font-weight:900;font-size:17px;cursor:pointer">✅ C’est bon, enregistrer</button>
                 <button type="button" data-ct-scan="reprendre"
                         style="margin-top:8px;width:100%;background:#e2e8f0;color:#334155;border:none;border-radius:16px;padding:12px;font-weight:900;font-size:14px;cursor:pointer">↺ Reprendre la photo</button>
+                <button type="button" data-ct-scan="diagnostic"
+                        style="display:none;margin-top:10px;width:100%;background:transparent;color:#94a3b8;border:none;padding:6px;font-weight:800;font-size:11px;cursor:pointer;text-decoration:underline">⬇ Exporter un diagnostic des chiffres lus (sans image, sans numéro)</button>
             </div>
         </div>`;
     document.body.appendChild(overlay);
@@ -153,6 +155,7 @@ export function ouvrirScanFiche({ config = null, onValider = null, onAnnuler = n
         recapLignes: bouton(overlay, 'recap-lignes'),
         recapDoutes: bouton(overlay, 'recap-doutes'),
         recapReps: bouton(overlay, 'recap-reps'),
+        diagnostic: bouton(overlay, 'diagnostic'),
         ecrites: casesEcrites(config), // cases REP manuscrites + bande de référence
         stream: null, detector: null, rafId: 0,
         enMarche: false, signature: '', confiance: 0,
@@ -170,6 +173,8 @@ export function ouvrirScanFiche({ config = null, onValider = null, onAnnuler = n
     if (enregistrer) enregistrer.addEventListener('click', enregistrerLecture);
     const reprendre = bouton(overlay, 'reprendre');
     if (reprendre) reprendre.addEventListener('click', reprendreLecture);
+    const diagnostic = bouton(overlay, 'diagnostic');
+    if (diagnostic) diagnostic.addEventListener('click', exporterDiagnostic);
 
     demarrerCamera();
 }
@@ -446,6 +451,11 @@ function accepter(resultat) {
 // la valeur de REP de chaque exercice, modifiable au pavé numérique. Une
 // correction de l'élève réécrit la validation avant l'enregistrement.
 function afficherVerification(description, resultat) {
+    // Export de diagnostic : proposé seulement quand des chiffres ont été
+    // écrits (mode « REP écrits ») — sur demande explicite, jamais automatique.
+    if (etat.diagnostic) {
+        etat.diagnostic.style.display = (resultat && resultat.ecrit) ? 'block' : 'none';
+    }
     const doutes = (description && description.doutes) || [];
     if (etat.recapDoutes) {
         etat.recapDoutes.style.display = doutes.length ? 'block' : 'none';
@@ -563,6 +573,25 @@ function enregistrerLecture() {
     const rappel = etat.onValider;
     fermerScanFiche();
     if (typeof rappel === 'function') rappel(resultat);
+}
+
+// Export de DIAGNOSTIC des chiffres lus, sur clic de l'élève/du professeur :
+// relevé JSON (grilles 16×16 + valeurs lues et corrigées), téléchargé
+// localement — aucune image, aucun numéro d'athlète, aucun envoi réseau.
+function exporterDiagnostic() {
+    if (!etat || !etat.resultatEnAttente) return;
+    const releve = diagnosticEcrit(etat.resultatEnAttente, etat.config);
+    if (!releve) return;
+    const horodatage = new Date().toISOString().replace(/[:.]/g, '-');
+    const blob = new Blob([JSON.stringify(releve, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const lien = document.createElement('a');
+    lien.href = url;
+    lien.download = `cross-training-chiffres-${horodatage}.json`;
+    document.body.appendChild(lien);
+    lien.click();
+    if (lien.parentNode) lien.parentNode.removeChild(lien);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function reprendreLecture() {

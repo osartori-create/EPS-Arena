@@ -97,7 +97,14 @@
 // lire stylo fin et crayon, affichage stabilisé sur deux trames et chiffres
 // écrits douteux qui ne bloquent plus la validation (à vérifier à l'écran).
 // Un cache v19 resservirait un scan avec les faux verts et les doutes bloquants.
-const CACHE = 'eps-arena-contrats-v20';
+// v21 : lecture des CHIFFRES écrits nettement améliorée — grille d'échantillonnage
+// adaptée à la taille réelle de la case (~1 point par pixel), cases écrites
+// relues dans la trame NATIVE de la caméra (1280 px au lieu de 800), classement
+// multi-gabarits (écriture de l'élève ET modèle imprimé) avec transformée de
+// distance euclidienne exacte, seuil d'encre local par case (ombres), et
+// suggestions cliquables de la 2e hypothèse à l'écran de vérification. Un cache
+// v20 resservirait l'ancienne lecture des REP écrits (chiffres faux).
+const CACHE = 'eps-arena-contrats-v21';
 // Coque de secours par page kiosk : la page elle-même, rejouée hors ligne.
 // `eleve.html` n'a pas de coque dédiée (il a sa propre page).
 const COQUE_PAR_PAGE = {

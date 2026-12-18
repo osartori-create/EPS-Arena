@@ -45,7 +45,7 @@ import {
     NIVEAUX_CROSS, NB_EXERCICES_FICHE, construireConfigContratsDefaut
 } from './cross-training-config.js';
 import {
-    CHIFFRES, DISTANCE_MAX, grille, compterEncre, normaliser, classer, gabaritsModeles,
+    CHIFFRES, COTE_GRILLE, DISTANCE_MAX, grille, compterEncre, normaliser, classer, gabaritsModeles,
     lectureSure, traceSvgChiffre
 } from './cross-training-chiffres.js';
 
@@ -812,17 +812,24 @@ function lireRepEcrites(zonesLigne, h, pixels, papier, gabarits, numeroLigne) {
     (zonesLigne || []).forEach((z, position) => {
         const g = grilleCaseEcrite(z, h, pixels, papier);
         if (!g) {
-            chiffres.push({ position, vide: true, chiffre: null, doute: false, distance: null, marge: null, seconde: null });
+            chiffres.push({
+                position, vide: true, chiffre: null, doute: false,
+                distance: null, marge: null, seconde: null, grille: null
+            });
             return;
         }
         encre = true;
         const normalisee = normaliser(g);
+        const grilleChiffre = normalisee ? normalisee.donnees : null;
         const libre = classer(normalisee, gabarits);
         // Centaines : seuls 0 et 1 sont possibles (REP ≤ 199).
         const borne = position === 0 ? classer(normalisee, gabarits, CENTAINES) : libre;
         const retenu = borne || libre;
         if (!retenu) {
-            chiffres.push({ position, vide: false, chiffre: null, doute: true, distance: null, marge: null, seconde: null });
+            chiffres.push({
+                position, vide: false, chiffre: null, doute: true,
+                distance: null, marge: null, seconde: null, grille: grilleChiffre
+            });
             doutes.push(`EX ${numeroLigne} ${POSITIONS_REPS[position]} : chiffre illisible`);
             return;
         }
@@ -841,7 +848,8 @@ function lireRepEcrites(zonesLigne, h, pixels, papier, gabarits, numeroLigne) {
         }
         chiffres.push({
             position, vide: false, chiffre: retenu.chiffre,
-            distance: retenu.distance, marge: retenu.marge, doute, seconde
+            distance: retenu.distance, marge: retenu.marge, doute, seconde,
+            grille: grilleChiffre
         });
     });
     const valeur = (k) => {
@@ -1011,6 +1019,77 @@ export function lireFiche({ marqueurs, pixels, config } = {}) {
 export function signatureLecture(resultat) {
     if (!resultat || !resultat.ok) return '';
     return typeof resultat.signature === 'string' ? resultat.signature : '';
+}
+
+/**
+ * Grille binaire en texte : une ligne de `cote` caractères '0'/'1' par ligne
+ * de la grille, lignes séparées par « / » (16 × 16 = 16 lignes de 16).
+ * @param {Uint8Array} donnees
+ * @param {number} [cote]
+ * @returns {string}
+ */
+function motifBinaire(donnees, cote = COTE_GRILLE) {
+    const lignes = [];
+    for (let y = 0; y < cote; y++) {
+        let ligne = '';
+        for (let x = 0; x < cote; x++) ligne += donnees[y * cote + x] ? '1' : '0';
+        lignes.push(ligne);
+    }
+    return lignes.join('/');
+}
+
+/**
+ * Relevé de DIAGNOSTIC des chiffres écrits (pour constituer des fixtures
+ * réelles et régler les seuils) : grilles binaires 16×16 normalisées de chaque
+ * chiffre, distance, marge, seconde hypothèse, valeur lue et valeur corrigée
+ * par l'élève à l'écran de vérification. AUCUNE image, aucun numéro d'athlète,
+ * aucun nom : seulement des tracés de chiffres.
+ *
+ * Exporté UNIQUEMENT à la demande (bouton de l'écran de vérification) — jamais
+ * automatiquement, jamais envoyé : le fichier reste sur la tablette.
+ *
+ * @param {object} resultat - retour de lireFiche()
+ * @param {object} [config] - config du module (associe chaque ligne à sa validation)
+ * @returns {{version:number, date:string, reference:object, lignes:Array}|null}
+ */
+export function diagnosticEcrit(resultat, config) {
+    if (!resultat || !resultat.ok || !resultat.ecrit) return null;
+    const exercices = exercicesLecon(config || construireConfigContratsDefaut());
+    const validations = resultat.validations || [];
+    const lignes = [];
+    (resultat.ecrit.lignes || []).forEach((lue, ligne) => {
+        if (!lue) return;
+        const mouvement = exercices[ligne];
+        const validation = mouvement
+            ? validations.find(v => v.mouvementId === mouvement.id)
+            : null;
+        const chiffres = (lue.chiffres || []).map((c) => ({
+            position: c.position,
+            vide: !!c.vide,
+            chiffre: c.chiffre === undefined ? null : c.chiffre,
+            doute: !!c.doute,
+            distance: Number.isFinite(c.distance) ? Number(c.distance.toFixed(4)) : null,
+            marge: Number.isFinite(c.marge) ? Number(c.marge.toFixed(4)) : null,
+            seconde: c.seconde === undefined ? null : c.seconde,
+            grille: c.grille ? motifBinaire(c.grille) : null
+        }));
+        lignes.push({
+            ligne: ligne + 1,
+            valeur: lue.reps,
+            corrige: validation ? validation.reps : lue.reps,
+            chiffres
+        });
+    });
+    const reference = resultat.ecrit.reference || {};
+    return {
+        version: 1,
+        date: new Date().toISOString(),
+        reference: {
+            prises: Array.isArray(reference.prises) ? reference.prises.slice() : [],
+            manquantes: Array.isArray(reference.manquantes) ? reference.manquantes.slice() : []
+        },
+        lignes
+    };
 }
 
 /**

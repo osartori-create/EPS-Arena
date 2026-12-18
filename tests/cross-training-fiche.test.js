@@ -30,7 +30,8 @@ import {
     centreDiagonales, homographieDepuisMarqueurs, choisirQuadruplet, lireFiche,
     decrireFiche, genererFicheSvg, formaterTemps,
     REP_ECRITES, BANDE_REFERENCE, GRIS_CADRE, repsEcrits, casesEcrites,
-    signatureLecture, coteEchantillon, GRILLE_ECRITE_MIN, GRILLE_ECRITE_MAX
+    signatureLecture, coteEchantillon, GRILLE_ECRITE_MIN, GRILLE_ECRITE_MAX,
+    diagnosticEcrit
 } from '../src/js/modules/cross-training/cross-training-fiche.js';
 import { TRACES_CHIFFRES } from '../src/js/modules/cross-training/cross-training-chiffres.js';
 import { construireConfigContratsDefaut } from '../src/js/modules/cross-training/cross-training-config.js';
@@ -1294,5 +1295,62 @@ test('poussières isolées dans une case vide : aucun chiffre n’y est lu', () 
     const centaine = r.ecrit.lignes[0].chiffres[0];
     assert.equal(centaine.vide, true, 'une case couverte de poussière reste vide');
     assert.deepEqual(r.validations, VALIDATIONS_REF, 'les autres chiffres restent justes');
+});
+
+
+// ============================================================
+// DIAGNOSTIC OPT-IN DES CHIFFRES ÉCRITS (fixtures réelles)
+// ============================================================
+test('diagnosticEcrit : grilles 16×16 et valeurs corrigées, sans image ni numéro d’athlète', () => {
+    const { image, marqueurs } = zoneEcrit();
+    const r = lireFiche({ marqueurs, pixels: image, config: configEcrit });
+
+    const releve = diagnosticEcrit(r, configEcrit);
+    assert.ok(releve, 'un relevé pour une fiche lue');
+    assert.equal(releve.version, 1);
+    assert.ok(!Number.isNaN(Date.parse(releve.date)), 'horodatage ISO');
+    assert.deepEqual(releve.reference.prises, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(releve.reference.manquantes, []);
+
+    // La ligne 2 (index 1) est vide : elle ne figure pas dans le relevé.
+    assert.deepEqual(releve.lignes.map(l => l.ligne), [1, 3, 4]);
+    assert.deepEqual(releve.lignes.map(l => l.valeur), [45, 120, 199]);
+
+    // Chaque chiffre lu porte sa grille binaire normalisée : 16 lignes de 16.
+    const premiere = releve.lignes[0];
+    assert.equal(premiere.chiffres.length, 3);
+    assert.equal(premiere.chiffres[0].vide, true);
+    assert.equal(premiere.chiffres[0].grille, null);
+    assert.equal(premiere.chiffres[1].chiffre, 4);
+    assert.equal(premiere.chiffres[2].chiffre, 5);
+    [1, 2].forEach((p) => {
+        const rangees = premiere.chiffres[p].grille.split('/');
+        assert.equal(rangees.length, 16, `chiffre ${p} : 16 lignes`);
+        rangees.forEach((rangee) => assert.match(rangee, /^[01]{16}$/, `chiffre ${p} : ligne binaire`));
+        assert.ok(rangees.join('').includes('1'), `chiffre ${p} : grille non vide`);
+        assert.equal(typeof premiere.chiffres[p].distance, 'number');
+        assert.equal(typeof premiere.chiffres[p].marge, 'number');
+    });
+
+    // La correction de l'élève (écran de vérification) apparaît dans `corrige` ;
+    // la valeur brute lue reste dans `valeur`.
+    r.validations[0].reps = 43;
+    const apres = diagnosticEcrit(r, configEcrit);
+    assert.equal(apres.lignes[0].valeur, 45);
+    assert.equal(apres.lignes[0].corrige, 43);
+    assert.equal(apres.lignes[1].corrige, 120);
+
+    // Aucune image, aucun numéro d'athlète : rien que des tracés de chiffres.
+    const texte = JSON.stringify(releve);
+    assert.equal(texte.includes('data:image'), false);
+    assert.equal(texte.includes('"code"'), false);
+
+    // Rien à exporter pour une fiche refusée ou en mode « cases à cocher ».
+    assert.equal(diagnosticEcrit({ ok: false, motif: 'ligne' }, configEcrit), null);
+    assert.equal(diagnosticEcrit(null, configEcrit), null);
+    const cochees = zoneAPlat(MARQUES_REF);
+    const rc = lireFiche({ marqueurs: cochees.marqueurs, pixels: cochees.image, config });
+    assert.equal(rc.ok, true);
+    assert.equal(diagnosticEcrit(rc, config), null, 'mode « cases » : pas de chiffres écrits');
 });
 
