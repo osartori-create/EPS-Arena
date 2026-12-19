@@ -37,7 +37,7 @@
 // personnel part (via le kiosk, comme la saisie au pavé).
 
 import {
-    ZONE, MARQUEURS_ZONE, lireFiche, diagnosticEcrit,
+    ZONE, MARQUEURS_ZONE, lireFiche, diagnosticEcrit, NUMERO_MAX,
     centreDiagonales, appliquerHomographie, casesEcrites, signatureLecture
 } from './cross-training-fiche.js';
 import { creerFicheVerification } from './cross-training-verif.js';
@@ -479,11 +479,15 @@ function masquerMessageRecap() {
 function enregistrerLecture() {
     if (!etat || !etat.resultatEnAttente) return;
     const resultat = etat.resultatEnAttente;
-    // Numéro 00 : refusé (lireFiche() l'interdit déjà à la lecture). On le
+    // Numéro 00 (lireFiche() l'interdit déjà à la lecture) ou au-delà de
+    // NUMERO_MAX (99 : la fiche papier ne porte que deux chiffres — dizaine et
+    // unité — et les tambours du numéro ne vont pas plus loin) : refusé. On le
     // signale sans fermer : les tambours du numéro restent là pour corriger.
     const code = parseInt(resultat.code, 10) || 0;
-    if (code < 1 || code > 99) {
-        messageRecap('Numéro 00 impossible : corrige ton numéro avec les tambours avant d’enregistrer.');
+    if (code < 1 || code > NUMERO_MAX) {
+        messageRecap(code > NUMERO_MAX
+            ? `Numéro ${code} impossible : un numéro sur deux chiffres, de 1 à ${NUMERO_MAX}. Corrige ton numéro avec les tambours avant d’enregistrer.`
+            : 'Numéro 00 impossible : corrige ton numéro avec les tambours avant d’enregistrer.');
         return;
     }
     const rappel = etat.onValider;

@@ -80,6 +80,13 @@ export const MARQUEURS_ZONE = [
 ];
 
 export const NB_CHIFFRES = 10;      // cases 0..9 (numéro, dizaines, unités)
+// Numéro personnel sur DEUX CHIFFRES : de 1 à 99 — le pavé du kiosk comme la
+// fiche papier (dix colonnes 0..9 pour la dizaine et pour l'unité) acceptent
+// les deux chiffres ; sans plafond de classe, un numéro 32 ou 45 reste valable.
+// Sur la fiche NUMÉRIQUE (tambours de cross-training-verif.js), le tambour des
+// dizaines reste borné à 3 par défaut (0..39, les classes usuelles) et ne
+// s'élargit que si le numéro affiché dépasse 39 : voir dizaineMaxNumero().
+export const NUMERO_MAX = 99;
 export const NIVEAUX_FICHE = [1, 2, 3, 4];
 export const NB_CENTAINES = 2;      // REP 0..199 : la centaine vaut 0 ou 1
 export const NB_DIZAINES_SEC = 6;   // secondes : les dizaines vont de 0 à 5

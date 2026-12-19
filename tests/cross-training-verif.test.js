@@ -2,15 +2,18 @@
 // Tests des calculs purs de l'écran de vérification de la fiche Cross Training
 // (cross-training-verif.js) : pas des tambours, décomposition des REP et du
 // temps, vue de la fiche clonée, mutateurs qui réécrivent le résultat de
-// lireFiche() EN PLACE et suggestions « Peut-être ». Ni DOM ni caméra.
+// lireFiche() EN PLACE, suggestions « Peut-être » et fiche NUMÉRIQUE du kiosk
+// sans fiche papier (résultat vierge, pastilles, contrôle d'enregistrement).
+// Ni DOM ni caméra.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    poidsChiffre, pasChiffre, decomposerRep, composerRep, decomposerTemps, composerTemps,
+    poidsChiffre, pasChiffre, dizaineMaxNumero, decomposerRep, composerRep, decomposerTemps, composerTemps,
     vueFiche, changerChiffreRep, fixerRep, changerNumero, changerTemps, changerNiveau,
-    changerNoRep, alternativesRep
+    changerNoRep, alternativesRep, resultatVierge, basculerNiveau, validationsChoisies,
+    controleSaisie, rafraichirSaisie
 } from '../src/js/modules/cross-training/cross-training-verif.js';
 
 // ============================================================
@@ -37,6 +40,24 @@ test('pasChiffre : boucle dans [min, max] et part du minimum pour une valeur abs
     assert.equal(pasChiffre(null, 1), 1);       // valeur absente : départ à min
     assert.equal(pasChiffre(2, 10), 2);         // un tour complet revient au départ
     assert.equal(pasChiffre(2, -10), 2);
+});
+
+test('dizaineMaxNumero : 3 jusqu’à 39, élargi à la dizaine du numéro au-delà (max 99, deux chiffres)', () => {
+    assert.equal(dizaineMaxNumero('05'), 3);    // numéro usuel : tambour 0-3
+    assert.equal(dizaineMaxNumero('30'), 3);
+    assert.equal(dizaineMaxNumero('32'), 3);    // au-delà de 30 mais sous 40 : toujours 0-3
+    assert.equal(dizaineMaxNumero('39'), 3);
+    assert.equal(dizaineMaxNumero('40'), 4);    // le tambour s'élargit juste ce qu'il faut
+    assert.equal(dizaineMaxNumero('45'), 4);
+    assert.equal(dizaineMaxNumero('78'), 7);
+    assert.equal(dizaineMaxNumero('99'), 9);
+    assert.equal(dizaineMaxNumero(45), 4);      // nombre aussi bien que chaîne
+    assert.equal(dizaineMaxNumero(120), 9);     // au-delà de 99 : ramené à deux chiffres
+    assert.equal(dizaineMaxNumero(''), 3);      // illisible ou absent : borne ordinaire
+    assert.equal(dizaineMaxNumero(null), 3);
+    assert.equal(dizaineMaxNumero(undefined), 3);
+    assert.equal(dizaineMaxNumero('x'), 3);
+    assert.equal(dizaineMaxNumero(-4), 3);
 });
 
 test('decomposerRep / composerRep : trois chiffres, centaines 0-1, total 0..199', () => {
@@ -131,7 +152,7 @@ function resultatEcrit() {
 test('vueFiche (REP écrits) : numéro, temps, lignes colorées et doutes de lecture', () => {
     const vue = vueFiche(resultatEcrit(), configEssai());
     assert.ok(vue);
-    assert.deepEqual(vue.numero, { code: '23', dizaine: 2, unite: 3 });
+    assert.deepEqual(vue.numero, { code: '23', dizaine: 2, unite: 3, dizaineMax: 3 });
     assert.deepEqual(vue.temps, { minutes: 4, dizaines: 3, unites: 5 });
     assert.equal(vue.tempsRenseigne, true);
     assert.equal(vue.modeEcrit, true);
@@ -183,7 +204,7 @@ test('vueFiche (cases à cocher) : chiffres décomposés du total, ni doute ni s
     };
     const vue = vueFiche(resultat, config);
     assert.equal(vue.modeEcrit, false);
-    assert.deepEqual(vue.numero, { code: '05', dizaine: 0, unite: 5 });
+    assert.deepEqual(vue.numero, { code: '05', dizaine: 0, unite: 5, dizaineMax: 3 });
     assert.equal(vue.tempsRenseigne, false);
     assert.deepEqual(vue.temps, { minutes: 0, dizaines: 0, unites: 0 });
 
@@ -230,14 +251,45 @@ test('fixerRep : une suggestion fixe le total, borné à 0..199', () => {
     assert.equal(fixerRep(r, 5, 10), null);
 });
 
-test('changerNumero : dizaine et unité tournent, 00 reste atteignable au passage', () => {
-    const r = resultatEcrit();
+test('changerNumero : dizaine 0-3 jusqu’à 39 puis élargie au numéro (45 → 0-4), unité 0-9, 00 reste atteignable au passage', () => {
+    const r = resultatEcrit();                            // code '23'
     assert.equal(changerNumero(r, 1, 1), '24');
     assert.equal(changerNumero(r, 1, 6), '20');           // 4 + 6 → 0
-    assert.equal(changerNumero(r, 0, -3), '90');          // dizaine 2 → 9
-    assert.equal(changerNumero(r, 0, 1), '0');            // 90 → dizaine 0 → 00
+    assert.equal(changerNumero(r, 0, 1), '30');           // dizaine 2 → 3 (dernière dizaine)
+    assert.equal(changerNumero(r, 0, 1), '0');            // 30 → dizaine 0 → 00
     assert.equal(r.code, '0');
     assert.equal(changerNumero(r, 1, 5), '5');            // 00 → unité 5 → 05
+    assert.equal(changerNumero(r, 0, -1), '35');          // 05 → dizaine 3 (0 − 1 → 3)
+    assert.equal(changerNumero(r, 0, 1), '5');            // 35 → dizaine 0 (3 + 1 → 0)
+
+    // Numéro 32 (au-delà de 30, sous 40) : tambour ordinaire 0-3.
+    const r32 = resultatEcrit();
+    r32.code = '32';
+    assert.equal(changerNumero(r32, 0, -1), '22');        // dizaine 3 → 2
+    assert.equal(changerNumero(r32, 0, 1), '32');         // 22 → dizaine 2 → 3
+    assert.equal(changerNumero(r32, 1, 1), '33');         // unité 2 → 3
+    assert.equal(changerNumero(r32, 0, 1), '3');          // 33 → dizaine 3 → 0 → 03
+    assert.equal(changerNumero(r32, 1, 1), '4');          // 03 → unité 3 → 4
+
+    // Numéro 45 : la dizaine s'élargit à 4 (0..4) le temps de ce numéro.
+    const r45 = resultatEcrit();
+    r45.code = '45';
+    assert.equal(changerNumero(r45, 0, -1), '35');        // dizaine 4 → 3
+    assert.equal(changerNumero(r45, 0, -1), '25');
+    const r45b = resultatEcrit();
+    r45b.code = '45';
+    assert.equal(changerNumero(r45b, 0, 1), '5');         // 45 → dizaine 4 → 0 → 05
+    assert.equal(r45b.code, '5');
+    assert.equal(changerNumero(r45b, 0, -1), '35');       // 05 : le tambour a retrouvé sa borne 0-3
+    const r78 = resultatEcrit();
+    r78.code = '78';
+    assert.equal(changerNumero(r78, 0, -1), '68');        // 78 : dizaine 7 → 6
+    assert.equal(changerNumero(r78, 0, 1), '8');          // 68 : borne redevenue 0-6 → 08
+    const r99 = resultatEcrit();
+    r99.code = '99';
+    assert.equal(changerNumero(r99, 1, 1), '90');         // 99 → unité 9 → 0
+    assert.equal(changerNumero(r99, 0, 1), '0');          // 90 → dizaine 9 → 0 → 00
+
     assert.equal(changerNumero(null, 1, 1), null);
 });
 
@@ -360,4 +412,183 @@ test('alternativesRep : la deuxième hypothèse d’un chiffre douteux remplace 
     // Résultat sans écriture (mode « cases à cocher ») ou absent.
     assert.deepEqual(alternativesRep({ ecrit: null }, 1, 45), []);
     assert.deepEqual(alternativesRep(null, 1, 45), []);
+});
+
+// ============================================================
+// FICHE NUMÉRIQUE : SAISIE SANS FICHE PAPIER
+// ============================================================
+test('resultatVierge : même forme que lireFiche(), une ligne sans niveau par exercice de la leçon', () => {
+    const r = resultatVierge('23', configEssai());
+    assert.equal(r.ok, true);
+    assert.equal(r.code, '23');
+    assert.equal(r.temps, null);
+    assert.equal(r.ecrit, null);
+    assert.deepEqual(r.validations, [
+        { mouvementId: 'air-squat', rang: 0, reps: 0, noRep: 0 },
+        { mouvementId: 'plank', rang: 0, reps: 0, noRep: 0 },
+        { mouvementId: 'lunges', rang: 0, reps: 0, noRep: 0 }
+    ]);
+    assert.deepEqual(r.coches, { lignes: null });
+
+    // Le numéro est normalisé comme celui d'une fiche lue (« 05 » → « 5 »).
+    assert.equal(resultatVierge('05', configEssai()).code, '5');
+    assert.equal(resultatVierge(30, configEssai()).code, '30');
+
+    // Sans config : les exercices par défaut de la leçon.
+    const defaut = resultatVierge('7');
+    assert.ok(defaut.validations.length > 0);
+    assert.ok(defaut.validations.every(v => v.rang === 0 && v.reps === 0 && v.noRep === 0));
+});
+
+test('vueFiche (fiche numérique vierge) : rang 0 = ligne « à remplir », ni niveau ni couleur', () => {
+    const vue = vueFiche(resultatVierge('23', configEssai()), configEssai());
+    assert.ok(vue);
+    assert.deepEqual(vue.numero, { code: '23', dizaine: 2, unite: 3, dizaineMax: 3 });
+    assert.equal(vue.tempsRenseigne, false);
+    assert.deepEqual(vue.temps, { minutes: 0, dizaines: 0, unites: 0 });
+    assert.equal(vue.modeEcrit, false);
+    assert.deepEqual(vue.alertes, []);
+    assert.deepEqual(vue.doutes, []);
+
+    assert.equal(vue.lignes.length, 3);
+    vue.lignes.forEach((ligne, i) => {
+        assert.equal(ligne.index, i);
+        assert.equal(ligne.exercice, i + 1);
+        assert.equal(ligne.rang, 0);
+        assert.equal(ligne.choisie, false);
+        assert.equal(ligne.niveau, '');
+        assert.equal(ligne.couleur, '#94a3b8');        // gris « à remplir »
+        assert.equal(ligne.reps, 0);
+        assert.equal(ligne.noRep, 0);
+        assert.equal(ligne.modifie, false);            // rien de lu à corriger
+        assert.equal(ligne.aVerifier, false);
+        assert.deepEqual(ligne.alternatives, []);
+    });
+    assert.equal(vue.lignes[0].libelle, 'Air Squat');
+
+    // Une ligne d'une fiche LUE garde son niveau et sa couleur.
+    const lue = vueFiche(resultatEcrit(), configEssai()).lignes[0];
+    assert.equal(lue.choisie, true);
+    assert.equal(lue.niveau, 'N3');
+    assert.equal(lue.couleur, '#ef4444');
+
+    // Personnels numéros sur deux chiffres : le tambour des dizaines reste
+    // 0-3 jusqu'à 39 (30 et 32 n'ajoutent pas de dizaine inutile), puis
+    // s'élargit à la dizaine du numéro au-delà (45 → 4, 78 → 7, 99 → 9).
+    const numero = (code) => vueFiche(resultatVierge(code, configEssai()), configEssai()).numero;
+    assert.deepEqual(numero('30'), { code: '30', dizaine: 3, unite: 0, dizaineMax: 3 });
+    assert.deepEqual(numero('32'), { code: '32', dizaine: 3, unite: 2, dizaineMax: 3 });
+    assert.deepEqual(numero('45'), { code: '45', dizaine: 4, unite: 5, dizaineMax: 4 });
+    assert.deepEqual(numero('78'), { code: '78', dizaine: 7, unite: 8, dizaineMax: 7 });
+    assert.deepEqual(numero('99'), { code: '99', dizaine: 9, unite: 9, dizaineMax: 9 });
+});
+
+test('basculerNiveau : toucher un niveau le choisit, le retoucher l’efface (rang 0)', () => {
+    const r = resultatVierge('7', configEssai());
+    assert.equal(basculerNiveau(r, 0, 3), 3);
+    assert.equal(r.validations[0].rang, 3);
+    assert.equal(basculerNiveau(r, 0, 2), 2);         // un autre niveau remplace
+    assert.equal(basculerNiveau(r, 0, 2), 0);         // le même l'efface
+    assert.equal(r.validations[0].rang, 0);
+    assert.equal(basculerNiveau(r, 0, 9), 4);         // borné à N4
+    assert.equal(basculerNiveau(r, 9, 1), null);      // ligne inexistante
+    assert.equal(basculerNiveau(null, 0, 1), null);
+
+    // La vue suit : niveau choisi, badge coloré, puis vide.
+    assert.equal(vueFiche(r, configEssai()).lignes[0].niveau, 'N4');
+    assert.equal(vueFiche(r, configEssai()).lignes[0].couleur, '#111827');
+    basculerNiveau(r, 0, 4);
+    const vide = vueFiche(r, configEssai()).lignes[0];
+    assert.equal(vide.choisie, false);
+    assert.equal(vide.niveau, '');
+});
+
+test('validationsChoisies : seules les lignes qui portent un niveau partent à l’enregistrement', () => {
+    const r = resultatVierge('12', configEssai());
+    basculerNiveau(r, 0, 4);
+    basculerNiveau(r, 2, 1);
+    r.validations[0].reps = 45;
+    assert.deepEqual(validationsChoisies(r), [
+        { mouvementId: 'air-squat', rang: 4, reps: 45, noRep: 0 },
+        { mouvementId: 'lunges', rang: 1, reps: 0, noRep: 0 }
+    ]);
+    assert.deepEqual(validationsChoisies(resultatVierge('12', configEssai())), []);
+    assert.deepEqual(validationsChoisies(null), []);
+});
+
+test('controleSaisie : numéro 1..99, REP/NO REP sans niveau refusés, fiche vide refusée', () => {
+    // Numéro hors 1..99 (deux chiffres, NUMERO_MAX = 99) : 00, vide, 100.
+    assert.deepEqual(controleSaisie(resultatVierge('0', configEssai())),
+        { ok: false, motif: 'numero', code: 0 });
+    assert.deepEqual(controleSaisie(resultatVierge('', configEssai())),
+        { ok: false, motif: 'numero', code: 0 });
+    assert.deepEqual(controleSaisie(resultatVierge('100', configEssai())),
+        { ok: false, motif: 'numero', code: 100 });
+
+    // Aucun exercice rempli.
+    assert.deepEqual(controleSaisie(resultatVierge('30', configEssai())), { ok: false, motif: 'aucune' });
+
+    // Au-delà de 30 (32, 45, 99) : le numéro est accepté dès qu'un exercice est rempli.
+    const r32 = resultatVierge('32', configEssai());
+    basculerNiveau(r32, 0, 1);
+    assert.deepEqual(controleSaisie(r32), { ok: true });
+    const r45 = resultatVierge('45', configEssai());
+    basculerNiveau(r45, 2, 4);
+    assert.deepEqual(controleSaisie(r45), { ok: true });
+    const r99 = resultatVierge('99', configEssai());
+    basculerNiveau(r99, 1, 2);
+    assert.deepEqual(controleSaisie(r99), { ok: true });
+
+    // Un exercice rempli, les autres laissés vierges (non réalisés) : accepté.
+    const r = resultatVierge('30', configEssai());
+    basculerNiveau(r, 1, 2);
+    r.validations[1].reps = 40;
+    r.validations[1].noRep = 1;
+    r.temps = 435;
+    assert.deepEqual(controleSaisie(r), { ok: true });
+
+    // REP ou NO REP sans niveau : refus, avec le numéro de l'exercice.
+    const r2 = resultatVierge('7', configEssai());
+    r2.validations[0].reps = 12;
+    assert.deepEqual(controleSaisie(r2), { ok: false, motif: 'niveau', exercice: 1 });
+    r2.validations[0].reps = 0;
+    r2.validations[2].noRep = 2;
+    assert.deepEqual(controleSaisie(r2), { ok: false, motif: 'niveau', exercice: 3 });
+
+    // Résultat absent : numéro 00.
+    assert.deepEqual(controleSaisie(null), { ok: false, motif: 'numero', code: 0 });
+});
+
+test('rafraichirSaisie : réaligne sur la leçon, garde la saisie des mouvements conservés', () => {
+    const r = resultatVierge('9', configEssai());
+    basculerNiveau(r, 0, 3);                          // air-squat N3
+    r.validations[0].reps = 45;
+    basculerNiveau(r, 2, 1);                          // lunges N1
+
+    // Le professeur remplace plank par un autre mouvement : air-squat garde sa
+    // saisie, le nouveau arrive vierge, lunges (retiré) disparaît.
+    const config = {
+        fiche: { exercices: ['air-squat', 'squat-temps'], temps: true, reps: 'ecrit' },
+        roles: [{
+            id: 'athlete',
+            contrats: [
+                { id: 'air-squat', label: 'Air Squat' },
+                { id: 'squat-temps', label: 'Squat à temps' }
+            ]
+        }]
+    };
+    assert.equal(rafraichirSaisie(r, config), r);
+    assert.deepEqual(r.validations, [
+        { mouvementId: 'air-squat', rang: 3, reps: 45, noRep: 0 },
+        { mouvementId: 'squat-temps', rang: 0, reps: 0, noRep: 0 }
+    ]);
+    assert.deepEqual(controleSaisie(r), { ok: true });
+
+    // Retour à la leçon d'origine : air-squat toujours là, lunges revient vide.
+    rafraichirSaisie(r, configEssai());
+    assert.deepEqual(r.validations.map(v => v.mouvementId), ['air-squat', 'plank', 'lunges']);
+    assert.equal(r.validations[0].rang, 3);
+    assert.equal(r.validations[2].rang, 0);
+
+    assert.equal(rafraichirSaisie(null, config), null);
 });

@@ -5,6 +5,12 @@
 // (valeur précédente / actuelle / suivante) : taper le voisin ou faire glisser
 // verticalement corrige un chiffre mal lu, sur place.
 //
+// Le même écran sert de FICHE NUMÉRIQUE quand l'élève n'a pas de fiche papier :
+// mode 'saisie' sur un résultat vierge (resultatVierge()), de la même forme que
+// celui de lireFiche() — le numéro va de 1 à 99 (deux chiffres) et son tambour
+// des dizaines s'arrête à 3 (0..39) sauf si le numéro affiché est plus grand
+// (dizaineMaxNumero).
+//
 // Deux parties dans ce fichier :
 //   1. le MODÈLE PUR, testable en Node sans DOM — le pas d'un tambour
 //      (pasChiffre), la décomposition des REP (0..199, centaine bornée 0-1) et
@@ -21,7 +27,7 @@
 // ni à document ni à window.
 
 import { NIVEAUX_CROSS, construireConfigContratsDefaut } from './cross-training-config.js';
-import { decrireFiche, tempsFiche } from './cross-training-fiche.js';
+import { decrireFiche, tempsFiche, exercicesLecon, NUMERO_MAX } from './cross-training-fiche.js';
 
 // ============================================================
 // TAMBOURS, REP ET TEMPS (calculs purs)
@@ -29,6 +35,11 @@ import { decrireFiche, tempsFiche } from './cross-training-fiche.js';
 
 const POIDS_REP = [100, 10, 1];
 const CLES_REP = ['centaines', 'dizaines', 'unites'];
+// Dizaine maximale ORDINAIRE du numéro personnel : 3 (0..39, les classes
+// usuelles) — la dizaine des numéros 1..39. Au-delà de 39 le tambour s'élargit
+// à la dizaine du numéro affiché (voir dizaineMaxNumero), sans jamais dépasser
+// NUMERO_MAX (99 : deux chiffres, comme la fiche papier).
+const DIZAINE_MAX = 3;
 
 /**
  * Poids d'une position de chiffre dans un total de REP :
@@ -60,6 +71,22 @@ export function pasChiffre(valeur, delta, min = 0, max = 9) {
     const depart = Number.isFinite(brut) ? Math.trunc(brut) : bas;
     const rang = (((depart - bas + pas) % taille) + taille) % taille;
     return bas + rang;
+}
+
+/**
+ * Dizaine maximale du tambour du numéro pour un numéro donné : 3 par défaut
+ * (0..39, les classes usuelles), élargie à la dizaine du numéro quand il
+ * dépasse 39 (45 → 4, 78 → 7, 99 → 9) : un numéro saisi au pavé au-delà de 30
+ * (NUMERO_MAX = 99, deux chiffres) reste ainsi affichable et corrigeable au
+ * tambour, sans ajouter de dizaines inutiles pour les numéros usuels. Un
+ * numéro illisible retombe sur la borne ordinaire (3), un numéro au-delà de 99
+ * est ramené à 99 (9).
+ * @param {string|number} code - numéro personnel (« 32 », « 45 », 78…)
+ * @returns {number} 3 pour 0..39, puis la dizaine du numéro jusqu'à 9
+ */
+export function dizaineMaxNumero(code) {
+    const nombre = Math.min(NUMERO_MAX, Math.max(0, Math.trunc(Number(code)) || 0));
+    return Math.max(DIZAINE_MAX, Math.floor(nombre / 10));
 }
 
 /**
@@ -201,9 +228,18 @@ export function fixerRep(resultat, index, valeur) {
 }
 
 /**
- * Fait tourner un chiffre du NUMÉRO (position 0 = dizaine, 1 = unité). Le
- * numéro 00 reste atteignable au passage (pour boucler de 01 à 09) : c'est
- * l'enregistrement qui le refuse.
+ * Fait tourner un chiffre du NUMÉRO (position 0 = dizaine, 1 = unité). La
+ * dizaine tourne sur 0..dizaineMaxNumero(numéro affiché) : 0-3 jusqu'à 39,
+ * élargie à la dizaine du numéro au-delà (45 : 0-4, 78 : 0-7). Le numéro 00
+ * reste atteignable au passage : c'est l'enregistrement qui le refuse
+ * (controleSaisie pour la fiche numérique, le scan pour la fiche papier), et
+ * 1..99 sont désormais tous valables (NUMERO_MAX = 99).
+ *
+ * Limite assumée du tambour : depuis un numéro ≥ 40, la dizaine ne peut que
+ * redescendre ou repartir de 0 — un cran vers le bas ramène sous la dizaine
+ * haute (78 → 68, la borne redescend à 6), un cran vers le haut depuis la
+ * dizaine haute repasse à 0 (45 → 05, la borne redevient 3). Pour remonter
+ * (32 → 45, 68 → 78), on repasse par le pavé du numéro ou par « ← Mes rôles ».
  * @returns {string|null} le nouveau numéro (« 5 », « 23 »…), ou null si absent
  */
 export function changerNumero(resultat, position, delta) {
@@ -212,7 +248,7 @@ export function changerNumero(resultat, position, delta) {
         .padStart(2, '0');
     const chiffres = [Number(code[0]) || 0, Number(code[1]) || 0];
     const p = Number(position) === 0 ? 0 : 1;
-    chiffres[p] = pasChiffre(chiffres[p], delta, 0, 9);
+    chiffres[p] = pasChiffre(chiffres[p], delta, 0, p === 0 ? dizaineMaxNumero(resultat.code) : 9);
     resultat.code = String(chiffres[0] * 10 + chiffres[1]);
     return resultat.code;
 }
@@ -257,15 +293,25 @@ export function changerNoRep(resultat, index, delta) {
 // ============================================================
 // VUE DE LA FICHE (pure) : ce que l'écran cloné affiche
 // ============================================================
+// Couleur du badge d'une ligne SANS niveau : fiche numérique encore à remplir
+// (rang 0, voir resultatVierge()).
+const COULEUR_VIDE = '#94a3b8';
+
 function chiffreDe(valeur, position) {
     const chiffres = decomposerRep(valeur);
     return chiffres[CLES_REP[position]] || 0;
 }
 
 /**
- * Vue de la fiche lue, pour l'écran de vérification cloné : numéro, temps et
- * une ligne par exercice (couleur du niveau, REP en trois chiffres avec leur
- * doute de lecture, NO REP, suggestions). Recalculée après chaque correction.
+ * Vue de la fiche lue (ou de la fiche numérique en cours de saisie), pour
+ * l'écran cloné : numéro, temps et une ligne par exercice (couleur du niveau,
+ * REP en trois chiffres avec leur doute de lecture, NO REP, suggestions).
+ * Recalculée après chaque correction.
+ *
+ * Chaque ligne porte `choisie` : false quand le niveau n'est pas encore choisi
+ * (rang 0 — fiche NUMÉRIQUE seulement, aucune lecture ne produit rang 0) ; son
+ * `niveau` est alors vide et sa `couleur` neutre (COULEUR_VIDE) : le badge
+ * affiche « EX n · à remplir ».
  *
  * Chaque chiffre porte : `chiffre` (valeur actuelle), `lu` (chiffre lu sur la
  * fiche), `doute` (lecture hésitante), `seconde` (2e hypothèse de lecture) et
@@ -274,7 +320,7 @@ function chiffreDe(valeur, position) {
  * `modifie` d'une ligne compare au résultat de la lecture (`resultat.coches`),
  * dans les deux modes (REP écrits et cases à cocher).
  *
- * @param {object} resultat - retour de lireFiche(), corrigé ou non
+ * @param {object} resultat - retour de lireFiche() ou resultatVierge(), corrigé ou non
  * @param {object} [config]
  * @returns {object|null} null si la lecture n'est pas valide
  */
@@ -315,8 +361,12 @@ export function vueFiche(resultat, config) {
             };
         });
 
-        const rang = Number(ligne.rang) || 1;
+        // rang 0 = niveau pas encore choisi (fiche numérique à remplir) ; une
+        // lecture ne produit jamais 0 (lireFiche() refuse une ligne qui porte
+        // des mesures sans niveau).
+        const rang = Math.min(4, Math.max(0, Math.trunc(Number(ligne.rang)) || 0));
         const niveau = NIVEAUX_CROSS.find(n => n.rang === rang) || null;
+        const choisie = rang >= 1;
         const noRep = Number(ligne.noRep) || 0;
         const modifie = !!lue && (
             (Number(lue.reps) || 0) !== reps
@@ -329,8 +379,9 @@ export function vueFiche(resultat, config) {
             mouvementId: ligne.mouvementId,
             libelle: ligne.mouvement || '',
             rang,
-            niveau: niveau ? niveau.label : `N${rang}`,
-            couleur: niveau ? niveau.couleur : '#475569',
+            choisie,
+            niveau: choisie ? (niveau ? niveau.label : `N${rang}`) : '',
+            couleur: choisie ? (niveau ? niveau.couleur : '#475569') : COULEUR_VIDE,
             reps,
             noRep,
             modifie,
@@ -347,7 +398,12 @@ export function vueFiche(resultat, config) {
     const temps = tempsFiche(cfg) ? decomposerTemps(resultat.temps) : null;
     return {
         code: description.code,
-        numero: { code, dizaine: Number(code[0]) || 0, unite: Number(code[1]) || 0 },
+        numero: {
+            code,
+            dizaine: Number(code[0]) || 0,
+            unite: Number(code[1]) || 0,
+            dizaineMax: dizaineMaxNumero(code)
+        },
         temps: tempsFiche(cfg) ? (temps || { minutes: 0, dizaines: 0, unites: 0 }) : null,
         tempsRenseigne: !!temps,
         lignes,
@@ -355,6 +411,111 @@ export function vueFiche(resultat, config) {
         alertes: lignes.filter(l => l.aVerifier).reduce((acc, l) => acc.concat(l.doutes), []),
         modeEcrit: !!ecrit
     };
+}
+
+// ============================================================
+// FICHE NUMÉRIQUE : SAISIE SANS FICHE PAPIER (pure)
+// ============================================================
+// Quand l'élève n'a pas de fiche papier, le kiosk fabrique un résultat VIERGE
+// de la même forme que celui de lireFiche() : la fiche clonée, ses tambours et
+// enregistrerFiche() s'appliquent tels quels. Un exercice sans niveau (rang 0)
+// est un exercice NON RÉALISÉ : il s'ignore à l'enregistrement, tandis qu'une
+// ligne qui porte des REP ou des NO REP sans niveau est refusée — la règle
+// même de lireFiche() pour la fiche papier.
+
+/**
+ * Résultat « vierge » de la fiche numérique : le numéro personnel saisi,
+ * aucun temps, aucune mesure, une ligne (rang 0) par exercice de la leçon.
+ * @param {string|number} code - numéro personnel saisi (1..NUMERO_MAX)
+ * @param {object} [config]
+ * @returns {object} résultat de la forme de lireFiche() ({ ok: true, … })
+ */
+export function resultatVierge(code, config) {
+    const cfg = config || construireConfigContratsDefaut();
+    const nombre = parseInt(code, 10) || 0;
+    return {
+        ok: true,
+        code: String(nombre),
+        temps: null,
+        ecrit: null,
+        validations: exercicesLecon(cfg).map(m => ({
+            mouvementId: m.id, rang: 0, reps: 0, noRep: 0
+        })),
+        coches: { lignes: null }
+    };
+}
+
+/**
+ * Pastille de niveau en mode SAISIE : toucher le niveau déjà choisi l'efface
+ * (l'exercice n'a finalement pas été réalisé, rang 0), toucher un autre niveau
+ * le remplace. Borné à N1..N4, comme changerNiveau().
+ * @param {object} resultat - fiche numérique, modifiée en place
+ * @param {number} index - rang de la ligne dans resultat.validations
+ * @param {number} rang - niveau touché (1..4)
+ * @returns {number|null} le niveau retenu (0 = aucun), ou null si la ligne n'existe pas
+ */
+export function basculerNiveau(resultat, index, rang) {
+    const validation = validationDe(resultat, index);
+    if (!validation) return null;
+    const r = Math.min(4, Math.max(1, Math.trunc(Number(rang)) || 1));
+    validation.rang = (Math.trunc(Number(validation.rang)) || 0) === r ? 0 : r;
+    return validation.rang;
+}
+
+/**
+ * Les lignes de la fiche qui portent un niveau : ce sont les seules qui
+ * partent à l'enregistrement (une ligne sans niveau = exercice non réalisé).
+ * @param {object} resultat
+ * @returns {Array<object>} validations avec rang ≥ 1
+ */
+export function validationsChoisies(resultat) {
+    const liste = (resultat && Array.isArray(resultat.validations)) ? resultat.validations : [];
+    return liste.filter(v => v && (Math.trunc(Number(v.rang)) || 0) >= 1);
+}
+
+/**
+ * Contrôle d'enregistrement de la fiche numérique, avec les règles de
+ * lireFiche() : numéro de 1 à NUMERO_MAX, ligne vierge (ni niveau, ni mesure)
+ * ignorée, ligne avec des REP ou des NO REP mais sans niveau refusée, et au
+ * moins un exercice réalisé.
+ * @param {object} resultat - fiche numérique (resultatVierge(), corrigée)
+ * @returns {{ok:true}
+ *          |{ok:false, motif:'numero', code:number}
+ *          |{ok:false, motif:'niveau', exercice:number}
+ *          |{ok:false, motif:'aucune'}}
+ */
+export function controleSaisie(resultat) {
+    const code = parseInt(resultat && resultat.code, 10) || 0;
+    if (code < 1 || code > NUMERO_MAX) return { ok: false, motif: 'numero', code };
+    const validations = (resultat && Array.isArray(resultat.validations)) ? resultat.validations : [];
+    for (let i = 0; i < validations.length; i++) {
+        const v = validations[i] || {};
+        if ((Math.trunc(Number(v.rang)) || 0) >= 1) continue;
+        if ((Number(v.reps) || 0) > 0 || (Number(v.noRep) || 0) > 0) {
+            return { ok: false, motif: 'niveau', exercice: i + 1 };
+        }
+    }
+    if (validationsChoisies(resultat).length === 0) return { ok: false, motif: 'aucune' };
+    return { ok: true };
+}
+
+/**
+ * Réaligne la fiche numérique sur les exercices de la leçon quand le
+ * professeur change la sélection en cours de route : un mouvement conservé
+ * garde sa saisie, un nouveau arrive vierge (rang 0), un retiré disparaît.
+ * @param {object} resultat - fiche numérique, modifiée en place
+ * @param {object} [config]
+ * @returns {object|null} le même résultat
+ */
+export function rafraichirSaisie(resultat, config) {
+    if (!resultat) return null;
+    const cfg = config || construireConfigContratsDefaut();
+    const anciennes = Array.isArray(resultat.validations) ? resultat.validations : [];
+    resultat.validations = exercicesLecon(cfg).map((m) => {
+        const avant = anciennes.find(v => v && v.mouvementId === m.id);
+        return avant || { mouvementId: m.id, rang: 0, reps: 0, noRep: 0 };
+    });
+    return resultat;
 }
 
 // ============================================================
@@ -485,7 +646,7 @@ function ligneExercice(ligne) {
     entete.appendChild(noeud('span',
         `background:${ligne.couleur};color:#ffffff;border-radius:10px;padding:2px 10px;`
         + 'font-weight:900;font-size:13px;letter-spacing:0.02em',
-        `EX ${ligne.exercice} · ${ligne.niveau}`));
+        `EX ${ligne.exercice} · ${ligne.niveau || 'à remplir'}`));
     if (ligne.libelle) {
         entete.appendChild(noeud('span', `color:${PALETTE.encre};font-weight:900;font-size:14px`, ligne.libelle));
     }
@@ -576,8 +737,10 @@ function ligneExercice(ligne) {
 /**
  * Le haut de la fiche : le NUMÉRO (deux tambours, dizaine puis unité) et, si
  * la fiche l'imprime, le TEMPS du WOD (minutes : dizaines, unités).
+ * La dizaine du numéro tourne sur 0..vue.numero.dizaineMax (dizaineMaxNumero :
+ * 0-3 jusqu'à 39, élargie à la dizaine du numéro au-delà).
  */
-function enteteFiche(vue) {
+function enteteFiche(vue, mode) {
     const haut = noeud('div',
         'display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;text-align:left');
 
@@ -588,7 +751,7 @@ function enteteFiche(vue) {
         'Mon numéro'));
     const tamboursNumero = noeud('div', 'display:flex;align-items:flex-end;gap:4px');
     tamboursNumero.appendChild(tambour({
-        cle: 'numero-0', valeur: vue.numero.dizaine, min: 0, max: 9, libelle: 'Dizaine du numéro'
+        cle: 'numero-0', valeur: vue.numero.dizaine, min: 0, max: vue.numero.dizaineMax, libelle: 'Dizaine du numéro'
     }));
     tamboursNumero.appendChild(tambour({
         cle: 'numero-1', valeur: vue.numero.unite, min: 0, max: 9, libelle: 'Unité du numéro'
@@ -601,7 +764,9 @@ function enteteFiche(vue) {
         zoneTemps.appendChild(noeud('p',
             `margin:0;color:${PALETTE.doux};font-size:11px;font-weight:900;text-transform:uppercase;`
             + 'letter-spacing:0.04em',
-            vue.tempsRenseigne ? 'Temps du WOD' : 'Temps du WOD — non lu'));
+            vue.tempsRenseigne
+                ? 'Temps du WOD'
+                : (mode === 'saisie' ? 'Temps du WOD (0:00 = pas de temps)' : 'Temps du WOD — non lu')));
         const tamboursTemps = noeud('div', 'display:flex;align-items:flex-end;gap:4px');
         tamboursTemps.appendChild(tambour({
             cle: 'temps-minutes', valeur: vue.temps.minutes, min: 0, max: 9, libelle: 'Minutes du temps'
@@ -621,13 +786,14 @@ function enteteFiche(vue) {
     return haut;
 }
 
-function construire(vue) {
+function construire(vue, mode) {
+    const saisie = mode === 'saisie';
     const section = noeud('div', 'text-align:left;color:#0f172a');
     section.appendChild(noeud('p',
         'margin:0 0 12px;color:#64748b;font-size:11px;font-weight:900;text-transform:uppercase;'
         + 'letter-spacing:0.04em;text-align:center',
-        'Fiche lue — vérifie avant d’enregistrer'));
-    section.appendChild(enteteFiche(vue));
+        saisie ? 'Ma fiche — activité en cours' : 'Fiche lue — vérifie avant d’enregistrer'));
+    section.appendChild(enteteFiche(vue, mode));
 
     if (vue.alertes.length) {
         section.appendChild(noeud('p',
@@ -637,7 +803,9 @@ function construire(vue) {
     }
     section.appendChild(noeud('p',
         'margin:10px 0 0;color:#64748b;font-size:11px;font-weight:800',
-        'Chaque chiffre se corrige : tape la valeur au-dessus ou en dessous, ou fais glisser verticalement.'));
+        saisie
+            ? 'Touche ton niveau, puis tes REP et NO REP : tape la valeur au-dessus ou en dessous d’un chiffre, ou fais glisser verticalement.'
+            : 'Chaque chiffre se corrige : tape la valeur au-dessus ou en dessous, ou fais glisser verticalement.'));
 
     vue.lignes.forEach((ligne) => section.appendChild(ligneExercice(ligne)));
     return section;
@@ -654,14 +822,24 @@ function ecouter(zone, type, gestionnaire) {
  * clavier, pastille de niveau, suggestion « Peut-être ») réécrit `resultat` et
  * redessine la fiche, en rendant le focus à la commande utilisée.
  *
+ * Deux modes :
+ *   - 'verif' (défaut) : la fiche PAPIER lue par la caméra, titre « Fiche lue —
+ *     vérifie avant d’enregistrer », les pastilles posent toujours un niveau
+ *     (changerNiveau) ;
+ *   - 'saisie' : la fiche NUMÉRIQUE du kiosk sans papier (resultatVierge()),
+ *     titre « Ma fiche — activité en cours », ligne sans niveau = badge
+ *     « EX n · à remplir » et pastille active que l'on retouche pour l'effacer
+ *     (basculerNiveau, rang 0).
+ *
  * @param {object} args
- * @param {HTMLElement} args.zone - conteneur (la carte de vérification de scan.js)
- * @param {object} args.resultat - retour de lireFiche(), corrigé EN PLACE
+ * @param {HTMLElement} args.zone - conteneur (carte de vérification de scan.js, ou fiche du kiosk)
+ * @param {object} args.resultat - retour de lireFiche() ou resultatVierge(), corrigé EN PLACE
  * @param {object} [args.config]
  * @param {(vue:object)=>void} [args.onChangement] - appelé après chaque correction
+ * @param {'verif'|'saisie'} [args.mode='verif']
  * @returns {{rendre:()=>void}|null}
  */
-export function creerFicheVerification({ zone, resultat, config = null, onChangement = null } = {}) {
+export function creerFicheVerification({ zone, resultat, config = null, onChangement = null, mode = 'verif' } = {}) {
     if (!zone || !resultat) return null;
 
     // Un seul jeu d'écouteurs par conteneur : un nouveau scan remplace ceux du
@@ -681,7 +859,7 @@ export function creerFicheVerification({ zone, resultat, config = null, onChange
             ? actif.getAttribute('data-cle')
             : null;
         zone.textContent = '';
-        zone.appendChild(construire(vue));
+        zone.appendChild(construire(vue, mode));
         if (cle) {
             const cible = zone.querySelector(`[data-cle="${cle}"]`);
             if (cible && typeof cible.focus === 'function') cible.focus();
@@ -722,7 +900,11 @@ export function creerFicheVerification({ zone, resultat, config = null, onChange
         if (pastille) {
             const index = Number(pastille.getAttribute('data-index'));
             const rang = Number(pastille.getAttribute('data-niveau'));
-            changer(() => changerNiveau(resultat, index, rang));
+            // En saisie (fiche numérique), retoucher le niveau actif l'efface :
+            // l'exercice n'a finalement pas été réalisé.
+            changer(() => (mode === 'saisie'
+                ? basculerNiveau(resultat, index, rang)
+                : changerNiveau(resultat, index, rang)));
             return;
         }
         const suggestion = cible.closest('[data-rep]');

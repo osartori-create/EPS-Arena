@@ -1,13 +1,15 @@
 // src/js/modules/cross-training/cross-training-kiosk.js
 // Kiosk élève du module « Cross Training ».
-// Flux : numéro → rôle → (athlète : mouvement → niveau atteint) /
-// (juge, préparateur : palier atteint) / (évaluation : fiche WOD → note /20) →
-// confirmation → relais Firebase (ou QR de secours hors ligne).
+// Flux : numéro → FICHE NUMÉRIQUE de l'activité en cours (une ligne par
+// exercice de la leçon : niveau + REP + NO REP, et le temps du WOD) →
+// confirmation → relais Firebase (ou QR de secours hors ligne). « ← Mes rôles »
+// ouvre les rôles : athlète (mouvement → niveau atteint) / juge, préparateur
+// (palier atteint) / évaluation WOD → note /20.
 // Le numéro et les niveaux réussis peuvent aussi venir de la FICHE PAPIER
 // À CASES lue par la caméra (cross-training-scan.js) : une bande « athlète »
 // porte une ligne par exercice de la leçon (niveau + REP + NO REP) et le temps
-// du WOD, donc plusieurs validations d'un seul scan (mêmes écritures que le
-// pavé, qui reste disponible sans fiche).
+// du WOD, donc plusieurs validations d'un seul scan (mêmes écritures que la
+// fiche numérique, qui reste disponible sans papier).
 // 100 % anonyme côté Firebase (code uniquement).
 
 import { listenContratsConfig, listenContratsEvaluations, addContratsEvaluation } from './cross-training-firebase.js';
@@ -17,7 +19,11 @@ import { niveauAtteint, scoreChaine, RANG_MAX, evaluationNiveau, evaluationWod }
 import { NIVEAUX_CROSS, FAMILLES, PALIERS_JUGE, PALIERS_PREPA, construireConfigContratsDefaut } from './cross-training-config.js';
 import { afficherPaveCode } from '../../ui/eleve/saisie-code-kiosk.js';
 import { ouvrirScanFiche, fermerScanFiche } from './cross-training-scan.js';
-import { formaterTemps } from './cross-training-fiche.js';
+import { formaterTemps, NUMERO_MAX } from './cross-training-fiche.js';
+import {
+    creerFicheVerification, resultatVierge, rafraichirSaisie,
+    controleSaisie, validationsChoisies
+} from './cross-training-verif.js';
 
 let currentClasse = '';
 let currentCode = '';
@@ -30,6 +36,11 @@ let evaluationsListener = null;
 let mesEvaluations = {};
 let ecranCourant = 'numero';
 let dernierEnvoi = null;
+// Fiche NUMÉRIQUE (kiosk sans fiche papier) : résultat vierge de la forme de
+// lireFiche(), tenu à jour par l'écran « activité en cours », et le rendu de
+// creerFicheVerification (mode 'saisie') qui l'affiche.
+let resultatSaisie = null;
+let ficheSaisie = null;
 // Secours QR d'une fiche scannée : plusieurs évaluations présentées à la suite.
 let secoursListe = [];
 let secoursIndex = 0;
@@ -70,6 +81,8 @@ export function initContratsKiosk(classe) {
     currentContrat = null;
     dernierEnvoi = null;
     mesEvaluations = {};
+    resultatSaisie = null;
+    ficheSaisie = null;
 
     currentConfig = construireConfigContratsDefaut();
     secoursListe = [];
@@ -84,6 +97,7 @@ export function initContratsKiosk(classe) {
         const roles = (data && Array.isArray(data.roles)) ? data.roles : [];
         currentConfig = roles.length > 0 ? data : construireConfigContratsDefaut();
         if (ecranCourant === 'roles') afficherRoles();
+        else if (ecranCourant === 'fiche') rafraichirFicheSaisie();
         else if (ecranCourant === 'mouvements') afficherMouvements();
         else if (ecranCourant === 'niveaux' && currentMouvement) afficherNiveaux();
     });
@@ -108,6 +122,8 @@ export function cleanupContratsKiosk() {
     currentContrat = null;
     mesEvaluations = {};
     dernierEnvoi = null;
+    resultatSaisie = null;
+    ficheSaisie = null;
     secoursListe = [];
     secoursIndex = 0;
     ecranCourant = 'numero';
@@ -208,32 +224,107 @@ function afficherSaisieNumero() {
     currentRole = '';
     currentMouvement = null;
     currentContrat = null;
+    resultatSaisie = null;
+    ficheSaisie = null;
     const container = viderContainer();
-    afficherPaveCode(container, {
-        titre: 'Entre ton numéro personnel',
-        sousTitre: 'Le même numéro qu’au mur, pour retrouver ta progression.',
-        emoji: '🏋️',
-        maxLength: 4,
-        prefixe: 'ct',
-        onValider: (code) => {
-            currentCode = String(code || '');
-            afficherRoles();
-        },
-        onQuitter: (typeof window.resetToLogin === 'function') ? window.resetToLogin : null,
-        labelQuitter: '← Quitter'
-    });
 
-    // Alternative au pavé : la fiche papier à cases, lue par la caméra
-    // (cross-training-scan.js). Le pavé reste disponible sans fiche.
-    const zoneScan = document.createElement('div');
-    zoneScan.className = 'mt-3 space-y-1';
-    zoneScan.innerHTML = `
-        <button onclick="window.ctScanFiche()"
-                class="w-full bg-indigo-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">
-            📷 Scanner ma fiche papier
-        </button>
-        <p class="text-[11px] font-bold text-slate-500 text-center">Fiche à cases remplie au feutre : la caméra lit ton numéro, le temps et chaque exercice (niveau, répétitions écrites au feutre noir ou cochées, NO REP).</p>`;
-    container.appendChild(zoneScan);
+    // Numéro sur deux chiffres (NUMERO_MAX = 99) : un numéro hors de 1..99 est
+    // refusé ici, avant d'ouvrir la fiche.
+    const renderPave = (erreur = '') => {
+        afficherPaveCode(container, {
+            titre: 'Entre ton numéro personnel',
+            sousTitre: 'Le même numéro qu’au mur, pour retrouver ta progression.',
+            emoji: '🏋️',
+            maxLength: 2,
+            prefixe: 'ct',
+            erreur,
+            onValider: (saisi) => {
+                const code = parseInt(saisi, 10) || 0;
+                if (code < 1 || code > NUMERO_MAX) {
+                    renderPave(`Numéro ${echapper(saisi)} impossible : de 1 à ${NUMERO_MAX}.`);
+                    return;
+                }
+                currentCode = String(code);
+                afficherFicheSaisie();
+            },
+            onQuitter: (typeof window.resetToLogin === 'function') ? window.resetToLogin : null,
+            labelQuitter: '← Quitter'
+        });
+
+        // Sans fiche papier, le pavé ouvre la fiche NUMÉRIQUE de l'activité en
+        // cours (ci-dessous) ; l'autre voie reste le scan de la fiche papier à
+        // cases (cross-training-scan.js).
+        const zoneScan = document.createElement('div');
+        zoneScan.className = 'mt-3 space-y-1';
+        zoneScan.innerHTML = `
+            <button onclick="window.ctScanFiche()"
+                    class="w-full bg-indigo-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">
+                📷 Scanner ma fiche papier
+            </button>
+            <p class="text-[11px] font-bold text-slate-500 text-center">Fiche à cases remplie au feutre : la caméra lit ton numéro, le temps et chaque exercice (niveau, répétitions écrites au feutre noir ou cochées, NO REP).</p>`;
+        container.appendChild(zoneScan);
+    };
+    renderPave();
+}
+
+// ============================================================
+// ÉCRAN 1 BIS — LA FICHE DE L'ACTIVITÉ EN COURS (sans fiche papier)
+// ============================================================
+// Symétrique du scan : le numéro est déjà saisi, la fiche numérique s'ouvre
+// sur l'activité en cours. Même fiche clonée que l'écran de vérification
+// (creerFicheVerification, mode 'saisie' : pastilles de niveau que l'on
+// retouche pour effacer, tambours REP / NO REP / temps). « ✅ Enregistrer ma
+// fiche » contrôle puis envoie les seules lignes qui portent un niveau ;
+// « ← Mes rôles » garde l'accès aux rôles, à l'évaluation /20 et aux
+// 9 mouvements de l'athlète.
+function afficherFicheSaisie() {
+    ecranCourant = 'fiche';
+    currentRole = '';
+    currentMouvement = null;
+    currentContrat = null;
+    resultatSaisie = resultatVierge(currentCode, currentConfig);
+    const container = viderContainer();
+
+    container.innerHTML = `
+        <div class="bg-white p-4 rounded-2xl border border-slate-300">
+            <p class="text-[11px] font-black uppercase text-slate-500 mb-2">Numéro <span class="text-blue-600">${echapper(currentCode)}</span> · Athlète</p>
+            <h2 class="text-xl font-black text-blue-600">Activité en cours 🏋️</h2>
+            <p class="text-xs text-slate-500 mb-1">Remplis la fiche de ta séance : rien n’est envoyé avant « Enregistrer ma fiche ».</p>
+        </div>
+        <div class="bg-white p-4 rounded-2xl border border-slate-300">
+            <div id="ct-fiche-saisie"></div>
+        </div>
+        <p id="ct-fiche-message" class="hidden text-sm font-bold text-red-600 text-center"></p>
+        <button onclick="window.ctEnregistrerFiche()" class="w-full bg-emerald-600 py-4 rounded-2xl font-black text-white text-lg active:scale-95">✅ Enregistrer ma fiche</button>
+        <button onclick="window.ctRetourRoles()" class="w-full bg-white py-3 rounded-2xl border border-slate-300 font-black text-sm text-slate-600 active:scale-95">← Mes rôles</button>
+    `;
+
+    ficheSaisie = creerFicheVerification({
+        zone: document.getElementById('ct-fiche-saisie'),
+        resultat: resultatSaisie,
+        config: currentConfig,
+        mode: 'saisie',
+        onChangement: () => messageFiche('')
+    });
+}
+
+// Bandeau d'alerte de la fiche numérique (numéro refusé, ligne sans niveau…),
+// éteint dès que l'élève retouche la fiche.
+function messageFiche(texte) {
+    const el = document.getElementById('ct-fiche-message');
+    if (!el) return;
+    el.textContent = texte || '';
+    el.className = texte
+        ? 'text-sm font-bold text-red-600 text-center'
+        : 'hidden text-sm font-bold text-red-600 text-center';
+}
+
+// Le professeur change la sélection des exercices de la leçon pendant la
+// saisie : la fiche se réaligne, les mouvements conservés gardent leur saisie.
+function rafraichirFicheSaisie() {
+    if (!resultatSaisie) return;
+    rafraichirSaisie(resultatSaisie, currentConfig);
+    if (ficheSaisie) ficheSaisie.rendre();
 }
 
 // ============================================================
@@ -567,11 +658,38 @@ function validerPalier(rang) {
     envoyer(data);
 }
 
-// Fiche papier lue par la caméra (cross-training-scan.js) : une bande « athlète »
-// porte le numéro, le temps du WOD et une ligne par exercice de la leçon
-// (niveau + total REP + total NO REP). Chaque ligne remplie devient une
-// évaluation de niveau accompagnée de ses mesures, avec son propre identifiant
-// d'idempotence : rejouer le même QR de secours n'écrit jamais de doublon.
+// Fiche NUMÉRIQUE du kiosk sans fiche papier (afficherFicheSaisie) : même
+// contrôle que la lecture d'une fiche papier (controleSaisie), puis les seules
+// lignes qui portent un niveau partent par le même chemin qu'une fiche scannée
+// (enregistrerFiche). Un refus laisse la fiche à l'écran, tambours pour
+// corriger.
+function enregistrerFicheSaisie() {
+    if (!resultatSaisie) return;
+    const controle = controleSaisie(resultatSaisie);
+    if (!controle.ok) {
+        if (controle.motif === 'numero') {
+            messageFiche(controle.code > NUMERO_MAX
+                ? `Numéro ${controle.code} impossible : un numéro sur deux chiffres, de 1 à ${NUMERO_MAX}. Corrige-le avec le tambour du numéro.`
+                : 'Numéro 00 impossible : corrige-le avec le tambour du numéro avant d’enregistrer.');
+        } else if (controle.motif === 'niveau') {
+            messageFiche(`EX ${controle.exercice} : des REP ou des NO REP sont saisis sans niveau — choisis un niveau (N1 à N4) ou remets ces chiffres à 0.`);
+        } else {
+            messageFiche('Aucun exercice rempli : choisis au moins un niveau avant d’enregistrer.');
+        }
+        return;
+    }
+    enregistrerFiche({
+        ...resultatSaisie,
+        validations: validationsChoisies(resultatSaisie)
+    });
+}
+
+// Fiche de l'athlète — papier lue par la caméra (cross-training-scan.js) ou
+// numérique (enregistrerFicheSaisie) : une bande « athlète » porte le numéro,
+// le temps du WOD et une ligne par exercice de la leçon (niveau + total REP +
+// total NO REP). Chaque ligne remplie devient une évaluation de niveau
+// accompagnée de ses mesures, avec son propre identifiant d'idempotence :
+// rejouer le même QR de secours n'écrit jamais de doublon.
 function enregistrerFiche(resultat) {
     if (!resultat || !resultat.ok) return;
 
@@ -585,7 +703,10 @@ function enregistrerFiche(resultat) {
     (resultat.validations || []).forEach((v) => {
         const f = mouvements().find(m => m.id === v.mouvementId);
         if (!f) return;
-        const rangNum = Math.min(RANG_MAX, Math.max(1, parseInt(v.rang, 10) || 1));
+        // Ligne sans niveau (fiche numérique laissée vierge) : exercice non
+        // réalisé, rien n'est envoyé pour elle.
+        const rangNum = Math.min(RANG_MAX, parseInt(v.rang, 10) || 0);
+        if (rangNum < 1) return;
         const reps = Math.max(0, parseInt(v.reps, 10) || 0);
         const noRep = Math.max(0, parseInt(v.noRep, 10) || 0);
         const data = {
@@ -823,6 +944,7 @@ window.ctValiderNiveau = (rang) => validerNiveau(rang);
 window.ctValiderPalier = (rang) => validerPalier(rang);
 window.ctEvaluation = () => afficherEvaluation();
 window.ctValiderEvaluation = () => validerEvaluation();
+window.ctEnregistrerFiche = () => enregistrerFicheSaisie();
 window.ctEleveSuivant = () => { currentCode = ''; afficherSaisieNumero(); };
 window.ctQuitter = () => { if (typeof window.resetToLogin === 'function') window.resetToLogin(); };
 window.ctSecoursContinue = () => {

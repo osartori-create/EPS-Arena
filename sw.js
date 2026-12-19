@@ -110,7 +110,15 @@
 // place ; le scan n'a plus le pavé numérique ni le bandeau de doutes textuel.
 // Un cache v21 resservirait l'ancien cross-training-scan.js, qui importe un
 // module absent de sa version en cache → « importing a module script failed ».
-const CACHE = 'eps-arena-contrats-v22';
+// v23 : FICHE NUMÉRIQUE du Cross Training — le pavé du numéro ouvre la fiche
+// de l'activité en cours (cross-training-verif.js en mode « saisie » :
+// pastilles de niveau, tambours REP / NO REP / temps) au lieu des 9 mouvements,
+// qui restent accessibles par « ← Mes rôles » ; numéro sur deux chiffres (1 à
+// 99), tambour des dizaines 0-3 jusqu’à 39 puis élargi au numéro au-delà. Un
+// cache v22 resservirait l'ancien cross-training-kiosk.js, qui importe
+// resultatVierge (absent de la version en cache de cross-training-verif.js) →
+// « importing a module script failed ».
+const CACHE = 'eps-arena-contrats-v23';
 // Coque de secours par page kiosk : la page elle-même, rejouée hors ligne.
 // `eleve.html` n'a pas de coque dédiée (il a sa propre page).
 const COQUE_PAR_PAGE = {
