@@ -9,18 +9,19 @@
 // (pur, testé en Node).
 //
 // Garde-fous : la lecture ne part qu'après CONFIANCE trames consécutives
-// identiques, puis l'élève VOIT le récapitulatif (« Numéro 23 · 4:35 —
-// EX 1 N2 · 45 reps · 3 NO REP · EX 2 N1 · 12 reps · 0 NO REP ») et valide.
+// identiques, puis l'élève VOIT la fiche CLONÉE à l'écran (cross-training-verif.js :
+// numéro, temps, ligne par exercice aux couleurs des niveaux) et valide.
 // Une lecture douteuse (deux cases dans une même colonne, deux bandes
 // visibles, cadrage incomplet) est refusée avec une explication.
 //
 // REP ÉCRITS À LA MAIN : quand un chiffre est douteux (marge trop faible entre
-// deux hypothèses, centaine impossible…), l'écran de vérification le signale,
-// propose la DEUXIÈME hypothèse de lecture en un clic et laisse chaque valeur
-// de REP modifiable au pavé numérique avant d'enregistrer — la correction de
-// l'élève fait foi. Ces hésitations ne bloquent pas la validation : la
-// signature de stabilité (signatureLecture) ne retient que la structure de la
-// fiche, pas la valeur des chiffres écrits.
+// deux hypothèses, centaine impossible…), l'écran de vérification le signale en
+// orange, propose la DEUXIÈME hypothèse de lecture en un clic et laisse CHAQUE
+// chiffre (numéro, temps, REP, NO REP) corrigeable sur place par son tambour à
+// trois étages avant d'enregistrer — la correction de l'élève fait foi. Ces
+// hésitations ne bloquent pas la validation : la signature de stabilité
+// (signatureLecture) ne retient que la structure de la fiche, pas la valeur des
+// chiffres écrits.
 //
 // RÉSOLUTION : la détection des marqueurs ArUco se fait sur l'image réduite
 // (800 px, rapide) mais les cases écrites sont relues dans la trame NATIVE de
@@ -36,9 +37,10 @@
 // personnel part (via le kiosk, comme la saisie au pavé).
 
 import {
-    ZONE, MARQUEURS_ZONE, lireFiche, decrireFiche, diagnosticEcrit,
+    ZONE, MARQUEURS_ZONE, lireFiche, diagnosticEcrit,
     centreDiagonales, appliquerHomographie, casesEcrites, signatureLecture
 } from './cross-training-fiche.js';
+import { creerFicheVerification } from './cross-training-verif.js';
 
 // Largeur maximale de l'image analysée. 800 px pour une bande de 210 mm donnent
 // ~3,8 px/mm : le détecteur ArUco reste rapide à cette taille (≈ 7 ms par
@@ -106,31 +108,29 @@ export function ouvrirScanFiche({ config = null, onValider = null, onAnnuler = n
     overlay.id = 'ct-scan-overlay';
     overlay.setAttribute('style',
         'position:fixed;inset:0;z-index:9999;background:rgba(2,6,23,0.96);'
-        + 'display:flex;align-items:center;justify-content:center;padding:12px;overflow:auto');
+        + 'display:flex;align-items:flex-start;justify-content:center;padding:12px;overflow:auto');
     overlay.innerHTML = `
-        <div style="width:100%;max-width:34rem;display:flex;flex-direction:column;gap:10px">
+        <div style="width:100%;max-width:34rem;display:flex;flex-direction:column;gap:10px;margin:auto">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
                 <p style="margin:0;color:#e2e8f0;font-size:12px;font-weight:900;text-transform:uppercase;letter-spacing:0.04em">Scanner ma fiche</p>
                 <button type="button" data-ct-scan="fermer"
                         style="background:rgba(255,255,255,0.15);color:#ffffff;border:none;border-radius:12px;padding:8px 14px;font-weight:900;font-size:12px;cursor:pointer">✕ Fermer</button>
             </div>
-            <div style="position:relative;border-radius:18px;overflow:hidden;background:#000000;border:2px solid rgba(255,255,255,0.15)">
-                <canvas data-ct-scan="canvas" style="display:block;width:100%;height:auto"></canvas>
-                <div data-ct-scan="erreur"
-                     style="display:none;position:absolute;inset:0;align-items:center;justify-content:center;padding:24px;background:#0f172a;text-align:center;color:#ffffff;font-size:14px;font-weight:800"></div>
+            <div data-ct-scan="camera" style="display:flex;flex-direction:column;gap:10px">
+                <div style="position:relative;border-radius:18px;overflow:hidden;background:#000000;border:2px solid rgba(255,255,255,0.15)">
+                    <canvas data-ct-scan="canvas" style="display:block;width:100%;height:auto"></canvas>
+                    <div data-ct-scan="erreur"
+                         style="display:none;position:absolute;inset:0;align-items:center;justify-content:center;padding:24px;background:#0f172a;text-align:center;color:#ffffff;font-size:14px;font-weight:800"></div>
+                </div>
+                <p data-ct-scan="statut"
+                   style="margin:0;text-align:center;color:#cbd5e1;font-size:12px;font-weight:800">Initialisation de la caméra…</p>
             </div>
-            <p data-ct-scan="statut"
-               style="margin:0;text-align:center;color:#cbd5e1;font-size:12px;font-weight:800">Initialisation de la caméra…</p>
-            <div data-ct-scan="recap" style="display:none;background:#ffffff;border-radius:18px;padding:16px;text-align:center">
-                <p style="margin:0 0 4px;color:#64748b;font-size:11px;font-weight:900;text-transform:uppercase">Fiche lue — vérifie avant d’enregistrer</p>
-                <p data-ct-scan="recap-numero" style="margin:0;color:#1d4ed8;font-size:34px;font-weight:900;line-height:1.1">—</p>
-                <p data-ct-scan="recap-detail" style="margin:4px 0 6px;color:#0f172a;font-size:17px;font-weight:900">—</p>
-                <p data-ct-scan="recap-lignes" style="margin:0 0 4px;color:#475569;font-size:13px;font-weight:800">—</p>
-                <p data-ct-scan="recap-doutes"
-                   style="display:none;margin:0 0 8px;padding:8px 10px;border-radius:12px;background:#fff7ed;color:#9a3412;font-size:12px;font-weight:800;text-align:left"></p>
-                <div data-ct-scan="recap-reps" style="margin:0 0 14px"></div>
+            <div data-ct-scan="recap" style="display:none;background:#ffffff;border-radius:18px;padding:16px">
+                <div data-ct-scan="recap-fiche"></div>
+                <p data-ct-scan="recap-message"
+                   style="display:none;margin:12px 0 0;padding:8px 10px;border-radius:12px;background:#fef2f2;color:#991b1b;font-size:12px;font-weight:900;text-align:center"></p>
                 <button type="button" data-ct-scan="enregistrer"
-                        style="width:100%;background:#059669;color:#ffffff;border:none;border-radius:16px;padding:16px;font-weight:900;font-size:17px;cursor:pointer">✅ C’est bon, enregistrer</button>
+                        style="margin-top:14px;width:100%;background:#059669;color:#ffffff;border:none;border-radius:16px;padding:16px;font-weight:900;font-size:17px;cursor:pointer">✅ C’est bon, enregistrer</button>
                 <button type="button" data-ct-scan="reprendre"
                         style="margin-top:8px;width:100%;background:#e2e8f0;color:#334155;border:none;border-radius:16px;padding:12px;font-weight:900;font-size:14px;cursor:pointer">↺ Reprendre la photo</button>
                 <button type="button" data-ct-scan="diagnostic"
@@ -156,12 +156,10 @@ export function ouvrirScanFiche({ config = null, onValider = null, onAnnuler = n
         config, onValider, onAnnuler,
         zoneErreur: bouton(overlay, 'erreur'),
         statut: bouton(overlay, 'statut'),
+        camera: bouton(overlay, 'camera'),
         recap: bouton(overlay, 'recap'),
-        recapNumero: bouton(overlay, 'recap-numero'),
-        recapDetail: bouton(overlay, 'recap-detail'),
-        recapLignes: bouton(overlay, 'recap-lignes'),
-        recapDoutes: bouton(overlay, 'recap-doutes'),
-        recapReps: bouton(overlay, 'recap-reps'),
+        recapFiche: bouton(overlay, 'recap-fiche'),
+        recapMessage: bouton(overlay, 'recap-message'),
         diagnostic: bouton(overlay, 'diagnostic'),
         ecrites: casesEcrites(config), // cases REP manuscrites + bande de référence
         stream: null, detector: null, rafId: 0,
@@ -439,144 +437,55 @@ function accepter(resultat) {
     etat.resultatEnAttente = resultat;
     arreterFlux(); // la caméra s'éteint : plus utile tant que l'élève n'a pas repris
 
-    const d = decrireFiche(resultat, etat.config) || { code: resultat.code, resume: '', lignes: [] };
-    etat.recapNumero.textContent = d.tempsTexte
-        ? `Numéro ${d.code} · ${d.tempsTexte}`
-        : `Numéro ${d.code}`;
-    etat.recapDetail.textContent = d.resume || '—';
-    if (etat.recapLignes) {
-        etat.recapLignes.textContent = (d.lignes || [])
-            .map(l => l.mouvement || ('EX ' + l.exercice))
-            .join(' · ');
-    }
-    afficherVerification(d, resultat);
+    // La caméra laisse la place à la fiche CLONÉE (cross-training-verif.js) :
+    // numéro, temps, ligne par exercice aux couleurs des niveaux, chaque chiffre
+    // sur son tambour à trois étages. Une correction réécrit `resultat` en place.
+    afficherVerification(resultat);
+    if (etat.camera) etat.camera.style.display = 'none';
     etat.recap.style.display = 'block';
-    etat.statut.style.display = 'none';
 }
 
-// Écran de vérification : les doutes de lecture des chiffres écrits (REP) et
-// la valeur de REP de chaque exercice, modifiable au pavé numérique. Une
-// correction de l'élève réécrit la validation avant l'enregistrement.
-function afficherVerification(description, resultat) {
-    // Export de diagnostic : proposé seulement quand des chiffres ont été
-    // écrits (mode « REP écrits ») — sur demande explicite, jamais automatique.
+// Monte l'écran de vérification dans la carte blanche (une fois par lecture) et
+// règle le bouton d'export de diagnostic : proposé seulement quand des chiffres
+// ont été écrits (mode « REP écrits ») — sur demande explicite, jamais
+// automatique.
+function afficherVerification(resultat) {
+    masquerMessageRecap();
     if (etat.diagnostic) {
         etat.diagnostic.style.display = (resultat && resultat.ecrit) ? 'block' : 'none';
     }
-    const doutes = (description && description.doutes) || [];
-    if (etat.recapDoutes) {
-        etat.recapDoutes.style.display = doutes.length ? 'block' : 'none';
-        etat.recapDoutes.textContent = doutes.length
-            ? '⚠ À vérifier : ' + doutes.join(' · ')
-            : '';
+    creerFicheVerification({
+        zone: etat.recapFiche,
+        resultat,
+        config: etat.config,
+        onChangement: masquerMessageRecap
+    });
+}
+
+// Bandeau d'alerte de la carte de vérification (ex. numéro 00 refusé).
+function messageRecap(texte) {
+    if (!etat || !etat.recapMessage) return;
+    etat.recapMessage.textContent = texte || '';
+    etat.recapMessage.style.display = texte ? 'block' : 'none';
+}
+
+function masquerMessageRecap() {
+    if (etat && etat.recapMessage) {
+        etat.recapMessage.textContent = '';
+        etat.recapMessage.style.display = 'none';
     }
-    const zone = etat.recapReps;
-    if (!zone) return;
-    zone.textContent = '';
-    const lignes = (description && description.lignes) || [];
-    lignes.forEach((l) => {
-        const index = (resultat.validations || []).findIndex(v => v.mouvementId === l.mouvementId);
-        if (index < 0) return;
-        // `div` et non `label` : les suggestions cliquables de la ligne ne
-        // doivent pas activer le champ numérique par ricochet.
-        const rangee = document.createElement('div');
-        rangee.setAttribute('style', 'display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;'
-            + 'gap:8px;padding:6px 0;border-top:1px solid #e2e8f0;color:#0f172a;font-size:13px;font-weight:800');
-
-        const nom = document.createElement('span');
-        nom.textContent = `EX ${l.exercice} · ${l.niveau}`;
-
-        const champ = document.createElement('input');
-        champ.type = 'number';
-        champ.min = '0';
-        champ.max = '199';
-        champ.step = '1';
-        champ.inputMode = 'numeric';
-        champ.value = String(l.reps);
-        champ.setAttribute('aria-label', `REP de l’exercice ${l.exercice}`);
-        champ.setAttribute('style', 'width:5.5rem;text-align:center;font-weight:900;font-size:16px;'
-            + 'padding:6px;border:2px solid #cbd5e1;border-radius:10px;color:#0f172a;background:#ffffff');
-        champ.addEventListener('input', () => {
-            appliquerRep(index, parseInt(champ.value, 10) || 0);
-        });
-
-        const suite = document.createElement('span');
-        suite.textContent = `reps · ${l.noRep} NO REP`;
-
-        rangee.appendChild(nom);
-        rangee.appendChild(champ);
-        rangee.appendChild(suite);
-
-        // Suggestions : la DEUXIÈME hypothèse de lecture de chaque chiffre
-        // douteux, en un clic — la correction au pavé numérique reste possible.
-        const alternatives = alternativesRep(resultat, l.exercice, l.reps);
-        if (alternatives.length) {
-            const zoneSug = document.createElement('span');
-            zoneSug.setAttribute('style', 'flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;'
-                + 'gap:6px;font-size:12px;font-weight:900;color:#9a3412');
-            const quoi = document.createElement('span');
-            quoi.textContent = 'Peut-être :';
-            zoneSug.appendChild(quoi);
-            alternatives.forEach(({ valeur, doute }) => {
-                const choix = document.createElement('button');
-                choix.type = 'button';
-                choix.textContent = String(valeur);
-                choix.title = `Utiliser ${valeur} au lieu de ${l.reps}`;
-                choix.setAttribute('style', 'border-radius:10px;padding:2px 10px;font-weight:900;'
-                    + 'font-size:14px;cursor:pointer;'
-                    + (doute
-                        ? 'background:#fff7ed;color:#9a3412;border:2px solid #fdba74'
-                        : 'background:#f1f5f9;color:#334155;border:2px solid #cbd5e1'));
-                choix.addEventListener('click', () => appliquerRep(index, valeur, champ));
-                zoneSug.appendChild(choix);
-            });
-            rangee.appendChild(zoneSug);
-        }
-        zone.appendChild(rangee);
-    });
-}
-
-// Applique une valeur de REP à la validation en attente et rafraîchit le
-// récapitulatif (le champ numérique suit, s'il est fourni).
-function appliquerRep(index, valeur, champ = null) {
-    if (!etat || !etat.resultatEnAttente) return;
-    const validation = etat.resultatEnAttente.validations[index];
-    if (!validation) return;
-    const bornee = Math.min(199, Math.max(0, Math.round(valeur) || 0));
-    validation.reps = bornee;
-    if (champ) champ.value = String(bornee);
-    const relu = decrireFiche(etat.resultatEnAttente, etat.config);
-    if (relu && etat.recapDetail) etat.recapDetail.textContent = relu.resume || '—';
-}
-
-// Suggestions de lecture pour une ligne d'exercice : pour chaque chiffre écrit
-// lu avec hésitation (`doute`), la deuxième hypothèse du classement remplace
-// le chiffre à sa position (centaines, dizaines, unités) dans la valeur lue.
-// Exportée pour les tests (calcul pur, sans DOM).
-// @returns {Array<{valeur:number, doute:boolean}>} valeurs distinctes, au plus 3
-export function alternativesRep(resultat, exercice, valeurLue) {
-    const ecrit = resultat && resultat.ecrit;
-    const ligne = ecrit && Array.isArray(ecrit.lignes) ? ecrit.lignes[exercice - 1] : null;
-    const chiffres = ligne && Array.isArray(ligne.chiffres) ? ligne.chiffres : [];
-    const poids = [100, 10, 1];
-    const alternatives = [];
-    chiffres.forEach((c) => {
-        if (!c || c.vide || !c.doute) return;
-        if (c.seconde === null || c.seconde === undefined || c.seconde === c.chiffre) return;
-        const p = poids[c.position];
-        if (!p) return;
-        const actuel = Math.floor((Number(valeurLue) || 0) / p) % 10;
-        const valeur = (Number(valeurLue) || 0) - actuel * p + c.seconde * p;
-        if (valeur === valeurLue || valeur < 0 || valeur > 199) return;
-        if (alternatives.some(a => a.valeur === valeur)) return;
-        alternatives.push({ valeur, doute: true });
-    });
-    return alternatives.slice(0, 3);
 }
 
 function enregistrerLecture() {
     if (!etat || !etat.resultatEnAttente) return;
     const resultat = etat.resultatEnAttente;
+    // Numéro 00 : refusé (lireFiche() l'interdit déjà à la lecture). On le
+    // signale sans fermer : les tambours du numéro restent là pour corriger.
+    const code = parseInt(resultat.code, 10) || 0;
+    if (code < 1 || code > 99) {
+        messageRecap('Numéro 00 impossible : corrige ton numéro avec les tambours avant d’enregistrer.');
+        return;
+    }
     const rappel = etat.onValider;
     fermerScanFiche();
     if (typeof rappel === 'function') rappel(resultat);
@@ -610,8 +519,10 @@ function reprendreLecture() {
     etat.confiance = 0;
     etat.stabilite = [];
     etat.stabiliteChiffres = [];
+    masquerMessageRecap();
+    if (etat.recapFiche) etat.recapFiche.textContent = '';
     etat.recap.style.display = 'none';
-    etat.statut.style.display = 'block';
+    if (etat.camera) etat.camera.style.display = 'flex';
     majStatut(CONSIGNE);
     if (!etat.stream) demarrerCamera();
     else if (!etat.enMarche) { etat.enMarche = true; boucle(); }

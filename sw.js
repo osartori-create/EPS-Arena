@@ -104,7 +104,13 @@
 // distance euclidienne exacte, seuil d'encre local par case (ombres), et
 // suggestions cliquables de la 2e hypothèse à l'écran de vérification. Un cache
 // v20 resservirait l'ancienne lecture des REP écrits (chiffres faux).
-const CACHE = 'eps-arena-contrats-v21';
+// v22 : écran de vérification CLONÉ de la fiche Cross Training
+// (cross-training-verif.js) — fiche redessinée aux couleurs des niveaux et
+// tambours à trois étages pour corriger numéro, temps, REP et NO REP sur
+// place ; le scan n'a plus le pavé numérique ni le bandeau de doutes textuel.
+// Un cache v21 resservirait l'ancien cross-training-scan.js, qui importe un
+// module absent de sa version en cache → « importing a module script failed ».
+const CACHE = 'eps-arena-contrats-v22';
 // Coque de secours par page kiosk : la page elle-même, rejouée hors ligne.
 // `eleve.html` n'a pas de coque dédiée (il a sa propre page).
 const COQUE_PAR_PAGE = {
